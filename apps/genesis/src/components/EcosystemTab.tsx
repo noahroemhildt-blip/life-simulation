@@ -1,6 +1,6 @@
-import { useState, useMemo } from 'react';
+import { useState, useMemo, useRef, useEffect, useCallback } from 'react';
 import { SPECIES, GRID_COLS, GRID_ROWS, clickerDnaPerClick, clickerUpgradeCost } from '../lib/gameConfig';
-import type { GameState, Cell } from '../lib/simulation';
+import type { GameState } from '../lib/simulation';
 import { Button } from '@project/components/ui/button';
 import { cn } from '@project/components/lib/utils';
 
@@ -12,15 +12,18 @@ interface Props {
   onUpgradeClicker: () => void;
 }
 
-const tierColors: Record<string, string> = {
-  plant: 'bg-emerald-500',
-  herbivore: 'bg-amber-500',
-  carnivore: 'bg-red-500',
-  decomposer: 'bg-purple-500',
+const tierColorHex: Record<string, string> = {
+  plant: '#10b981',
+  herbivore: '#f59e0b',
+  carnivore: '#ef4444',
+  decomposer: '#a855f7',
 };
+const CORPSE_COLOR = '#404040';
+const EMPTY_COLOR = '#111a15';
 
 export default function EcosystemTab({ state, unlockedSpecies, onPlace, onClick, onUpgradeClicker }: Props) {
   const [selectedSpecies, setSelectedSpecies] = useState<string | null>(null);
+  const canvasRef = useRef<HTMLCanvasElement>(null);
 
   const availableSpecies = useMemo(() =>
     SPECIES.filter(s => unlockedSpecies.has(s.id)),
@@ -29,38 +32,76 @@ export default function EcosystemTab({ state, unlockedSpecies, onPlace, onClick,
   const upgradeCost = clickerUpgradeCost(state.clickerLevel);
   const dnaPerClick = clickerDnaPerClick(state.clickerLevel);
 
-  const handleCellClick = (idx: number) => {
+  // Draw grid on canvas
+  useEffect(() => {
+    const canvas = canvasRef.current;
+    if (!canvas) return;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return;
+
+    const pixelSize = Math.max(1, Math.floor(Math.min(
+      canvas.clientWidth / GRID_COLS,
+      canvas.clientHeight / GRID_ROWS
+    )));
+
+    canvas.width = GRID_COLS * pixelSize;
+    canvas.height = GRID_ROWS * pixelSize;
+
+    for (let y = 0; y < GRID_ROWS; y++) {
+      for (let x = 0; x < GRID_COLS; x++) {
+        const idx = y * GRID_COLS + x;
+        const cell = state.grid[idx];
+
+        if (cell === null) {
+          ctx.fillStyle = EMPTY_COLOR;
+        } else if (cell === 'corpse') {
+          ctx.fillStyle = CORPSE_COLOR;
+        } else {
+          const sp = SPECIES.find(s => s.id === cell.speciesId);
+          ctx.fillStyle = sp ? (tierColorHex[sp.tier] ?? EMPTY_COLOR) : EMPTY_COLOR;
+        }
+
+        ctx.fillRect(x * pixelSize, y * pixelSize, pixelSize, pixelSize);
+      }
+    }
+  }, [state.grid, state.tickCount]);
+
+  const handleCanvasClick = useCallback((e: React.MouseEvent<HTMLCanvasElement>) => {
     if (!selectedSpecies) return;
+    const canvas = canvasRef.current;
+    if (!canvas) return;
+    const rect = canvas.getBoundingClientRect();
+    const pixelSize = canvas.width / GRID_COLS;
+    const x = Math.floor((e.clientX - rect.left) * (canvas.width / rect.width) / pixelSize);
+    const y = Math.floor((e.clientY - rect.top) * (canvas.height / rect.height) / pixelSize);
+    if (x < 0 || x >= GRID_COLS || y < 0 || y >= GRID_ROWS) return;
+    const idx = y * GRID_COLS + x;
     if (state.grid[idx] !== null) return;
     const sp = SPECIES.find(s => s.id === selectedSpecies);
     if (!sp || state.dna < sp.placeCost) return;
     onPlace(idx, selectedSpecies);
-  };
+  }, [selectedSpecies, state.grid, state.dna, onPlace]);
 
   return (
     <div className="max-w-[1400px] mx-auto px-4 py-4 grid grid-cols-4 gap-4">
       {/* Grid */}
       <div className="col-span-3">
         <div className="bg-card border border-border rounded-lg p-2">
-          <div
-            className="grid gap-[2px]"
-            style={{ gridTemplateColumns: `repeat(${GRID_COLS}, 1fr)` }}
-          >
-            {state.grid.map((cell, idx) => (
-              <GridCell
-                key={idx}
-                cell={cell}
-                selected={selectedSpecies !== null && cell === null}
-                onClick={() => handleCellClick(idx)}
-              />
-            ))}
-          </div>
+          <canvas
+            ref={canvasRef}
+            onClick={handleCanvasClick}
+            className={cn(
+              'w-full rounded',
+              selectedSpecies ? 'cursor-crosshair' : 'cursor-default'
+            )}
+            style={{ aspectRatio: `${GRID_COLS} / ${GRID_ROWS}`, imageRendering: 'pixelated' }}
+          />
           <div className="flex gap-4 px-2 pt-3 text-xs text-muted-foreground">
             <span className="flex items-center gap-1"><span className="w-2 h-2 bg-emerald-500 rounded-sm" />Pflanzen</span>
             <span className="flex items-center gap-1"><span className="w-2 h-2 bg-amber-500 rounded-sm" />Pflanzenfresser</span>
             <span className="flex items-center gap-1"><span className="w-2 h-2 bg-red-500 rounded-sm" />Fleischfresser</span>
             <span className="flex items-center gap-1"><span className="w-2 h-2 bg-purple-500 rounded-sm" />Zersetzer</span>
-            {selectedSpecies && <span className="ml-auto text-primary">Klicke ein leeres Feld zum Platzieren</span>}
+            {selectedSpecies && <span className="ml-auto text-primary">Klicke auf das Raster zum Platzieren</span>}
           </div>
         </div>
       </div>
@@ -120,51 +161,21 @@ export default function EcosystemTab({ state, unlockedSpecies, onPlace, onClick,
           </div>
         </div>
 
-        {/* Event log */}
-        <EventLog state={state} />
+        {/* Status */}
+        <StatusPanel state={state} />
       </div>
     </div>
   );
 }
 
-function GridCell({ cell, selected, onClick }: { cell: Cell; selected: boolean; onClick: () => void }) {
-  if (cell === null) {
-    return (
-      <div
-        onClick={onClick}
-        className={cn(
-          'aspect-square rounded-[2px] transition-colors',
-          selected ? 'bg-muted/60 cursor-pointer hover:bg-primary/20 border border-dashed border-primary/30' : 'bg-muted/30'
-        )}
-      />
-    );
-  }
-
-  if (cell === 'corpse') {
-    return <div className="aspect-square rounded-[2px] bg-neutral-700 opacity-60" />;
-  }
-
-  const sp = SPECIES.find(s => s.id === cell.speciesId);
-  const color = sp ? tierColors[sp.tier] : 'bg-muted';
-
-  return (
-    <div
-      className={cn('aspect-square rounded-[2px] flex items-center justify-center text-[8px]', color)}
-      title={`${sp?.name ?? '?'} (Stufe ${cell.stage})`}
-    >
-      {sp?.icon && <span className="text-[10px] leading-none">{sp.icon}</span>}
-    </div>
-  );
-}
-
-function EventLog({ state }: { state: GameState }) {
+function StatusPanel({ state }: { state: GameState }) {
   const population = state.grid.filter(c => c !== null && c !== 'corpse').length;
   const corpses = state.grid.filter(c => c === 'corpse').length;
 
   return (
     <div className="bg-muted rounded-lg p-3">
       <div className="text-xs font-semibold text-foreground mb-2">Status</div>
-      <div className="text-xs text-muted-foreground">{population} Lebewesen auf dem Raster</div>
+      <div className="text-xs text-muted-foreground">{population} Lebewesen</div>
       {corpses > 0 && <div className="text-xs text-muted-foreground">{corpses} Kadaver</div>}
       <div className="text-xs text-muted-foreground">Tick #{state.tickCount}</div>
     </div>

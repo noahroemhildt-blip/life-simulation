@@ -110,9 +110,9 @@ export function clickerUpgradeCost(level: number): number {
 }
 
 // ─── Grid ───
-export const GRID_COLS = 20;
-export const GRID_ROWS = 14;
-export const GRID_SIZE = GRID_COLS * GRID_ROWS; // 280
+export const GRID_COLS = 100;
+export const GRID_ROWS = 100;
+export const GRID_SIZE = GRID_COLS * GRID_ROWS; // 10000
 
 // Stage multipliers
 export function stageMultiplier(stage: number): number {
