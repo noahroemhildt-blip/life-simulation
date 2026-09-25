@@ -56,9 +56,11 @@ export default function EcosystemTab({ state, unlockedSpecies, onPlace, onClick,
           ctx.fillStyle = EMPTY_COLOR;
         } else if (cell === 'corpse') {
           ctx.fillStyle = CORPSE_COLOR;
-        } else {
+        } else if (typeof cell === 'object' && cell.speciesId) {
           const sp = SPECIES.find(s => s.id === cell.speciesId);
           ctx.fillStyle = sp ? (tierColorHex[sp.tier] ?? EMPTY_COLOR) : EMPTY_COLOR;
+        } else {
+          ctx.fillStyle = EMPTY_COLOR;
         }
 
         ctx.fillRect(x * pixelSize, y * pixelSize, pixelSize, pixelSize);
@@ -169,7 +171,7 @@ export default function EcosystemTab({ state, unlockedSpecies, onPlace, onClick,
 }
 
 function StatusPanel({ state }: { state: GameState }) {
-  const population = state.grid.filter(c => c !== null && c !== 'corpse').length;
+  const population = state.grid.filter(c => c !== null && c !== 'corpse' && typeof c === 'object').length;
   const corpses = state.grid.filter(c => c === 'corpse').length;
 
   return (
