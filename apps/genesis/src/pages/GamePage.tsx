@@ -1,12 +1,17 @@
 import { useState, useEffect, useCallback, useRef } from 'react';
 import { useAuth, logout } from 'zitejs/auth';
 import { loadGame, saveGame } from 'zitejs/api';
-import { Leaf, LogOut } from 'lucide-react';
+import { Leaf, LogOut, RotateCcw } from 'lucide-react';
 import { Button } from '@project/components/ui/button';
 import { Skeleton } from '@project/components/ui/skeleton';
 import { toast } from 'sonner';
 import {
+  AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent,
+  AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle, AlertDialogTrigger,
+} from '@project/components/ui/alert-dialog';
+import {
   type GameState,
+  createInitialState,
   deserializeState,
   serializeState,
   tick,
@@ -127,6 +132,14 @@ export default function GamePage() {
     });
   }, []);
 
+  const handleReset = useCallback(() => {
+    setState(prev => {
+      if (!prev) return prev;
+      return createInitialState();
+    });
+    toast.success('Simulation zurückgesetzt');
+  }, []);
+
   if (loading) {
     return (
       <div className="min-h-screen bg-background flex items-center justify-center">
@@ -183,8 +196,29 @@ export default function GamePage() {
               ))}
             </nav>
           </div>
-          <div className="flex items-center gap-4">
+          <div className="flex items-center gap-2">
             <span className="text-sm text-muted-foreground">{user?.email}</span>
+            <AlertDialog>
+              <AlertDialogTrigger asChild>
+                <Button variant="ghost" size="sm" title="Reset">
+                  <RotateCcw className="w-4 h-4" />
+                </Button>
+              </AlertDialogTrigger>
+              <AlertDialogContent>
+                <AlertDialogHeader>
+                  <AlertDialogTitle>Simulation zurücksetzen?</AlertDialogTitle>
+                  <AlertDialogDescription>
+                    Dein gesamter Fortschritt wird gelöscht — alle Lebewesen, Währungen und Evolutionen. Das kann nicht rückgängig gemacht werden.
+                  </AlertDialogDescription>
+                </AlertDialogHeader>
+                <AlertDialogFooter>
+                  <AlertDialogCancel>Abbrechen</AlertDialogCancel>
+                  <AlertDialogAction onClick={handleReset} className="bg-destructive text-destructive-foreground hover:bg-destructive/90">
+                    Zurücksetzen
+                  </AlertDialogAction>
+                </AlertDialogFooter>
+              </AlertDialogContent>
+            </AlertDialog>
             <Button variant="ghost" size="sm" onClick={() => logout()}>
               <LogOut className="w-4 h-4" />
             </Button>
