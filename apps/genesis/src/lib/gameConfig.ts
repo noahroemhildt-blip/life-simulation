@@ -28,10 +28,10 @@ export interface SpeciesDef {
 
 export const SPECIES: SpeciesDef[] = [
   // ─── Plants ───
-  { id: 'alge', name: 'Alge', tier: 'plant', eats: 'light', biomassPerSec: 0.2, speed: 0, hungerLimit: 0, reproduceEvery: 20, placeCost: 15, maxStage: 3, maxAge: 0, color: 'bg-emerald-500', icon: '🌿' },
-  { id: 'moos', name: 'Moos', tier: 'plant', eats: 'light', biomassPerSec: 0.4, speed: 0, hungerLimit: 0, reproduceEvery: 25, placeCost: 40, maxStage: 3, maxAge: 0, color: 'bg-emerald-600', icon: '🍀' },
-  { id: 'farn', name: 'Farn', tier: 'plant', eats: 'light', biomassPerSec: 1.0, speed: 0, hungerLimit: 0, reproduceEvery: 35, placeCost: 120, maxStage: 3, maxAge: 0, color: 'bg-emerald-700', icon: '🌱' },
-  { id: 'baum', name: 'Baum', tier: 'plant', eats: 'light', biomassPerSec: 3.0, speed: 0, hungerLimit: 0, reproduceEvery: 60, placeCost: 500, maxStage: 3, maxAge: 0, color: 'bg-green-800', icon: '🌳' },
+  { id: 'alge', name: 'Alge', tier: 'plant', eats: 'corpse', biomassPerSec: 0.2, speed: 0, hungerLimit: 0, reproduceEvery: 20, placeCost: 15, maxStage: 3, maxAge: 0, color: 'bg-emerald-500', icon: '🌿' },
+  { id: 'moos', name: 'Moos', tier: 'plant', eats: 'corpse', biomassPerSec: 0.4, speed: 0, hungerLimit: 0, reproduceEvery: 25, placeCost: 40, maxStage: 3, maxAge: 0, color: 'bg-emerald-600', icon: '🍀' },
+  { id: 'farn', name: 'Farn', tier: 'plant', eats: 'corpse', biomassPerSec: 1.0, speed: 0, hungerLimit: 0, reproduceEvery: 35, placeCost: 120, maxStage: 3, maxAge: 0, color: 'bg-emerald-700', icon: '🌱' },
+  { id: 'baum', name: 'Baum', tier: 'plant', eats: 'corpse', biomassPerSec: 3.0, speed: 0, hungerLimit: 0, reproduceEvery: 60, placeCost: 500, maxStage: 3, maxAge: 0, color: 'bg-green-800', icon: '🌳' },
 
   // ─── Herbivores ───
   { id: 'schnecke', name: 'Schnecke', tier: 'herbivore', eats: 'plant', biomassPerSec: 1.5, speed: 1, hungerLimit: 40, reproduceEvery: 30, placeCost: 140, maxStage: 3, maxAge: 30, color: 'bg-amber-500', icon: '🐌' },

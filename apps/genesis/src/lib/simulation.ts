@@ -90,6 +90,23 @@ export function tick(state: GameState): { events: string[] } {
     biomassGain += species.biomassPerSec * mult;
     cell.age++;
 
+    // Plants absorb adjacent corpses and duplicate into them
+    if (species.tier === 'plant' && species.eats === 'corpse') {
+      const nbrs = shuffle(neighbors(idx));
+      for (const ni of nbrs) {
+        if (grid[ni] === 'corpse') {
+          grid[ni] = {
+            speciesId: cell.speciesId,
+            stage: cell.stage,
+            hunger: 0,
+            age: 0,
+            reproTimer: species.reproduceEvery,
+          };
+          break;
+        }
+      }
+    }
+
     // Movement & Eating (non-plants)
     if (species.speed > 0 && species.eats !== 'light') {
       const nbrs = shuffle(neighbors(idx));
