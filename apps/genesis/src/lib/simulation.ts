@@ -97,7 +97,14 @@ export function tick(state: GameState): { events: string[] } {
 
       for (const ni of nbrs) {
         if (canEat(species.eats, grid[ni])) {
-          grid[ni] = null;
+          // Eating duplicates: prey cell becomes a clone of the eater
+          grid[ni] = {
+            speciesId: cell.speciesId,
+            stage: cell.stage,
+            hunger: 0,
+            age: 0,
+            reproTimer: species.reproduceEvery,
+          };
           cell.hunger = 0;
           ate = true;
           break;
@@ -115,16 +122,28 @@ export function tick(state: GameState): { events: string[] } {
       }
     }
 
-    // Decomposer eating corpses
+    // Decomposer eating corpses — also duplicates
     if (species.eats === 'corpse') {
       const nbrs = neighbors(idx);
       for (const ni of nbrs) {
         if (grid[ni] === 'corpse') {
-          grid[ni] = null;
+          grid[ni] = {
+            speciesId: cell.speciesId,
+            stage: cell.stage,
+            hunger: 0,
+            age: 0,
+            reproTimer: species.reproduceEvery,
+          };
           cell.hunger = 0;
           break;
         }
       }
+    }
+
+    // Age death — every creature has a limited lifespan
+    if (species.maxAge > 0 && cell.age >= species.maxAge) {
+      grid[idx] = 'corpse';
+      continue;
     }
 
     // Hunger death

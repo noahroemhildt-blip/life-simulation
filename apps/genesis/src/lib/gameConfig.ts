@@ -18,6 +18,8 @@ export interface SpeciesDef {
   placeCost: number;
   /** Max evolution stage (1-3) — start at 1 */
   maxStage: number;
+  /** Max ticks a creature lives (0 = immortal, e.g. plants) */
+  maxAge: number;
   /** color class for the grid */
   color: string;
   /** Emoji/icon for display */
@@ -26,24 +28,24 @@ export interface SpeciesDef {
 
 export const SPECIES: SpeciesDef[] = [
   // ─── Plants ───
-  { id: 'alge', name: 'Alge', tier: 'plant', eats: 'light', biomassPerSec: 0.2, speed: 0, hungerLimit: 0, reproduceEvery: 20, placeCost: 15, maxStage: 3, color: 'bg-emerald-500', icon: '🌿' },
-  { id: 'moos', name: 'Moos', tier: 'plant', eats: 'light', biomassPerSec: 0.4, speed: 0, hungerLimit: 0, reproduceEvery: 25, placeCost: 40, maxStage: 3, color: 'bg-emerald-600', icon: '🍀' },
-  { id: 'farn', name: 'Farn', tier: 'plant', eats: 'light', biomassPerSec: 1.0, speed: 0, hungerLimit: 0, reproduceEvery: 35, placeCost: 120, maxStage: 3, color: 'bg-emerald-700', icon: '🌱' },
-  { id: 'baum', name: 'Baum', tier: 'plant', eats: 'light', biomassPerSec: 3.0, speed: 0, hungerLimit: 0, reproduceEvery: 60, placeCost: 500, maxStage: 3, color: 'bg-green-800', icon: '🌳' },
+  { id: 'alge', name: 'Alge', tier: 'plant', eats: 'light', biomassPerSec: 0.2, speed: 0, hungerLimit: 0, reproduceEvery: 20, placeCost: 15, maxStage: 3, maxAge: 0, color: 'bg-emerald-500', icon: '🌿' },
+  { id: 'moos', name: 'Moos', tier: 'plant', eats: 'light', biomassPerSec: 0.4, speed: 0, hungerLimit: 0, reproduceEvery: 25, placeCost: 40, maxStage: 3, maxAge: 0, color: 'bg-emerald-600', icon: '🍀' },
+  { id: 'farn', name: 'Farn', tier: 'plant', eats: 'light', biomassPerSec: 1.0, speed: 0, hungerLimit: 0, reproduceEvery: 35, placeCost: 120, maxStage: 3, maxAge: 0, color: 'bg-emerald-700', icon: '🌱' },
+  { id: 'baum', name: 'Baum', tier: 'plant', eats: 'light', biomassPerSec: 3.0, speed: 0, hungerLimit: 0, reproduceEvery: 60, placeCost: 500, maxStage: 3, maxAge: 0, color: 'bg-green-800', icon: '🌳' },
 
   // ─── Herbivores ───
-  { id: 'schnecke', name: 'Schnecke', tier: 'herbivore', eats: 'plant', biomassPerSec: 1.5, speed: 1, hungerLimit: 40, reproduceEvery: 30, placeCost: 140, maxStage: 3, color: 'bg-amber-500', icon: '🐌' },
-  { id: 'insekt', name: 'Insekt', tier: 'herbivore', eats: 'plant', biomassPerSec: 2.5, speed: 2, hungerLimit: 20, reproduceEvery: 15, placeCost: 250, maxStage: 3, color: 'bg-amber-600', icon: '🦗' },
-  { id: 'kaninchen', name: 'Kaninchen', tier: 'herbivore', eats: 'plant', biomassPerSec: 4.0, speed: 3, hungerLimit: 25, reproduceEvery: 20, placeCost: 400, maxStage: 3, color: 'bg-amber-400', icon: '🐇' },
-  { id: 'huftier', name: 'Huftier', tier: 'herbivore', eats: 'plant', biomassPerSec: 8.0, speed: 2, hungerLimit: 30, reproduceEvery: 40, placeCost: 900, maxStage: 3, color: 'bg-orange-600', icon: '🦌' },
+  { id: 'schnecke', name: 'Schnecke', tier: 'herbivore', eats: 'plant', biomassPerSec: 1.5, speed: 1, hungerLimit: 40, reproduceEvery: 30, placeCost: 140, maxStage: 3, maxAge: 30, color: 'bg-amber-500', icon: '🐌' },
+  { id: 'insekt', name: 'Insekt', tier: 'herbivore', eats: 'plant', biomassPerSec: 2.5, speed: 2, hungerLimit: 20, reproduceEvery: 15, placeCost: 250, maxStage: 3, maxAge: 20, color: 'bg-amber-600', icon: '🦗' },
+  { id: 'kaninchen', name: 'Kaninchen', tier: 'herbivore', eats: 'plant', biomassPerSec: 4.0, speed: 3, hungerLimit: 25, reproduceEvery: 20, placeCost: 400, maxStage: 3, maxAge: 25, color: 'bg-amber-400', icon: '🐇' },
+  { id: 'huftier', name: 'Huftier', tier: 'herbivore', eats: 'plant', biomassPerSec: 8.0, speed: 2, hungerLimit: 30, reproduceEvery: 40, placeCost: 900, maxStage: 3, maxAge: 35, color: 'bg-orange-600', icon: '🦌' },
 
   // ─── Carnivores ───
-  { id: 'spinne', name: 'Spinne', tier: 'carnivore', eats: 'herbivore', biomassPerSec: 9.0, speed: 2, hungerLimit: 50, reproduceEvery: 45, placeCost: 600, maxStage: 3, color: 'bg-red-500', icon: '🕷️' },
-  { id: 'fuchs', name: 'Fuchs', tier: 'carnivore', eats: 'herbivore', biomassPerSec: 16.0, speed: 3, hungerLimit: 35, reproduceEvery: 50, placeCost: 1200, maxStage: 3, color: 'bg-red-600', icon: '🦊' },
-  { id: 'wolf', name: 'Wolf', tier: 'carnivore', eats: 'herbivore', biomassPerSec: 28.0, speed: 4, hungerLimit: 35, reproduceEvery: 60, placeCost: 2500, maxStage: 3, color: 'bg-red-700', icon: '🐺' },
+  { id: 'spinne', name: 'Spinne', tier: 'carnivore', eats: 'herbivore', biomassPerSec: 9.0, speed: 2, hungerLimit: 50, reproduceEvery: 45, placeCost: 600, maxStage: 3, maxAge: 40, color: 'bg-red-500', icon: '🕷️' },
+  { id: 'fuchs', name: 'Fuchs', tier: 'carnivore', eats: 'herbivore', biomassPerSec: 16.0, speed: 3, hungerLimit: 35, reproduceEvery: 50, placeCost: 1200, maxStage: 3, maxAge: 35, color: 'bg-red-600', icon: '🦊' },
+  { id: 'wolf', name: 'Wolf', tier: 'carnivore', eats: 'herbivore', biomassPerSec: 28.0, speed: 4, hungerLimit: 35, reproduceEvery: 60, placeCost: 2500, maxStage: 3, maxAge: 40, color: 'bg-red-700', icon: '🐺' },
 
   // ─── Decomposer ───
-  { id: 'pilz', name: 'Pilz', tier: 'decomposer', eats: 'corpse', biomassPerSec: 5.0, speed: 0, hungerLimit: 0, reproduceEvery: 30, placeCost: 300, maxStage: 3, color: 'bg-purple-500', icon: '🍄' },
+  { id: 'pilz', name: 'Pilz', tier: 'decomposer', eats: 'corpse', biomassPerSec: 5.0, speed: 0, hungerLimit: 0, reproduceEvery: 30, placeCost: 300, maxStage: 3, maxAge: 0, color: 'bg-purple-500', icon: '🍄' },
 ];
 
 export function getSpecies(id: string) {

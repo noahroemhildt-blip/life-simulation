@@ -67,7 +67,7 @@ export default function SpeciesTab({ state, unlockedSpecies }: Props) {
           <div className="col-span-2">Biomasse/s</div>
           <div className="col-span-2">Tempo</div>
           <div className="col-span-2">Hunger</div>
-          <div className="col-span-1">Stufe</div>
+          <div className="col-span-1">Alter</div>
         </div>
 
         {filtered.map(sp => {
@@ -96,7 +96,7 @@ export default function SpeciesTab({ state, unlockedSpecies }: Props) {
                 {sp.hungerLimit > 0 ? `${sp.hungerLimit} s` : '—'}
               </div>
               <div className="col-span-1 text-xs font-mono text-primary">
-                {isUnlocked ? `${stage} / ${sp.maxStage}` : '—'}
+                {sp.maxAge > 0 ? `${sp.maxAge}t` : '∞'}
               </div>
             </button>
           );
@@ -113,8 +113,10 @@ export default function SpeciesTab({ state, unlockedSpecies }: Props) {
           <p className="text-xs text-muted-foreground mb-3">
             Erzeugt {selected.biomassPerSec} Biomasse/s. Vermehrt sich alle {selected.reproduceEvery} Sekunden.
             {selected.hungerLimit > 0 && ` Verhungert nach ${selected.hungerLimit} Sekunden ohne Futter.`}
+            {selected.maxAge > 0 && ` Lebt max. ${selected.maxAge} Ticks.`}
             {selected.speed === 0 && ' Unbeweglich.'}
             {selected.speed > 0 && ` Bewegt sich ${speedLabel[selected.speed]}.`}
+            {selected.speed > 0 && ' Dupliziert sich beim Fressen.'}
           </p>
           <div className="flex gap-2">
             {Array.from({ length: selected.maxStage }, (_, i) => i + 1).map(s => {
