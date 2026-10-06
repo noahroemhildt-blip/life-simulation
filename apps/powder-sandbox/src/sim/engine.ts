@@ -46,7 +46,7 @@ const BASE: Record<number, Phys> = {
 const OVERRIDE: Record<string, Partial<Phys>> = {
   DUST: { adv: 0.7, drag: 0.02 }, SNOW: { adv: 0.7 }, ASH: { adv: 0.8 },
   LAVA: { adv: 0.3, grav: 0.15 }, MELT: { adv: 0.3 }, OIL: { adv: 0.5 },
-  FIRE: { adv: 0.6, drag: 0.06, airLoss: 0.97, hotAir: 0.0015, loss: 0.9 },
+  FIRE: { adv: 0.15, drag: 0.06, airLoss: 0.97, hotAir: 0.0015, loss: 0.9 },
   STEM: { hotAir: 0.002 }, HYDR: { adv: 2 }, OXYG: { adv: 1.5 },
 };
 const PHYS: Phys[] = E.map((e, i) => ({ ...BASE[STATE[i]], ...OVERRIDE[e.key] }));
@@ -411,7 +411,7 @@ export class Sim {
       // Auftrieb proportional zum Dichteunterschied (heißes Gas ist leichter, ideales Gasgesetz)
       const air = this.airDens(i);
       const buoy = Math.max(-1, Math.min(1, (air - this.dens(i)) / air));
-      this.pvy[i] -= buoy * (t === ID.FIRE ? 0.35 : 0.08);
+      if (t !== ID.FIRE) this.pvy[i] -= buoy * 0.08;
       if (t === ID.FIRE) temp[i] -= (temp[i] - this.hv[c]) * 0.02; // Strahlungsabkühlung
       // Verdünnung: vereinzelter Rauch löst sich in der Luft auf
       if (t === ID.SMKE && rnd() < 0.02 && this.conc(x, y) < 0.15) { type[i] = 0; return; }
@@ -540,7 +540,7 @@ export class Sim {
     } else if (st === S_GAS) {
       // Auftrieb aus echtem Dichteunterschied zur Umgebungsluft + Brownsche Diffusion
       const air = this.airDens(i);
-      const buoy = Math.max(-1, Math.min(1, (air - this.dens(i)) / air));
+      const buoy = t === ID.FIRE ? 0 : Math.max(-1, Math.min(1, (air - this.dens(i)) / air));
       const pUp = 0.33 + buoy * 0.3, pDown = 0.33 - buoy * 0.3;
       const r = rnd();
       const dy = r < pUp ? -1 : r < pUp + pDown ? 1 : 0;
