@@ -16,7 +16,7 @@ export interface Status {
   probe: { key: string; temp: number; pressure: number; density: number } | null;
 }
 
-const SCALE = 3;
+const SCALE = 2;
 
 export default function SimCanvas({ controls, onStatus, onSize }: {
   controls: React.MutableRefObject<Controls>;

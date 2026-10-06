@@ -8,12 +8,12 @@ const AIR_RHO = 1.204; // kg/m³ bei 20 °C
 const AIR_TSTEPP = 0.3;
 const AIR_TSTEPV = 0.4;
 const AIR_VADV = 0.3;
-const AIR_VLOSS = 0.999;
+const AIR_VLOSS = 0.9995;
 const AIR_PLOSS = 0.9999;
 const MAX_P = 256;
-const ADV_DIST = 0.7;
-const VORTICITY = 0.1;
-const GLOW = 2; // Auflösung des Gas-Leuchtpuffers (Pixel pro Zelle)
+const ADV_DIST = 0.9;
+const VORTICITY = 0.25;
+const GLOW = 3; // Auflösung des Gas-Leuchtpuffers (Pixel pro Zelle)
 const rnd = Math.random;
 
 const S_NONE = 0, S_POWDER = 1, S_LIQUID = 2, S_GAS = 3, S_SOLID = 4;
@@ -93,6 +93,16 @@ export class Sim {
   clearAll() {
     this.type.fill(0); this.life.fill(0); this.temp.fill(AMBIENT); this.pvx.fill(0); this.pvy.fill(0);
     this.pres.fill(0); this.vx.fill(0); this.vy.fill(0); this.hv.fill(AMBIENT); this.block.fill(0); this.glow.fill(0);
+  }
+
+  /** Bilinear interpolierter Wert eines Luftfelds an Pixelposition – weiche statt blockiger Übergänge */
+  sample(f: Float32Array, x: number, y: number) {
+    const fx = Math.min(this.cw - 1.001, Math.max(0, (x + 0.5) / CELL - 0.5));
+    const fy = Math.min(this.ch - 1.001, Math.max(0, (y + 0.5) / CELL - 0.5));
+    const ix = fx | 0, iy = fy | 0, tx = fx - ix, ty = fy - iy;
+    const a = iy * this.cw + ix;
+    const b = ix + 1 < this.cw ? a + 1 : a, d = iy + 1 < this.ch ? a + this.cw : a, e = d + (b - a);
+    return (f[a] * (1 - tx) + f[b] * tx) * (1 - ty) + (f[d] * (1 - tx) + f[e] * tx) * ty;
   }
 
   cell(x: number, y: number) { return ((y / CELL) | 0) * this.cw + ((x / CELL) | 0); }
@@ -300,6 +310,7 @@ export class Sim {
     this.frame++;
     const b = this.block; this.block = this.blockNext; this.blockNext = b; b.fill(0);
     this.updateAir();
+    this.updateAir();
     const { w, h, type } = this;
     const l2r = this.frame % 2 === 0;
     let count = 0;
@@ -396,8 +407,9 @@ export class Sim {
 
     if (st === S_SOLID) return;
 
-    let pvx = this.pvx[i] * ph.loss + ph.adv * this.vx[c];
-    let pvy = this.pvy[i] * ph.loss + ph.adv * this.vy[c] + ph.grav;
+    const ax = this.sample(this.vx, x, y), ay = this.sample(this.vy, x, y);
+    let pvx = this.pvx[i] * ph.loss + ph.adv * ax;
+    let pvy = this.pvy[i] * ph.loss + ph.adv * ay + ph.grav;
     pvx = Math.max(-10, Math.min(10, pvx)); pvy = Math.max(-10, Math.min(10, pvy));
     this.pvx[i] = pvx; this.pvy[i] = pvy;
     this.vx[c] = this.vx[c] * ph.airLoss + ph.drag * pvx;
@@ -539,7 +551,7 @@ export class Sim {
         case 'ERAS': this.type[i] = 0; break;
         case 'HEAT': if (cur && cur !== ID.WALL) this.temp[i] = Math.min(9000, this.temp[i] + 25); else if (!cur) this.hv[this.cell(x, y)] += 2; break;
         case 'COOL': if (cur && cur !== ID.WALL) this.temp[i] = Math.max(-273, this.temp[i] - 25); else if (!cur) this.hv[this.cell(x, y)] -= 2; break;
-        case 'WIND': if (wind) { const c = this.cell(x, y); this.vx[c] += wind.dx * 0.05; this.vy[c] += wind.dy * 0.05; } break;
+        case 'WIND': if (wind) { const f = 1 - Math.sqrt(dx * dx + dy * dy) / (r + 1); const c = this.cell(x, y); const k = 0.04 * f / (CELL * CELL) * 4; this.vx[c] = Math.max(-MAX_P, Math.min(MAX_P, this.vx[c] + wind.dx * k)); this.vy[c] = Math.max(-MAX_P, Math.min(MAX_P, this.vy[c] + wind.dy * k)); this.pres[c] += (Math.abs(wind.dx) + Math.abs(wind.dy)) * k * 0.05; } break;
         case 'SPRK': if (cur && E[cur].conductor && this.life[i] === 0) this.sparkAt(i); break;
         default:
           if (!cur && (r < 2 || rnd() < 0.6 || STATE[t] === S_SOLID)) this.place(i, t);
@@ -567,30 +579,49 @@ export class Sim {
         r += glow[o] * f; g += glow[o + 1] * f; b += glow[o + 2] * f;
       }
       const o = (gy * gw + gx) * 3;
-      glowTmp[o] = r * 0.88; glowTmp[o + 1] = g * 0.88; glowTmp[o + 2] = b * 0.88;
+      glowTmp[o] = r * 0.93; glowTmp[o + 1] = g * 0.93; glowTmp[o + 2] = b * 0.93;
     }
     for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
       const i = y * w + x, t = type[i];
       if (!t || STATE[t] !== S_GAS) continue;
       const o = (((y / GLOW) | 0) * gw + ((x / GLOW) | 0)) * 3;
       if (t === ID.FIRE) {
-        const f = Math.min(1, life[i] / 40) * 0.5;
+        const f = Math.min(1, life[i] / 40) * 0.22;
         glowTmp[o] += 255 * f; glowTmp[o + 1] += (80 + 120 * f) * f; glowTmp[o + 2] += 20 * f;
       } else {
         const c = this.color(i, t);
-        const a = 0.09;
+        const a = 0.035;
         glowTmp[o] += c[0] * a; glowTmp[o + 1] += c[1] * a; glowTmp[o + 2] += c[2] * a;
-        if (temp[i] > 500) { const f = Math.min(1, (temp[i] - 500) / 1500) * 0.25; glowTmp[o] += 255 * f; glowTmp[o + 1] += 90 * f; }
+        if (temp[i] > 500) { const f = Math.min(1, (temp[i] - 500) / 1500) * 0.1; glowTmp[o] += 255 * f; glowTmp[o + 1] += 90 * f; }
       }
     }
-    this.glow = glowTmp; this.glowTmp = glow;
+    // zweiter Weichzeichner-Durchgang
+    for (let gy = 0; gy < gh; gy++) for (let gx = 0; gx < gw; gx++) {
+      let r = 0, g = 0, b = 0, k = 0;
+      for (let j = -1; j <= 1; j++) for (let i = -1; i <= 1; i++, k++) {
+        const xx = Math.min(gw - 1, Math.max(0, gx + i)), yy = Math.min(gh - 1, Math.max(0, gy + j));
+        const o = (yy * gw + xx) * 3, f = KERNEL[k];
+        r += glowTmp[o] * f; g += glowTmp[o + 1] * f; b += glowTmp[o + 2] * f;
+      }
+      const o = (gy * gw + gx) * 3;
+      glow[o] = r; glow[o + 1] = g; glow[o + 2] = b;
+    }
+  }
+
+  /** Glow bilinear abtasten */
+  glowAt(x: number, y: number, out: number[]) {
+    const { gw, gh, glow } = this;
+    const fx = Math.min(gw - 1.001, Math.max(0, (x + 0.5) / GLOW - 0.5)), fy = Math.min(gh - 1.001, Math.max(0, (y + 0.5) / GLOW - 0.5));
+    const ix = fx | 0, iy = fy | 0, tx = fx - ix, ty = fy - iy;
+    const a = (iy * gw + ix) * 3, b = ix + 1 < gw ? a + 3 : a, d = iy + 1 < gh ? a + gw * 3 : a, e = d + (b - a);
+    for (let c = 0; c < 3; c++) out[c] = (glow[a + c] * (1 - tx) + glow[b + c] * tx) * (1 - ty) + (glow[d + c] * (1 - tx) + glow[e + c] * tx) * ty;
   }
 
   render(data: Uint8ClampedArray, view: View) {
     const { type, temp, shade, life, w } = this;
     const n = type.length;
     if (view === 'normal') this.updateGlow();
-    const glow = this.glow;
+    const gc = [0, 0, 0];
     for (let i = 0; i < n; i++) {
       const t = type[i];
       const o = i * 4;
@@ -617,19 +648,19 @@ export class Sim {
         }
         if (st === S_GAS && view === 'normal') {
           // Gase halbtransparent – das Leuchten kommt aus dem Glow-Puffer
-          const a = t === ID.FIRE ? 0.55 : 0.3;
+          const a = t === ID.FIRE ? 0.3 : 0.12;
           r += (cr - r) * a; g += (cg - g) * a; b += (cb - b) * a;
         } else { r = cr; g = cg; b = cb; }
       }
       if (view === 'normal') {
-        const go = (((y / GLOW) | 0) * this.gw + ((x / GLOW) | 0)) * 3;
-        r += glow[go]; g += glow[go + 1]; b += glow[go + 2];
+        this.glowAt(x, y, gc);
+        r += gc[0]; g += gc[1]; b += gc[2];
       } else if (view === 'pressure') {
-        const c = this.cell(x, y);
-        const p = this.pres[c];
+        const p = this.sample(this.pres, x, y);
+        const wv = Math.abs(this.sample(this.vx, x, y)) + Math.abs(this.sample(this.vy, x, y));
         r *= 0.4; g *= 0.4; b *= 0.4;
         if (p > 0) r += Math.min(220, p * 40); else b += Math.min(220, -p * 40);
-        g += Math.min(160, (Math.abs(this.vx[c]) + Math.abs(this.vy[c])) * 40);
+        g += Math.min(160, wv * 40);
       }
       data[o] = r; data[o + 1] = g; data[o + 2] = b; data[o + 3] = 255;
     }
@@ -643,7 +674,7 @@ export class Sim {
     let key = E[t].key;
     if (t === FRZN || t === MELT || t === VAPR) key = `${E[this.ctype[i]].key} (${PHASE_LABEL[PH[t]]})`;
     else if (t === SPRK) key = E[this.ctype[i]].key;
-    return { key, temp: t ? this.temp[i] : this.hv[c], pressure: this.pres[c], density: this.dens(i) };
+    return { key, temp: t ? this.temp[i] : this.hv[c], pressure: this.sample(this.pres, x, y), density: this.dens(i) };
   }
 }
 
