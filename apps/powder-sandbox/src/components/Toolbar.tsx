@@ -1,13 +1,12 @@
-import { Pause, Play, SkipForward, Trash2, Dot } from 'lucide-react';
-import { Slider } from '@project/components/ui/slider';
+import { Pause, Play, SkipForward, Trash2 } from 'lucide-react';
 import { cn } from '@project/components/lib/utils';
 import { CATEGORIES, Category, ELEMENTS } from '../sim/elements';
 import { View } from '../sim/engine';
 
 const VIEWS: { id: View; label: string }[] = [
-  { id: 'normal', label: 'Normal' },
-  { id: 'heat', label: 'Wärme' },
-  { id: 'pressure', label: 'Druck' },
+  { id: 'normal', label: 'N' },
+  { id: 'heat', label: 'W' },
+  { id: 'pressure', label: 'D' },
 ];
 
 interface Props {
@@ -19,69 +18,61 @@ interface Props {
   view: View; setView: (v: View) => void;
 }
 
+const textOn = ([r, g, b]: number[]) => (r * 0.299 + g * 0.587 + b * 0.114 > 140 ? '#111' : '#fff');
+
 export default function Toolbar(p: Props) {
   const items = ELEMENTS.filter((e) => e.cat === p.tab && !e.hidden);
-  const sel = ELEMENTS.find((e) => e.key === p.selected);
   return (
-    <div className="border-t border-border bg-card select-none">
-      <div className="flex flex-wrap items-center gap-2 px-3 py-2 text-sm">
-        <IconBtn title="Pause (Leertaste)" onClick={p.togglePause} active={p.paused}>
-          {p.paused ? <Play className="h-4 w-4" /> : <Pause className="h-4 w-4" />}
-        </IconBtn>
-        <IconBtn title="Ein Schritt (F)" onClick={p.step}><SkipForward className="h-4 w-4" /></IconBtn>
-        <IconBtn title="Fläche leeren (C)" onClick={p.clear}><Trash2 className="h-4 w-4" /></IconBtn>
-        <div className="mx-2 flex items-center gap-3">
-          <span className="text-muted-foreground">Pinsel</span>
-          <Slider className="w-28" min={1} max={30} step={1} value={[p.size]} onValueChange={(v) => p.setSize(v[0])} />
-          <span className="w-12 font-mono text-xs">{p.size} px</span>
-        </div>
-        <span className="hidden md:block truncate text-xs text-muted-foreground">
-          <span className="font-mono text-primary">{sel?.key}</span> · {sel?.desc}
-        </span>
-        <div className="ml-auto flex rounded-md border border-border p-0.5">
+    <div className="bg-card select-none">
+      <div className="flex items-center gap-1 overflow-x-auto px-1.5 pt-1">
+        {CATEGORIES.map((c) => (
+          <button key={c.id} onClick={() => p.setTab(c.id)}
+            className={cn('whitespace-nowrap rounded px-2.5 py-0.5 text-xs transition-colors',
+              p.tab === c.id ? 'bg-primary text-primary-foreground font-medium' : 'text-muted-foreground hover:text-foreground')}>
+            {c.label}
+          </button>
+        ))}
+        <div className="ml-auto flex shrink-0 items-center gap-1">
+          <Mini title="Pause (Leertaste)" onClick={p.togglePause} active={p.paused}>
+            {p.paused ? <Play className="h-3.5 w-3.5" /> : <Pause className="h-3.5 w-3.5" />}
+          </Mini>
+          <Mini title="Ein Schritt (F)" onClick={p.step}><SkipForward className="h-3.5 w-3.5" /></Mini>
+          <Mini title="Leeren (C)" onClick={p.clear}><Trash2 className="h-3.5 w-3.5" /></Mini>
+          <Mini title="Pinsel kleiner ([)" onClick={() => p.setSize(p.size - 1)}>−</Mini>
+          <span className="w-6 text-center font-mono text-[10px] text-muted-foreground">{p.size}</span>
+          <Mini title="Pinsel größer (])" onClick={() => p.setSize(p.size + 1)}>+</Mini>
           {VIEWS.map((v, i) => (
-            <button key={v.id} onClick={() => p.setView(v.id)} title={`Taste ${i + 1}`}
-              className={cn('rounded px-3 py-1 text-xs transition-colors', p.view === v.id ? 'bg-primary text-primary-foreground' : 'text-muted-foreground hover:text-foreground')}>
-              {v.label}
-            </button>
+            <Mini key={v.id} title={['Normal', 'Wärme', 'Druck'][i] + ` (${i + 1})`} onClick={() => p.setView(v.id)} active={p.view === v.id}>
+              <span className="font-mono text-[10px]">{v.label}</span>
+            </Mini>
           ))}
         </div>
       </div>
-      <div className="flex min-h-[44px] flex-wrap gap-1.5 px-3 pb-2">
+      <div className="flex flex-wrap gap-1 px-1.5 py-1">
         {items.map((e) => (
           <button key={e.key} onClick={() => p.setSelected(e.key)} title={`${e.name} – ${e.desc}`}
-            className={cn('group flex items-center gap-2 rounded border px-2.5 py-1.5 font-mono text-xs font-medium transition-all',
-              p.selected === e.key ? 'border-primary bg-primary/15 text-foreground' : 'border-border bg-muted/50 text-muted-foreground hover:text-foreground hover:border-muted-foreground/40')}>
-            <span className="h-3 w-3 rounded-sm" style={{ background: `rgb(${e.color.join(',')})` }} />
+            style={{ background: `rgb(${e.color.join(',')})`, color: textOn(e.color) }}
+            className={cn('rounded px-2 py-1 font-mono text-[11px] font-bold transition-transform hover:scale-105',
+              p.selected === e.key ? 'ring-2 ring-foreground scale-105' : 'opacity-85')}>
             {e.key}
           </button>
         ))}
         {p.tab === 'tools' && (
-          <button onClick={() => p.setSize(1)} title="Pinselgröße auf 1 Pixel setzen"
-            className={cn('flex items-center gap-1 rounded border px-2.5 py-1.5 font-mono text-xs font-medium',
-              p.size === 1 ? 'border-primary bg-primary/15' : 'border-border bg-muted/50 text-muted-foreground hover:text-foreground')}>
-            <Dot className="h-3 w-3" /> 1PX
+          <button onClick={() => p.setSize(1)} title="1-Pixel-Pinsel"
+            className={cn('rounded bg-foreground px-2 py-1 font-mono text-[11px] font-bold text-background', p.size === 1 && 'ring-2 ring-primary')}>
+            1PX
           </button>
         )}
-      </div>
-      <div className="flex overflow-x-auto border-t border-border px-2">
-        {CATEGORIES.map((c) => (
-          <button key={c.id} onClick={() => p.setTab(c.id)}
-            className={cn('whitespace-nowrap border-t-2 px-4 py-2 text-sm transition-colors',
-              p.tab === c.id ? 'border-primary font-medium text-foreground' : 'border-transparent text-muted-foreground hover:text-foreground')}>
-            {c.label}
-          </button>
-        ))}
       </div>
     </div>
   );
 }
 
-function IconBtn({ children, onClick, title, active }: { children: React.ReactNode; onClick: () => void; title: string; active?: boolean }) {
+function Mini({ children, onClick, title, active }: { children: React.ReactNode; onClick: () => void; title: string; active?: boolean }) {
   return (
     <button onClick={onClick} title={title}
-      className={cn('flex h-8 w-8 items-center justify-center rounded-md border transition-colors',
-        active ? 'border-primary bg-primary text-primary-foreground' : 'border-border text-muted-foreground hover:text-foreground hover:bg-accent')}>
+      className={cn('flex h-6 w-6 items-center justify-center rounded text-xs transition-colors',
+        active ? 'bg-primary text-primary-foreground' : 'text-muted-foreground hover:text-foreground hover:bg-accent')}>
       {children}
     </button>
   );

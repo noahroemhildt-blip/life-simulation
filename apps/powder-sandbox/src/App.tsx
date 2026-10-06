@@ -40,14 +40,10 @@ export default function App() {
   const pr = status.probe;
   return (
     <div className="flex h-full flex-col bg-background">
-      <div className="flex items-center justify-between border-b border-border px-3 py-1.5 font-mono text-xs text-muted-foreground">
-        <span>
-          <span className="font-bold text-primary">POWDER</span> SANDBOX · {status.fps} FPS · {status.count.toLocaleString('de-DE')} Partikel
-          {paused && <span className="ml-2 text-primary">[PAUSIERT]</span>}
-        </span>
-        <span>
-          {pr ? `${pr.key === 'NONE' ? 'Luft' : pr.key} · ${pr.temp !== null ? `${pr.temp.toFixed(0)} °C` : '—'} · Druck ${pr.pressure.toFixed(1)}` : 'Linksklick malt · Rechtsklick löscht · Mausrad = Pinsel'}
-        </span>
+      <div className="pointer-events-none fixed left-2 top-1.5 z-10 font-mono text-[10px] text-white/50">
+        {status.fps} FPS · {status.count.toLocaleString('de-DE')}
+        {pr && pr.key !== 'NONE' && ` · ${pr.key} ${pr.temp !== null ? pr.temp.toFixed(0) + ' °C' : ''} · P ${pr.pressure.toFixed(1)}`}
+        {paused && ' · PAUSE'}
       </div>
       <SimCanvas controls={controls} onStatus={setStatus} onSize={bumpSize} />
       <Toolbar tab={tab} setTab={setTab} selected={selected} setSelected={setSelected}
