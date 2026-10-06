@@ -13,7 +13,7 @@ export interface Controls {
 export interface Status {
   fps: number;
   count: number;
-  probe: { key: string; temp: number | null; pressure: number } | null;
+  probe: { key: string; temp: number; pressure: number; density: number } | null;
 }
 
 const SCALE = 3;
