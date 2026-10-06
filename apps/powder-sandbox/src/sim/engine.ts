@@ -1,12 +1,47 @@
 import { ELEMENTS as E, ID } from './elements';
 
+// Luftsimulation nach dem Vorbild von The Powder Toy (src/simulation/Air.cpp):
+// grobes 4x4-Zellraster mit Druck (pv), Geschwindigkeit (vx/vy) und Lufttemperatur (hv).
 const CELL = 4;
 const AMBIENT = 22;
+const AIR_TSTEPP = 0.3;
+const AIR_TSTEPV = 0.4;
+const AIR_VADV = 0.3;
+const AIR_VLOSS = 0.999;
+const AIR_PLOSS = 0.9999;
+const MAX_P = 256;
+const ADV_DIST = 0.7;
+const VORTICITY = 0.1;
 const rnd = Math.random;
 
 const S_NONE = 0, S_POWDER = 1, S_LIQUID = 2, S_GAS = 3, S_SOLID = 4;
 const STATE = E.map((e) => ({ none: S_NONE, powder: S_POWDER, liquid: S_LIQUID, gas: S_GAS, solid: S_SOLID })[e.state]);
 const DENS = E.map((e) => e.density);
+
+// Teilchen-Luft-Kopplung wie in TPT: Advection (wie stark die Luft mitreißt),
+// AirDrag (wie stark das Teilchen die Luft anschiebt), Loss (Eigenreibung), Gravity, HotAir (Druck durch Hitze)
+interface Phys { adv: number; drag: number; airLoss: number; loss: number; grav: number; hotAir: number }
+const BASE: Record<number, Phys> = {
+  [S_POWDER]: { adv: 0.4, drag: 0.04, airLoss: 0.94, loss: 0.95, grav: 0.1, hotAir: 0 },
+  [S_LIQUID]: { adv: 0.6, drag: 0.01, airLoss: 0.98, loss: 0.98, grav: 0.1, hotAir: 0 },
+  [S_GAS]: { adv: 1.0, drag: 0.01, airLoss: 0.99, loss: 0.99, grav: 0, hotAir: 0.0005 },
+  [S_SOLID]: { adv: 0, drag: 0, airLoss: 0.9, loss: 0, grav: 0, hotAir: 0 },
+  [S_NONE]: { adv: 0, drag: 0, airLoss: 1, loss: 0, grav: 0, hotAir: 0 },
+};
+const OVERRIDE: Record<string, Partial<Phys>> = {
+  DUST: { adv: 0.7, drag: 0.02 }, SNOW: { adv: 0.7 }, ASH: { adv: 0.8 }, SALT: { adv: 0.4 },
+  LAVA: { adv: 0.3, grav: 0.15 }, OIL: { adv: 0.5 },
+  FIRE: { adv: 0.9, drag: 0.04, airLoss: 0.97, hotAir: 0.004, grav: -0.05 },
+  SMKE: { adv: 0.9, grav: -0.02 }, STEM: { hotAir: 0.002, grav: -0.02 }, HYDR: { adv: 2, grav: -0.04 },
+  GAS: { adv: 1.0 }, OXYG: { adv: 2 }, NITG: { adv: 1.0 },
+};
+const PHYS: Phys[] = E.map((e, i) => ({ ...BASE[STATE[i]], ...OVERRIDE[e.key] }));
+
+const KERNEL = (() => {
+  const k: number[] = []; let s = 0;
+  for (let j = -1; j <= 1; j++) for (let i = -1; i <= 1; i++) { const v = Math.exp(-2 * (i * i + j * j)); k.push(v); s += v; }
+  return k.map((v) => v / s);
+})();
 
 export type View = 'normal' | 'heat' | 'pressure';
 
@@ -14,8 +49,11 @@ export class Sim {
   w: number; h: number;
   type: Uint8Array; ctype: Uint8Array; shade: Uint8Array;
   temp: Float32Array; life: Int16Array; moved: Uint32Array;
+  pvx: Float32Array; pvy: Float32Array;
   cw: number; ch: number;
-  pres: Float32Array; vx: Float32Array; vy: Float32Array;
+  pres: Float32Array; vx: Float32Array; vy: Float32Array; hv: Float32Array;
+  opv: Float32Array; ovx: Float32Array; ovy: Float32Array; ohv: Float32Array;
+  block: Uint8Array; blockNext: Uint8Array;
   frame = 0;
   count = 0;
 
@@ -24,14 +62,19 @@ export class Sim {
     const n = w * h;
     this.type = new Uint8Array(n); this.ctype = new Uint8Array(n); this.shade = new Uint8Array(n);
     this.temp = new Float32Array(n).fill(AMBIENT); this.life = new Int16Array(n); this.moved = new Uint32Array(n);
+    this.pvx = new Float32Array(n); this.pvy = new Float32Array(n);
     this.cw = Math.ceil(w / CELL); this.ch = Math.ceil(h / CELL);
     const cn = this.cw * this.ch;
     this.pres = new Float32Array(cn); this.vx = new Float32Array(cn); this.vy = new Float32Array(cn);
+    this.hv = new Float32Array(cn).fill(AMBIENT);
+    this.opv = new Float32Array(cn); this.ovx = new Float32Array(cn); this.ovy = new Float32Array(cn);
+    this.ohv = new Float32Array(cn);
+    this.block = new Uint8Array(cn); this.blockNext = new Uint8Array(cn);
   }
 
   clearAll() {
-    this.type.fill(0); this.life.fill(0); this.temp.fill(AMBIENT);
-    this.pres.fill(0); this.vx.fill(0); this.vy.fill(0);
+    this.type.fill(0); this.life.fill(0); this.temp.fill(AMBIENT); this.pvx.fill(0); this.pvy.fill(0);
+    this.pres.fill(0); this.vx.fill(0); this.vy.fill(0); this.hv.fill(AMBIENT); this.block.fill(0);
   }
 
   cell(x: number, y: number) { return ((y / CELL) | 0) * this.cw + ((x / CELL) | 0); }
@@ -42,22 +85,26 @@ export class Sim {
     this.temp[i] = temp ?? e.temp;
     this.life[i] = e.life ? Math.round(e.life * (0.6 + rnd() * 0.8)) : 0;
     this.ctype[i] = 0;
+    this.pvx[i] = 0; this.pvy[i] = 0;
     this.shade[i] = (rnd() * 255) | 0;
   }
 
   change(i: number, key: string) {
-    const t = this.temp[i];
+    const t = this.temp[i], vx = this.pvx[i], vy = this.pvy[i];
     this.place(i, ID[key], t);
+    this.pvx[i] = vx; this.pvy[i] = vy;
     this.moved[i] = this.frame;
   }
 
   swap(a: number, b: number) {
-    const { type, ctype, shade, temp, life } = this;
+    const { type, ctype, shade, temp, life, pvx, pvy } = this;
     let s = type[a]; type[a] = type[b]; type[b] = s;
     s = ctype[a]; ctype[a] = ctype[b]; ctype[b] = s;
     s = shade[a]; shade[a] = shade[b]; shade[b] = s;
-    let f = temp[a]; temp[a] = temp[b]; temp[b] = f;
     s = life[a]; life[a] = life[b]; life[b] = s;
+    let f = temp[a]; temp[a] = temp[b]; temp[b] = f;
+    f = pvx[a]; pvx[a] = pvx[b]; pvx[b] = f;
+    f = pvy[a]; pvy[a] = pvy[b]; pvy[b] = f;
     this.moved[b] = this.frame;
   }
 
@@ -66,7 +113,8 @@ export class Sim {
     for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) {
       const nx = cx + dx, ny = cy + dy;
       if (nx < 0 || ny < 0 || nx >= this.cw || ny >= this.ch) continue;
-      this.pres[ny * this.cw + nx] += amount * (dx || dy ? 0.5 : 1);
+      const c = ny * this.cw + nx;
+      this.pres[c] = Math.min(MAX_P, this.pres[c] + amount * (dx || dy ? 0.5 : 1));
     }
   }
 
@@ -80,7 +128,8 @@ export class Sim {
       if (t === 0 && rnd() < 0.5) this.place(j, ID.FIRE, 1200 + power * 100);
       else if (t) this.temp[j] += 300 * power / (1 + dx * dx + dy * dy);
     }
-    this.addPressure(x, y, power * 3);
+    this.addPressure(x, y, power * 4);
+    this.hv[this.cell(x, y)] += power * 60;
   }
 
   ignite(i: number, x: number, y: number) {
@@ -88,12 +137,12 @@ export class Sim {
     const e = E[t];
     if (t === ID.THRM) { this.change(i, 'LAVA'); this.temp[i] = 2700; return; }
     if (e.explosive) { this.place(i, ID.FIRE, 1500); this.explode(x, y, e.explosive); return; }
-    if (t === ID.HYDR) { this.change(i, 'STEM'); this.temp[i] = 1200; this.addPressure(x, y, 0.4); return; }
+    if (t === ID.HYDR) { this.change(i, 'STEM'); this.temp[i] = 1200; this.addPressure(x, y, 0.6); return; }
     if (t === ID.WOOD && rnd() < 0.15) { this.change(i, 'COAL'); return; }
     const old = this.temp[i];
     this.place(i, ID.FIRE, Math.max(old, 900));
     if (t === ID.COAL) { this.life[i] = 260; this.temp[i] = 1300; }
-    if (t === ID.DUST) this.addPressure(x, y, 0.15);
+    if (t === ID.DUST) this.addPressure(x, y, 0.3);
   }
 
   canMove(a: number, b: number, dir: number) {
@@ -102,8 +151,8 @@ export class Sim {
     const sb = STATE[tb];
     if (sb === S_SOLID || sb === S_NONE) return false;
     const da = DENS[this.type[a]], db = DENS[tb];
-    if (dir > 0) return db < da; // nach unten
-    if (dir < 0) return db > da && sb !== S_POWDER; // nach oben
+    if (dir > 0) return db < da;
+    if (dir < 0) return db > da && sb !== S_POWDER;
     return sb === S_GAS && STATE[this.type[a]] !== S_GAS ? true : db < da && sb === STATE[this.type[a]];
   }
 
@@ -116,27 +165,85 @@ export class Sim {
     return j;
   }
 
+  vort(c: number) {
+    const { vx, vy, block, cw } = this;
+    const dvydx = block[c] || block[c + 1] || block[c - 1] ? 0 : vy[c + 1] - vy[c - 1];
+    const dvxdy = block[c] || block[c + cw] || block[c - cw] ? 0 : vx[c + cw] - vx[c - cw];
+    return (dvydx - dvxdy) * 0.5;
+  }
+
   updateAir() {
-    const { cw, ch, pres, vx, vy, type, w } = this;
-    for (let cy = 0; cy < ch; cy++) for (let cx = 0; cx < cw; cx++) {
-      const c = cy * cw + cx;
-      const px = Math.min(cx * CELL + 2, w - 1), py = Math.min(cy * CELL + 2, this.h - 1);
-      if (type[py * w + px] === ID.WALL) { vx[c] = 0; vy[c] = 0; pres[c] *= 0.5; continue; }
-      if (cx < cw - 1) vx[c] += (pres[c] - pres[c + 1]) * 0.3; else vx[c] = 0;
-      if (cy < ch - 1) vy[c] += (pres[c] - pres[c + cw]) * 0.3; else vy[c] = 0;
-      vx[c] *= 0.97; vy[c] *= 0.97;
-      if (vx[c] > 8) vx[c] = 8; else if (vx[c] < -8) vx[c] = -8;
-      if (vy[c] > 8) vy[c] = 8; else if (vy[c] < -8) vy[c] = -8;
+    const { cw, ch, pres: pv, vx, vy, hv, block } = this;
+    // Ränder lassen Druck und Wind entweichen
+    for (let y = 0; y < ch; y++) for (let x = 0; x < cw; x++) {
+      if (x > 1 && x < cw - 2 && y > 1 && y < ch - 2) continue;
+      const c = y * cw + x;
+      pv[c] *= 0.8; vx[c] *= 0.9; vy[c] *= 0.9; hv[c] = AMBIENT;
     }
-    for (let cy = 0; cy < ch; cy++) for (let cx = 0; cx < cw; cx++) {
-      const c = cy * cw + cx;
-      const div = vx[c] - (cx > 0 ? vx[c - 1] : 0) + vy[c] - (cy > 0 ? vy[c - cw] : 0);
-      pres[c] = (pres[c] - div * 0.3) * 0.992;
+    // Geschwindigkeit an Wänden löschen
+    for (let y = 1; y < ch - 1; y++) for (let x = 1; x < cw - 1; x++) {
+      const c = y * cw + x;
+      if (block[c]) { vx[c] = vx[c - 1] = vx[c + 1] = 0; vy[c] = vy[c - cw] = vy[c + cw] = 0; }
     }
+    // Druck aus Divergenz
+    for (let y = 1; y < ch - 1; y++) for (let x = 1; x < cw - 1; x++) {
+      const c = y * cw + x;
+      const dp = vx[c - 1] - vx[c + 1] + vy[c - cw] - vy[c + cw];
+      pv[c] = pv[c] * AIR_PLOSS + dp * AIR_TSTEPP * 0.5;
+    }
+    // Geschwindigkeit aus Druckgradient
+    for (let y = 1; y < ch - 1; y++) for (let x = 1; x < cw - 1; x++) {
+      const c = y * cw + x;
+      vx[c] = vx[c] * AIR_VLOSS + (pv[c - 1] - pv[c + 1]) * AIR_TSTEPV * 0.5;
+      vy[c] = vy[c] * AIR_VLOSS + (pv[c - cw] - pv[c + cw]) * AIR_TSTEPV * 0.5;
+      if (block[c - 1] || block[c] || block[c + 1]) vx[c] = 0;
+      if (block[c - cw] || block[c] || block[c + cw]) vy[c] = 0;
+    }
+    // Glätten (Gauß-Kern), semi-lagrangesche Advection, Wirbelverstärkung, Konvektion
+    const { opv, ovx, ovy, ohv } = this;
+    for (let y = 0; y < ch; y++) for (let x = 0; x < cw; x++) {
+      const c = y * cw + x;
+      let dx = 0, dy = 0, dp = 0, dh = 0, k = 0;
+      for (let j = -1; j <= 1; j++) for (let i = -1; i <= 1; i++, k++) {
+        const f = KERNEL[k];
+        const yy = y + j, xx = x + i;
+        const n = yy > 0 && yy < ch - 1 && xx > 0 && xx < cw - 1 && !block[yy * cw + xx] ? yy * cw + xx : c;
+        dx += vx[n] * f; dy += vy[n] * f; dp += pv[n] * f; dh += hv[n] * f;
+      }
+      let tx = x - dx * ADV_DIST, ty = y - dy * ADV_DIST;
+      const ii = Math.floor(tx), jj = Math.floor(ty);
+      if (!block[c] && ii >= 2 && ii < cw - 3 && jj >= 2 && jj < ch - 3) {
+        tx -= ii; ty -= jj;
+        const a = jj * cw + ii, b = a + 1, d = a + cw, e = d + 1;
+        const wa = (1 - tx) * (1 - ty), wb = tx * (1 - ty), wd = (1 - tx) * ty, we = tx * ty;
+        dx = dx * (1 - AIR_VADV) + AIR_VADV * (wa * vx[a] + wb * vx[b] + wd * vx[d] + we * vx[e]);
+        dy = dy * (1 - AIR_VADV) + AIR_VADV * (wa * vy[a] + wb * vy[b] + wd * vy[d] + we * vy[e]);
+        dh = dh * (1 - AIR_VADV) + AIR_VADV * (wa * hv[a] + wb * hv[b] + wd * hv[d] + we * hv[e]);
+      }
+      if (x > 1 && x < cw - 2 && y > 1 && y < ch - 2) {
+        const dwx = (Math.abs(this.vort(c + 1)) - Math.abs(this.vort(c - 1))) * 0.5;
+        const dwy = (Math.abs(this.vort(c + cw)) - Math.abs(this.vort(c - cw))) * 0.5;
+        const norm = Math.hypot(dwx, dwy) + 0.001;
+        const wv = this.vort(c);
+        dx += (VORTICITY / 5) * (dwy / norm) * wv;
+        dy += (VORTICITY / 5) * (-dwx / norm) * wv;
+        // Boussinesq-Konvektion: warme Luft steigt, kalte sinkt
+        const weight = Math.min(0.01, (hv[c] - AMBIENT) / 10000);
+        dy -= weight;
+      }
+      if (block[c]) dh = hv[c];
+      ovx[c] = Math.max(-MAX_P, Math.min(MAX_P, dx));
+      ovy[c] = Math.max(-MAX_P, Math.min(MAX_P, dy));
+      opv[c] = Math.max(-MAX_P, Math.min(MAX_P, dp));
+      ohv[c] = dh + (AMBIENT - dh) * 0.0005;
+    }
+    this.vx = ovx; this.ovx = vx; this.vy = ovy; this.ovy = vy;
+    this.pres = opv; this.opv = pv; this.hv = ohv; this.ohv = hv;
   }
 
   step() {
     this.frame++;
+    const b = this.block; this.block = this.blockNext; this.blockNext = b; b.fill(0);
     this.updateAir();
     const { w, h, type } = this;
     const l2r = this.frame % 2 === 0;
@@ -148,6 +255,7 @@ export class Sim {
         const t = type[i];
         if (!t) continue;
         count++;
+        if (t === ID.WALL) { this.blockNext[this.cell(x, y)] = 1; continue; }
         if (this.moved[i] === this.frame) continue;
         this.update(i, x, y, t);
       }
@@ -167,7 +275,6 @@ export class Sim {
     const e = E[t];
     const { type, temp, life } = this;
 
-    // Lebensdauer
     if (t === ID.SPRK) {
       if (--life[i] <= 0) { type[i] = this.ctype[i] || ID.METL; life[i] = 6; }
       else this.spark(i, x, y);
@@ -181,48 +288,78 @@ export class Sim {
       }
     } else if (e.conductor && life[i] > 0) life[i]--;
 
-    // Wärmeleitung
+    const c = this.cell(x, y);
+    const ph = PHYS[t];
+
+    // Wärmeleitung zwischen Teilchen
     const n = this.randNeighbor(x, y);
     if (n >= 0 && e.conduct > 0) {
       const tn = type[n];
       if (tn && E[tn].conduct > 0) {
         const d = (temp[n] - temp[i]) * Math.min(e.conduct, E[tn].conduct) * 0.5;
         temp[i] += d; temp[n] -= d;
-      } else if (!tn) temp[i] += (AMBIENT - temp[i]) * 0.002;
+      }
     }
+    // Wärmeaustausch mit der Umgebungsluft
+    if (e.conduct > 0) {
+      const d = (temp[i] - this.hv[c]) * e.conduct * 0.03;
+      temp[i] -= d * 0.4; this.hv[c] += d * 0.6;
+    }
+    // Heiße Gase dehnen sich aus und erzeugen Druck
+    if (ph.hotAir && temp[i] > AMBIENT) this.pres[c] = Math.min(MAX_P, this.pres[c] + ph.hotAir * Math.min(10, (temp[i] - AMBIENT) / 100));
 
-    // Phasenwechsel
     if (e.high && temp[i] > e.high.t) {
-      if ((t === ID.SLTW) && rnd() < 0.3) { this.change(i, 'SALT'); return; }
+      if (t === ID.SLTW && rnd() < 0.3) { this.change(i, 'SALT'); return; }
       this.change(i, e.high.to); return;
     }
     if (e.low && temp[i] < e.low.t) { this.change(i, e.low.to); return; }
 
-    // Druck
-    const c = this.cell(x, y);
     if (e.breaks && Math.abs(this.pres[c]) > e.breaks.p) {
       if (e.explosive) { this.ignite(i, x, y); return; }
       this.change(i, e.breaks.to); return;
     }
 
-    // Verbrennung
     if (e.flammable && temp[i] > (e.burnTemp ?? 400)) { this.ignite(i, x, y); return; }
-
     if (n >= 0 && this.react(i, x, y, t, n)) return;
 
-    // Luftströmung
     const st = STATE[t];
-    if (st !== S_SOLID) {
-      const vx = this.vx[c], vy = this.vy[c];
-      const sp = Math.abs(vx) + Math.abs(vy);
-      if (sp > 0.4 && rnd() < sp * 0.25) {
-        const dx = Math.abs(vx) > rnd() * sp ? Math.sign(vx) : 0;
-        const dy = dx === 0 ? Math.sign(vy) : 0;
-        if (this.tryMove(i, x, y, dx, dy) >= 0) return;
-      }
-    }
+    if (st === S_SOLID) return;
 
+    // Teilchengeschwindigkeit: Eigenreibung + Mitreißen durch Luft + Schwerkraft
+    let pvx = this.pvx[i] * ph.loss + ph.adv * this.vx[c];
+    let pvy = this.pvy[i] * ph.loss + ph.adv * this.vy[c] + ph.grav;
+    pvx = Math.max(-10, Math.min(10, pvx)); pvy = Math.max(-10, Math.min(10, pvy));
+    this.pvx[i] = pvx; this.pvy[i] = pvy;
+    // Teilchen schieben die Luft an (AirDrag)
+    this.vx[c] = this.vx[c] * ph.airLoss + ph.drag * pvx;
+    this.vy[c] = this.vy[c] * ph.airLoss + ph.drag * pvy;
+
+    if (this.moveVel(i, x, y)) return;
     this.move(i, x, y, st, t);
+  }
+
+  // Bewegt ein Teilchen entlang seines Geschwindigkeitsvektors, Pixel für Pixel mit Kollision
+  moveVel(i: number, x: number, y: number): boolean {
+    const vx = this.pvx[i], vy = this.pvy[i];
+    const len = Math.max(Math.abs(vx), Math.abs(vy));
+    if (len < 1 && rnd() > len) return false;
+    const steps = Math.max(1, Math.min(10, Math.round(len)));
+    const sx = vx / Math.max(len, 1), sy = vy / Math.max(len, 1);
+    let fx = x + 0.5, fy = y + 0.5, cx = x, cy = y, cur = i, moved = false;
+    for (let s = 0; s < steps; s++) {
+      fx += sx; fy += sy;
+      const nx = Math.floor(fx), ny = Math.floor(fy);
+      if (nx === cx && ny === cy) continue;
+      if (nx < 0 || ny < 0 || nx >= this.w || ny >= this.h) { this.pvx[cur] *= -0.3; this.pvy[cur] *= -0.3; break; }
+      const j = ny * this.w + nx;
+      if (!this.canMove(cur, j, Math.sign(ny - cy))) {
+        if (ny !== cy) this.pvy[cur] *= STATE[this.type[cur]] === S_GAS ? -0.5 : 0;
+        if (nx !== cx) this.pvx[cur] *= -0.4;
+        break;
+      }
+      this.swap(cur, j); cur = j; cx = nx; cy = ny; moved = true;
+    }
+    return moved;
   }
 
   react(i: number, x: number, y: number, t: number, n: number): boolean {
@@ -239,7 +376,7 @@ export class Sim {
         return false;
       }
       case ID.WATR: case ID.SLTW:
-        if (tn === ID.LAVA) { this.change(i, 'STEM'); this.temp[i] = 150; this.change(n, 'STNE'); this.temp[n] = 600; return true; }
+        if (tn === ID.LAVA) { this.change(i, 'STEM'); this.temp[i] = 150; this.change(n, 'STNE'); this.temp[n] = 600; this.addPressure(x, y, 0.3); return true; }
         return false;
       case ID.SALT:
         if (tn === ID.WATR && rnd() < 0.05) { this.change(n, 'SLTW'); type[i] = 0; return true; }
@@ -284,6 +421,7 @@ export class Sim {
     }
   }
 
+  // Zellulare Fallback-Bewegung (Rieseln, Fließen, Diffusion)
   move(i: number, x: number, y: number, st: number, t: number) {
     if (st === S_POWDER) {
       if (this.tryMove(i, x, y, 0, 1) >= 0) return;
@@ -304,10 +442,11 @@ export class Sim {
         this.swap(cur, j); cur = j; cx = nx;
       }
     } else if (st === S_GAS) {
+      // Gase diffundieren zufällig (Brownsche Bewegung), Auftrieb kommt über Dichte und Luftkonvektion
       const dx = ((rnd() * 3) | 0) - 1;
       const r = rnd();
-      const lift = 0.75 - DENS[t] * 0.5;
-      const dy = r < lift ? -1 : r < lift + 0.15 ? 1 : 0;
+      const lift = 0.45 - DENS[t] * 0.3;
+      const dy = r < lift ? -1 : r < lift + 0.25 ? 1 : 0;
       this.tryMove(i, x, y, dx, dy);
     }
   }
@@ -322,9 +461,9 @@ export class Sim {
       const cur = this.type[i];
       switch (key) {
         case 'ERAS': this.type[i] = 0; break;
-        case 'HEAT': if (cur && cur !== ID.WALL) this.temp[i] = Math.min(9000, this.temp[i] + 25); break;
-        case 'COOL': if (cur && cur !== ID.WALL) this.temp[i] = Math.max(-273, this.temp[i] - 25); break;
-        case 'WIND': if (wind) { const c = this.cell(x, y); this.vx[c] += wind.dx * 0.15; this.vy[c] += wind.dy * 0.15; } break;
+        case 'HEAT': if (cur && cur !== ID.WALL) this.temp[i] = Math.min(9000, this.temp[i] + 25); else if (!cur) this.hv[this.cell(x, y)] += 2; break;
+        case 'COOL': if (cur && cur !== ID.WALL) this.temp[i] = Math.max(-273, this.temp[i] - 25); else if (!cur) this.hv[this.cell(x, y)] -= 2; break;
+        case 'WIND': if (wind) { const c = this.cell(x, y); this.vx[c] += wind.dx * 0.05; this.vy[c] += wind.dy * 0.05; } break;
         case 'SPRK': if (cur && E[cur].conductor && this.life[i] === 0) this.sparkAt(i); break;
         default:
           if (!cur && (r < 2 || rnd() < 0.6 || STATE[t] === S_SOLID)) this.place(i, t);
@@ -341,6 +480,7 @@ export class Sim {
       let r = 13, g = 14, b = 18;
       if (view === 'heat') {
         if (t) { [r, g, b] = heatColor(temp[i]); }
+        else { const hc = heatColor(this.hv[this.cell(i % w, (i / w) | 0)]); r = hc[0] * 0.35; g = hc[1] * 0.35; b = hc[2] * 0.35; }
       } else if (t) {
         const e = E[t];
         const v = (shade[i] - 128) / 128;
@@ -358,10 +498,12 @@ export class Sim {
         }
       }
       if (view === 'pressure') {
-        const p = this.pres[this.cell(i % w, (i / w) | 0)];
-        r *= 0.45; g *= 0.45; b *= 0.45;
-        if (p > 0) r += Math.min(220, p * 60); else b += Math.min(220, -p * 60);
-        g += Math.min(60, Math.abs(p) * 10);
+        // Wie in TPT: Druck rot/blau, Luftgeschwindigkeit grün
+        const c = this.cell(i % w, (i / w) | 0);
+        const p = this.pres[c];
+        r *= 0.4; g *= 0.4; b *= 0.4;
+        if (p > 0) r += Math.min(220, p * 40); else b += Math.min(220, -p * 40);
+        g += Math.min(160, (Math.abs(this.vx[c]) + Math.abs(this.vy[c])) * 40);
       }
       data[o] = r; data[o + 1] = g; data[o + 2] = b; data[o + 3] = 255;
     }
@@ -371,8 +513,9 @@ export class Sim {
     if (x < 0 || y < 0 || x >= this.w || y >= this.h) return null;
     const i = y * this.w + x;
     const t = this.type[i];
+    const c = this.cell(x, y);
     const shown = t === ID.SPRK ? this.ctype[i] : t;
-    return { key: E[shown].key, temp: t ? this.temp[i] : null, pressure: this.pres[this.cell(x, y)] };
+    return { key: E[shown].key, temp: t ? this.temp[i] : this.hv[c], pressure: this.pres[c] };
   }
 }
 
