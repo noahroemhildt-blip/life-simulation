@@ -20,7 +20,7 @@ const S_NONE = 0, S_POWDER = 1, S_LIQUID = 2, S_GAS = 3, S_SOLID = 4, S_ENERGY =
 const STATE = E.map((e) => ({ none: S_NONE, powder: S_POWDER, liquid: S_LIQUID, gas: S_GAS, solid: S_SOLID, energy: S_ENERGY })[e.state]);
 const PH = E.map((e) => (e.state === 'gas' ? 2 : e.state === 'liquid' ? 1 : 0));
 const SUBID = E.map((e) => ID[e.sub ?? e.key]);
-const FRZN = ID.FRZN, MELT = ID.MELT, VAPR = ID.VAPR, SPRK = ID.SPRK;
+const FRZN = ID.FRZN, MELT = ID.MELT, VAPR = ID.VAPR, SPRK = ID.SPRK, PWDR = ID.PWDR;
 const GENERIC = [FRZN, MELT, VAPR];
 const NEUT = ID.NEUT, PROT = ID.PROT;
 
@@ -112,7 +112,7 @@ export class Sim {
   /** Stoff-ID eines Teilchens (bei generischen Zustandsformen und Funken steht er im ctype) */
   sub(i: number) {
     const t = this.type[i];
-    return t === FRZN || t === MELT || t === VAPR || t === SPRK ? this.ctype[i] : SUBID[t];
+    return t === FRZN || t === MELT || t === VAPR || t === SPRK || t === PWDR ? this.ctype[i] : SUBID[t];
   }
 
   airDens(b: number) {
@@ -156,6 +156,7 @@ export class Sim {
     const formKey = S.forms?.[p as 0 | 1 | 2];
     let t: number, ct = 0;
     if (formKey) t = ID[formKey];
+    else if (p === 0 && PH[this.type[i]] > 0 && STATE[sid] === S_SOLID) { t = PWDR; ct = sid; } // erstarrte Schmelze → Pulver
     else if (PH[sid] === p) t = sid;
     else { t = GENERIC[p]; ct = sid; }
     const vx = this.pvx[i], vy = this.pvy[i];
@@ -244,7 +245,7 @@ export class Sim {
 
   tryMove(i: number, x: number, y: number, dx: number, dy: number) {
     const nx = x + dx, ny = y + dy;
-    if (nx < 0 || ny < 0 || nx >= this.w || ny >= this.h) return -1;
+    if (nx < 0 || ny < 0 || nx >= this.w || ny >= this.h) { this.type[i] = 0; return i; } // offener Rand: Teilchen verlässt die Welt
     const j = ny * this.w + nx;
     if (!this.canMove(i, j, dy)) return -1;
     this.swap(i, j);
@@ -420,9 +421,17 @@ export class Sim {
 
     if (this.phaseChange(i, t)) return;
 
-    if (e.breaks && Math.abs(this.pres[c]) > e.breaks.p) {
+    const pr = Math.abs(this.pres[c]);
+    if (e.breaks && pr > e.breaks.p) {
       if (S.explosive) { this.ignite(i, x, y); return; }
       this.change(i, e.breaks.to); return;
+    }
+    // Jeder Feststoff zerbricht ab einer Druckgrenze (dichter = fester) zu Pulver
+    if (st === S_SOLID && !e.breaks && !S.tool && pr > 3 + RHO[this.sub(i) * 3] / 1500 && rnd() < 0.3) {
+      if (S.explosive) { this.ignite(i, x, y); return; }
+      const sid = this.sub(i), vx = this.pvx[i], vy = this.pvy[i];
+      this.place(i, PWDR, temp[i]); this.ctype[i] = sid; this.pvx[i] = vx; this.pvy[i] = vy; this.moved[i] = this.frame;
+      return;
     }
 
     if (S.flammable && temp[i] > (S.burnTemp ?? 400)) { this.ignite(i, x, y); return; }
@@ -469,7 +478,7 @@ export class Sim {
       fx += sx; fy += sy;
       const nx = Math.floor(fx), ny = Math.floor(fy);
       if (nx === cx && ny === cy) continue;
-      if (nx < 0 || ny < 0 || nx >= this.w || ny >= this.h) { this.pvx[cur] *= -0.3; this.pvy[cur] *= -0.3; break; }
+      if (nx < 0 || ny < 0 || nx >= this.w || ny >= this.h) { this.type[cur] = 0; return true; }
       const j = ny * this.w + nx;
       if (!this.canMove(cur, j, Math.sign(ny - cy))) {
         if (ny !== cy) this.pvy[cur] *= STATE[this.type[cur]] === S_GAS ? -0.5 : 0;
@@ -652,7 +661,7 @@ export class Sim {
       let cur = i, cx = x;
       for (let s = 0; s < spread; s++) {
         const nx = cx + d;
-        if (nx < 0 || nx >= this.w) break;
+        if (nx < 0 || nx >= this.w) { this.type[cur] = 0; break; }
         const j = y * this.w + nx;
         if (!this.canMove(cur, j, 0)) break;
         this.swap(cur, j); cur = j; cx = nx;
@@ -692,8 +701,9 @@ export class Sim {
   }
 
   color(i: number, t: number): [number, number, number] {
-    if (t === FRZN || t === MELT || t === VAPR) {
+    if (t === FRZN || t === MELT || t === VAPR || t === PWDR) {
       const c = E[this.ctype[i]].color;
+      if (t === PWDR) return [c[0] * 0.85 + 15, c[1] * 0.85 + 15, c[2] * 0.85 + 15];
       if (t === FRZN) return [c[0] * 0.6 + 100, c[1] * 0.6 + 100, c[2] * 0.6 + 110];
       return [c[0], c[1], c[2]];
     }
@@ -814,7 +824,8 @@ export class Sim {
     const t = this.type[i];
     const c = this.cell(x, y);
     let key = E[t].key;
-    if (t === FRZN || t === MELT || t === VAPR) key = `${E[this.ctype[i]].key} (${PHASE_LABEL[PH[t]]})`;
+    if (t === PWDR) key = `${E[this.ctype[i]].key} (Pulver)`;
+    else if (t === FRZN || t === MELT || t === VAPR) key = `${E[this.ctype[i]].key} (${PHASE_LABEL[PH[t]]})`;
     else if (t === SPRK) key = E[this.ctype[i]].key;
     return { key, temp: t ? this.temp[i] : this.hv[c], pressure: this.sample(this.pres, x, y), density: this.dens(i) };
   }

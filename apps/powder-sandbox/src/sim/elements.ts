@@ -65,6 +65,7 @@ export const ELEMENTS: ElementDef[] = [
   // Generische Zustandsformen (Stoff steht im ctype)
   { key: 'FRZN', name: 'Erstarrt', desc: '', cat: 'solid', state: 'solid', color: [200, 220, 240], temp: -200, hidden: true },
   { key: 'MELT', name: 'Schmelze', desc: '', cat: 'liquid', state: 'liquid', color: [255, 120, 40], temp: 1500, hidden: true, viscosity: 1 },
+  { key: 'PWDR', name: 'Pulver', desc: '', cat: 'powder', state: 'powder', color: [150, 150, 150], temp: 22, hidden: true },
   { key: 'VAPR', name: 'Dampf', desc: '', cat: 'gas', state: 'gas', color: [200, 200, 200], temp: 3000, hidden: true },
 
   // ── Pulver
@@ -96,7 +97,7 @@ export const ELEMENTS: ElementDef[] = [
   { key: 'STNE', name: 'Stein', desc: '2700 kg/m³ · λ 2,5 · schmilzt 1200 °C', cat: 'solid', state: 'solid', color: [130, 130, 135], temp: 22, rho: [2700, 2600, 3], k: [2.5, 1.5, 0.03], melt: 1200, boil: 2500, forms: { 1: 'LAVA' }, breaks: { p: 6, to: 'SAND' } },
   { key: 'METL', name: 'Eisen', desc: '7870 kg/m³ · λ 80 · schmilzt 1538 °C, leitet Strom', cat: 'solid', state: 'solid', color: [150, 158, 170], temp: 22, rho: [7870, 6980, 5], k: [80, 40, 0.03], melt: 1538, boil: 2862, conductor: true },
   { key: 'WOOD', name: 'Holz', desc: '700 kg/m³ · λ 0,15 · entzündet ab 300 °C', cat: 'solid', state: 'solid', color: [130, 85, 45], temp: 22, rho: [700, 1100, 2.5], k: [0.15, 0.2, 0.03], melt: 2000, boil: 2500, flammable: 0.06, burnTemp: 300 },
-  { key: 'ICE', name: 'Eis', desc: '917 kg/m³ · λ 2,18 · schmilzt 0 °C', cat: 'solid', state: 'solid', color: [170, 210, 250], temp: -15, sub: 'WATR' },
+  { key: 'ICE', name: 'Eis', desc: '917 kg/m³ · λ 2,18 · schmilzt 0 °C', cat: 'solid', state: 'solid', color: [170, 210, 250], temp: -15, sub: 'WATR', breaks: { p: 4, to: 'SNOW' } },
   { key: 'GLAS', name: 'Glas', desc: '2500 kg/m³ · λ 1,0 · schmilzt 1500 °C, bruchempfindlich', cat: 'solid', state: 'solid', color: [180, 220, 220], temp: 22, rho: [2500, 2300, 3], k: [1.0, 1.5, 0.03], melt: 1500, boil: 2230, breaks: { p: 3, to: 'SAND' } },
   { key: 'COAL', name: 'Kohle', desc: '1350 kg/m³ · λ 0,2 · glüht lange', cat: 'solid', state: 'solid', color: [40, 40, 42], temp: 22, rho: [1350, 1800, 2], k: [0.2, 1.5, 0.03], melt: 3550, boil: 3825, flammable: 0.02, burnTemp: 450 },
   { key: 'PLNT', name: 'Pflanze', desc: 'Wächst mit Wasser, brennbar', cat: 'solid', state: 'solid', color: [40, 170, 55], temp: 22, rho: [1000, 1000, 0.75], k: [0.4, 0.6, 0.025], melt: 1500, boil: 1800, flammable: 0.15, burnTemp: 300 },
