@@ -70,7 +70,7 @@ export const ELEMENTS: ElementDef[] = [
   // ── Gase (Dichte bei 20 °C, Luft = 1,204 kg/m³)
   { key: 'STEM', name: 'Wasserdampf', desc: '0,6 kg/m³ bei 100 °C · steigt auf, kondensiert', cat: 'gas', state: 'gas', color: [200, 205, 225], temp: 120, sub: 'WATR' },
   { key: 'SMKE', name: 'Rauch', desc: 'Heiß leichter als Luft, sinkt abgekühlt', cat: 'gas', state: 'gas', color: [78, 78, 82], temp: 180, rho: [, , 1.3], k: [, , 0.025], life: 200 },
-  { key: 'FIRE', name: 'Feuer', desc: 'Heißes Gas (~900 °C, 0,3 kg/m³) – steigt auf', cat: 'gas', state: 'gas', color: [255, 140, 40], temp: 900, rho: [, , 1.2], k: [, , 0.08], life: 45 },
+  { key: 'FIRE', name: 'Feuer', desc: 'Heißes Gas (~900 °C, 0,3 kg/m³) – steigt auf', cat: 'gas', state: 'gas', color: [255, 140, 40], temp: 900, rho: [, , 1.2], k: [, , 0.08], life: 70 },
   { key: 'GAS', name: 'Methan', desc: '0,67 kg/m³ · leichter als Luft, brennbar', cat: 'gas', state: 'gas', color: [220, 220, 140], temp: 22, rho: [500, 422, 0.668], k: [0.3, 0.19, 0.03], melt: -182, boil: -162, flammable: 1, burnTemp: 540, explosive: 1.2 },
   { key: 'OXYG', name: 'Sauerstoff', desc: '1,33 kg/m³ · schwerer als Luft, facht Feuer an', cat: 'gas', state: 'gas', color: [140, 180, 255], temp: 22, rho: [1426, 1141, 1.331], k: [0.2, 0.15, 0.024], melt: -218, boil: -183 },
   { key: 'HYDR', name: 'Wasserstoff', desc: '0,084 kg/m³ · leichtestes Gas, brennt zu Dampf', cat: 'gas', state: 'gas', color: [235, 240, 255], temp: 22, rho: [86, 71, 0.0838], k: [0.2, 0.1, 0.168], melt: -259, boil: -253, flammable: 1, burnTemp: 500, explosive: 1.5 },

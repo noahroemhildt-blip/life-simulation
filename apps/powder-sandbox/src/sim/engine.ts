@@ -46,7 +46,7 @@ const BASE: Record<number, Phys> = {
 const OVERRIDE: Record<string, Partial<Phys>> = {
   DUST: { adv: 0.7, drag: 0.02 }, SNOW: { adv: 0.7 }, ASH: { adv: 0.8 },
   LAVA: { adv: 0.3, grav: 0.15 }, MELT: { adv: 0.3 }, OIL: { adv: 0.5 },
-  FIRE: { adv: 0.9, drag: 0.04, airLoss: 0.97, hotAir: 0.004 },
+  FIRE: { adv: 0.6, drag: 0.06, airLoss: 0.97, hotAir: 0.0015, loss: 0.9 },
   STEM: { hotAir: 0.002 }, HYDR: { adv: 2 }, OXYG: { adv: 1.5 },
 };
 const PHYS: Phys[] = E.map((e, i) => ({ ...BASE[STATE[i]], ...OVERRIDE[e.key] }));
@@ -407,6 +407,16 @@ export class Sim {
 
     if (st === S_SOLID) return;
 
+    if (st === S_GAS) {
+      // Auftrieb proportional zum Dichteunterschied (heißes Gas ist leichter, ideales Gasgesetz)
+      const air = this.airDens(i);
+      const buoy = Math.max(-1, Math.min(1, (air - this.dens(i)) / air));
+      this.pvy[i] -= buoy * (t === ID.FIRE ? 0.35 : 0.08);
+      if (t === ID.FIRE) temp[i] -= (temp[i] - this.hv[c]) * 0.02; // Strahlungsabkühlung
+      // Verdünnung: vereinzelter Rauch löst sich in der Luft auf
+      if (t === ID.SMKE && rnd() < 0.02 && this.conc(x, y) < 0.15) { type[i] = 0; return; }
+    }
+
     const ax = this.sample(this.vx, x, y), ay = this.sample(this.vy, x, y);
     let pvx = this.pvx[i] * ph.loss + ph.adv * ax;
     let pvy = this.pvy[i] * ph.loss + ph.adv * ay + ph.grav;
@@ -535,7 +545,9 @@ export class Sim {
       const r = rnd();
       const dy = r < pUp ? -1 : r < pUp + pDown ? 1 : 0;
       const dx = ((rnd() * 3) | 0) - 1;
-      this.tryMove(i, x, y, dx, dy);
+      if (this.tryMove(i, x, y, dx, dy) >= 0) return;
+      const d2 = rnd() < 0.5 ? -1 : 1; // Fick'sche Diffusion: freie Nachbarzelle suchen
+      this.tryMove(i, x, y, d2, 0);
     }
   }
 
@@ -570,7 +582,7 @@ export class Sim {
 
   /** Weicher Gas-Look wie in TPT: Gase zeichnen in einen niedrig aufgelösten Leuchtpuffer, der geblurrt wird und abklingt */
   updateGlow() {
-    const { gw, gh, glow, glowTmp, type, w, h, temp, life } = this;
+    const { gw, gh, glow, glowTmp, type, w, h, life } = this;
     for (let gy = 0; gy < gh; gy++) for (let gx = 0; gx < gw; gx++) {
       let r = 0, g = 0, b = 0, k = 0;
       for (let j = -1; j <= 1; j++) for (let i = -1; i <= 1; i++, k++) {
@@ -583,16 +595,11 @@ export class Sim {
     }
     for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
       const i = y * w + x, t = type[i];
-      if (!t || STATE[t] !== S_GAS) continue;
+      if (t !== ID.FIRE) continue;
       const o = (((y / GLOW) | 0) * gw + ((x / GLOW) | 0)) * 3;
       if (t === ID.FIRE) {
-        const f = Math.min(1, life[i] / 40) * 0.22;
+        const f = Math.max(0, Math.min(1, (this.temp[i] - 400) / 1200)) * 0.25;
         glowTmp[o] += 255 * f; glowTmp[o + 1] += (80 + 120 * f) * f; glowTmp[o + 2] += 20 * f;
-      } else {
-        const c = this.color(i, t);
-        const a = 0.035;
-        glowTmp[o] += c[0] * a; glowTmp[o + 1] += c[1] * a; glowTmp[o + 2] += c[2] * a;
-        if (temp[i] > 500) { const f = Math.min(1, (temp[i] - 500) / 1500) * 0.1; glowTmp[o] += 255 * f; glowTmp[o + 1] += 90 * f; }
       }
     }
     // zweiter Weichzeichner-Durchgang
@@ -637,8 +644,8 @@ export class Sim {
         const k = t === ID.WATR || t === ID.SLTW ? 6 : 18;
         let cr = base[0] + v * k, cg = base[1] + v * k, cb = base[2] + v * k;
         if (t === ID.FIRE) {
-          const f = Math.min(1, life[i] / 40);
-          cr = 255; cg = 60 + f * 160 + v * 30; cb = 20 + f * 60;
+          const f = Math.max(0, Math.min(1, (temp[i] - 400) / 1200));
+          cr = 120 + 135 * Math.min(1, f * 2); cg = 30 + f * 190 + v * 20; cb = 10 + f * f * 120;
         } else if (t === SPRK) { cr = 255; cg = 255; cb = 170; }
         else if (E[t].conductor && life[i] > 0) { cr += 40; cg += 40; }
         const tt = temp[i];
@@ -648,7 +655,7 @@ export class Sim {
         }
         if (st === S_GAS && view === 'normal') {
           // Gase halbtransparent – das Leuchten kommt aus dem Glow-Puffer
-          const a = t === ID.FIRE ? 0.3 : 0.12;
+          const a = t === ID.FIRE ? 0.35 : 0.08 + 0.5 * this.conc(x, y);
           r += (cr - r) * a; g += (cg - g) * a; b += (cb - b) * a;
         } else { r = cr; g = cg; b = cb; }
       }
@@ -664,6 +671,17 @@ export class Sim {
       }
       data[o] = r; data[o + 1] = g; data[o + 2] = b; data[o + 3] = 255;
     }
+  }
+
+  /** Lokale Gaskonzentration (0..1) in der 5x5-Umgebung – verdünntes Gas wird durchsichtig */
+  conc(x: number, y: number) {
+    let n = 0;
+    for (let dy = -2; dy <= 2; dy++) for (let dx = -2; dx <= 2; dx++) {
+      const nx = x + dx, ny = y + dy;
+      if (nx < 0 || ny < 0 || nx >= this.w || ny >= this.h) continue;
+      if (STATE[this.type[ny * this.w + nx]] === S_GAS) n++;
+    }
+    return n / 25;
   }
 
   probe(x: number, y: number) {
