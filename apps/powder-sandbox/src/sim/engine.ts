@@ -74,10 +74,6 @@ export class Sim {
   gw: number; gh: number; glow: Float32Array; glowTmp: Float32Array;
   frame = 0;
   fissions = 0;
-  /** Verzögerte Spaltungen: [Zelle, Frame, …] – bremst die Kettenreaktion (wie verzögerte Neutronen im Reaktor) */
-  pending: number[] = [];
-  /** Freie Teilchen (Neutronen/Protonen) – fliegen über dem Raster durch Materie hindurch */
-  parts: { x: number; y: number; vx: number; vy: number; life: number; t: number }[] = [];
   count = 0;
 
   constructor(w: number, h: number) {
@@ -98,7 +94,7 @@ export class Sim {
   }
 
   clearAll() {
-    this.pending = []; this.parts = []; this.type.fill(0); this.life.fill(0); this.temp.fill(AMBIENT); this.pvx.fill(0); this.pvy.fill(0);
+    this.type.fill(0); this.life.fill(0); this.temp.fill(AMBIENT); this.pvx.fill(0); this.pvy.fill(0);
     this.pres.fill(0); this.vx.fill(0); this.vy.fill(0); this.hv.fill(AMBIENT); this.block.fill(0); this.glow.fill(0);
   }
 
@@ -329,19 +325,9 @@ export class Sim {
   step() {
     this.frame++;
     this.fissions = 0;
-    if (this.pending.length) {
-      const rest: number[] = [];
-      for (let k = 0; k < this.pending.length; k += 2) {
-        const j = this.pending[k], at = this.pending[k + 1];
-        if (at > this.frame || this.fissions >= 60) { rest.push(j, at); continue; }
-        if (E[this.sub(j)]?.fissile && this.type[j]) { this.fissions++; this.fission(j); }
-      }
-      this.pending = rest;
-    }
     const b = this.block; this.block = this.blockNext; this.blockNext = b; b.fill(0);
     this.updateAir();
     this.updateAir();
-    this.updateParts();
     const { w, h, type } = this;
     const l2r = this.frame % 2 === 0;
     let count = 0;
@@ -506,50 +492,39 @@ export class Sim {
     return moved;
   }
 
-  /** Sendet ein Neutron/Proton als freies Teilchen in zufälliger Richtung aus */
+  /** Sendet ein Neutron/Proton in eine freie Nachbarzelle (zufällige Richtung) */
   emit(x: number, y: number, t: number, speed: number) {
-    if (this.parts.length > 4000) return;
-    const a = rnd() * Math.PI * 2;
-    this.parts.push({ x: x + 0.5, y: y + 0.5, vx: Math.cos(a) * speed, vy: Math.sin(a) * speed, life: E[t].life ?? 300, t });
-  }
-
-  /** Bewegt alle freien Teilchen zellweise; in Materie wird pro Zelle ein Kernstoß ausgewürfelt */
-  updateParts() {
-    const { w, h, type, temp } = this;
-    const keep: Sim['parts'] = [];
-    for (const p of this.parts) {
-      if (--p.life <= 0) continue;
-      if (p.t === NEUT && rnd() < 0.0015) { p.t = PROT; p.life = E[PROT].life!; } // β⁻-Zerfall n → p + e⁻ + ν̄
-      let sp = Math.hypot(p.vx, p.vy) || 0.01;
-      let alive = true, lastFree = -1;
-      const n = Math.max(1, Math.round(sp * 2));
-      for (let s = 0; s < n && alive; s++) {
-        const ox = p.x | 0, oy = p.y | 0;
-        p.x += p.vx / n; p.y += p.vy / n;
-        const nx = Math.floor(p.x), ny = Math.floor(p.y);
-        if (nx < 0 || ny < 0 || nx >= w || ny >= h) { alive = false; break; }
-        if (nx === ox && ny === oy) continue;
-        const j = ny * w + nx, tj = type[j], sj = STATE[tj];
-        if (tj === ID.WALL) { alive = false; break; }
-        if (!tj || sj === S_GAS) {
-          lastFree = j;
-          if (p.t === NEUT && tj === ID.HYDR && rnd() < 0.03) { this.change(j, 'DEUT'); alive = false; }
-          else if (p.t === PROT && tj) { p.vx *= 0.9; p.vy *= 0.9; temp[j] += 5; }
-          continue;
-        }
-        if (p.t === NEUT) {
-          const res = this.nCollide(j, sp);
-          if (res < 0) alive = false;
-          else if (res > 0) { const a = rnd() * Math.PI * 2; sp = res; p.vx = Math.cos(a) * sp; p.vy = Math.sin(a) * sp; }
-        } else {
-          // Proton: ionisiert und wird stark abgebremst (Bragg-Peak)
-          temp[j] += sp * 25; p.vx *= 0.5; p.vy *= 0.5; sp *= 0.5;
-          if (sp < 0.4) { if (lastFree >= 0 && !type[lastFree]) this.place(lastFree, ID.HYDR, temp[j]); alive = false; }
-        }
-      }
-      if (alive) keep.push(p);
+    for (let k = 0; k < 4; k++) {
+      const j = this.randNeighbor(x, y);
+      if (j < 0 || (this.type[j] && STATE[this.type[j]] !== S_GAS)) continue;
+      this.place(j, t);
+      const a = rnd() * Math.PI * 2;
+      this.pvx[j] = Math.cos(a) * speed; this.pvy[j] = Math.sin(a) * speed;
+      this.moved[j] = this.frame;
+      return;
     }
-    this.parts = keep;
+    if (t !== NEUT) return;
+    // Kein freier Nachbar (z. B. mitten im Plutonium-Block): Neutron virtuell durch das Material verfolgen
+    let a = rnd() * Math.PI * 2, sp = speed, fx = x + 0.5, fy = y + 0.5, cx = x, cy = y;
+    for (let n = 0; n < 120; n++) {
+      fx += Math.cos(a); fy += Math.sin(a);
+      const nx = Math.floor(fx), ny = Math.floor(fy);
+      if (nx === cx && ny === cy) continue;
+      cx = nx; cy = ny;
+      if (nx < 0 || ny < 0 || nx >= this.w || ny >= this.h) return;
+      const j = ny * this.w + nx, tj = this.type[j];
+      if (tj === ID.WALL) return;
+      if (!tj || STATE[tj] === S_GAS) {
+        this.place(j, NEUT);
+        this.pvx[j] = Math.cos(a) * sp; this.pvy[j] = Math.sin(a) * sp;
+        this.moved[j] = this.frame;
+        return;
+      }
+      if (STATE[tj] === S_ENERGY) continue;
+      const res = this.nCollide(j, sp);
+      if (res < 0) return;
+      if (res > 0) { sp = res; a = rnd() * Math.PI * 2; }
+    }
   }
 
   /** Neutron durchquert Zelle j: 0 = kein Stoß, -1 = eingefangen/Spaltung, >0 = gestreut mit neuer Geschwindigkeit.
@@ -557,11 +532,11 @@ export class Sim {
   nCollide(j: number, sp: number): number {
     const S = E[this.sub(j)], temp = this.temp;
     const thermal = sp < 1.5;
-    let sigma = S.fissile ? 0.05 : S.absorber && S.absorber > 0.3 ? S.absorber * 0.4 : S.moderator ? 0.2
+    let sigma = S.fissile ? 0.1 : S.absorber && S.absorber > 0.3 ? S.absorber * 0.4 : S.moderator ? 0.2
       : Math.min(0.3, 0.02 * RHO[this.sub(j) * 3 + PH[this.type[j]]] / 1000);
     if (thermal) sigma = Math.min(0.9, sigma * 2);
     if (rnd() >= sigma) return 0;
-    if (S.fissile && rnd() < (thermal ? S.fissile : S.fissile * 0.35)) { if (this.pending.length < 3000) this.pending.push(j, this.frame + 4 + ((rnd() * 25) | 0)); return -1; }
+    if (S.fissile && rnd() < (thermal ? S.fissile : S.fissile * 0.35)) { if (this.fissions++ < 400) this.fission(j); return -1; }
     if (S.absorber && rnd() < S.absorber) { temp[j] += 8; return -1; }
     if (S.key === 'THOR' && rnd() < 0.08) { this.change(j, 'URAN'); return -1; } // Brutreaktion Th-232 → U-233
     if (S.key === 'WATR' && rnd() < 0.03) { temp[j] += 5; return -1; }
@@ -576,11 +551,9 @@ export class Sim {
     const x = j % this.w, y = (j / this.w) | 0;
     const n = rnd() < 0.45 ? 3 : 2;
     for (let k = 0; k < n; k++) this.emit(x, y, NEUT, 3 + rnd() * 1.5);
-    this.temp[j] += 1500;
-    // Wärme auch an die Umgebung abgeben
-    for (let k = 0; k < 4; k++) { const m = this.randNeighbor(x, y); if (m >= 0 && this.type[m] && this.type[m] !== ID.WALL) this.temp[m] += 600; }
-    this.hv[this.cell(x, y)] += 80;
-    this.addPressure(x, y, 0.6);
+    this.temp[j] += 350;
+    this.hv[this.cell(x, y)] += 15;
+    this.addPressure(x, y, 0.35);
     if (rnd() < 0.08) this.change(j, 'NWAS');
   }
 
@@ -758,7 +731,6 @@ export class Sim {
         case 'HEAT': if (cur && cur !== ID.WALL) this.temp[i] = Math.min(9000, this.temp[i] + 25); else if (!cur) this.hv[this.cell(x, y)] += 2; break;
         case 'COOL': if (cur && cur !== ID.WALL) this.temp[i] = Math.max(-273, this.temp[i] - 25); else if (!cur) this.hv[this.cell(x, y)] -= 2; break;
         case 'WIND': if (wind) { const f = 1 - Math.sqrt(dx * dx + dy * dy) / (r + 1); const c = this.cell(x, y); const k = 0.04 * f / (CELL * CELL) * 4; this.vx[c] = Math.max(-MAX_P, Math.min(MAX_P, this.vx[c] + wind.dx * k)); this.vy[c] = Math.max(-MAX_P, Math.min(MAX_P, this.vy[c] + wind.dy * k)); this.pres[c] += (Math.abs(wind.dx) + Math.abs(wind.dy)) * k * 0.05; } break;
-        case 'NEUT': case 'PROT': if (rnd() < 0.15) this.emit(x, y, t, t === NEUT ? 3.5 : 3); break;
         case 'SPRK': if (cur && E[cur].conductor && this.life[i] === 0) this.sparkAt(i); break;
         default:
           if (!cur && (r < 2 || rnd() < 0.6 || STATE[t] === S_SOLID)) this.place(i, t);
@@ -870,14 +842,6 @@ export class Sim {
         g += Math.min(160, wv * 40);
       }
       data[o] = r; data[o + 1] = g; data[o + 2] = b; data[o + 3] = 255;
-    }
-    for (const p of this.parts) {
-      const x = p.x | 0, y = p.y | 0;
-      if (x < 0 || y < 0 || x >= w || y >= this.h) continue;
-      const c = E[p.t].color;
-      const o = (y * w + x) * 4;
-      data[o] = c[0]; data[o + 1] = c[1]; data[o + 2] = c[2];
-      for (const d of [-4, 4, -w * 4, w * 4]) { const q = o + d; if (q >= 0 && q < data.length) { data[q] = (data[q] + c[0]) / 2; data[q + 1] = (data[q + 1] + c[1]) / 2; data[q + 2] = (data[q + 2] + c[2]) / 2; } }
     }
   }
 
