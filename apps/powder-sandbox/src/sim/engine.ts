@@ -74,6 +74,8 @@ export class Sim {
   gw: number; gh: number; glow: Float32Array; glowTmp: Float32Array;
   frame = 0;
   fissions = 0;
+  /** Verzögerte Spaltungen: [Zelle, Frame, …] – bremst die Kettenreaktion (wie verzögerte Neutronen im Reaktor) */
+  pending: number[] = [];
   count = 0;
 
   constructor(w: number, h: number) {
@@ -94,7 +96,7 @@ export class Sim {
   }
 
   clearAll() {
-    this.type.fill(0); this.life.fill(0); this.temp.fill(AMBIENT); this.pvx.fill(0); this.pvy.fill(0);
+    this.pending = []; this.type.fill(0); this.life.fill(0); this.temp.fill(AMBIENT); this.pvx.fill(0); this.pvy.fill(0);
     this.pres.fill(0); this.vx.fill(0); this.vy.fill(0); this.hv.fill(AMBIENT); this.block.fill(0); this.glow.fill(0);
   }
 
@@ -325,6 +327,15 @@ export class Sim {
   step() {
     this.frame++;
     this.fissions = 0;
+    if (this.pending.length) {
+      const rest: number[] = [];
+      for (let k = 0; k < this.pending.length; k += 2) {
+        const j = this.pending[k], at = this.pending[k + 1];
+        if (at > this.frame || this.fissions >= 60) { rest.push(j, at); continue; }
+        if (E[this.sub(j)]?.fissile && this.type[j]) { this.fissions++; this.fission(j); }
+      }
+      this.pending = rest;
+    }
     const b = this.block; this.block = this.blockNext; this.blockNext = b; b.fill(0);
     this.updateAir();
     this.updateAir();
@@ -532,11 +543,11 @@ export class Sim {
   nCollide(j: number, sp: number): number {
     const S = E[this.sub(j)], temp = this.temp;
     const thermal = sp < 1.5;
-    let sigma = S.fissile ? 0.1 : S.absorber && S.absorber > 0.3 ? S.absorber * 0.4 : S.moderator ? 0.2
+    let sigma = S.fissile ? 0.05 : S.absorber && S.absorber > 0.3 ? S.absorber * 0.4 : S.moderator ? 0.2
       : Math.min(0.3, 0.02 * RHO[this.sub(j) * 3 + PH[this.type[j]]] / 1000);
     if (thermal) sigma = Math.min(0.9, sigma * 2);
     if (rnd() >= sigma) return 0;
-    if (S.fissile && rnd() < (thermal ? S.fissile : S.fissile * 0.35)) { if (this.fissions++ < 400) this.fission(j); return -1; }
+    if (S.fissile && rnd() < (thermal ? S.fissile : S.fissile * 0.35)) { if (this.pending.length < 3000) this.pending.push(j, this.frame + 4 + ((rnd() * 25) | 0)); return -1; }
     if (S.absorber && rnd() < S.absorber) { temp[j] += 8; return -1; }
     if (S.key === 'THOR' && rnd() < 0.08) { this.change(j, 'URAN'); return -1; } // Brutreaktion Th-232 → U-233
     if (S.key === 'WATR' && rnd() < 0.03) { temp[j] += 5; return -1; }
