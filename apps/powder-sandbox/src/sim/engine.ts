@@ -521,38 +521,49 @@ export class Sim {
     // Freies Neutron zerfällt (β⁻): n → p + e⁻ + ν̄
     if (t === NEUT && rnd() < 0.0015) { type[i] = PROT; this.life[i] = E[PROT].life!; }
     let vx = this.pvx[i], vy = this.pvy[i];
-    const sp = Math.hypot(vx, vy) || 0.01;
-    const steps = Math.max(1, Math.round(sp));
+    let sp = Math.hypot(vx, vy) || 0.01;
+    let steps = Math.max(1, Math.round(sp)), budget = 80;
     let fx = x + 0.5, fy = y + 0.5, cur = i, cx = x, cy = y;
     for (let s = 0; s < steps; s++) {
       fx += vx / sp; fy += vy / sp;
       const nx = Math.floor(fx), ny = Math.floor(fy);
-      if (nx === cx && ny === cy) continue;
+      if (nx === cx && ny === cy) { if (s === steps - 1 && cur !== cy * w + cx && budget-- > 0) steps++; continue; }
       if (nx < 0 || ny < 0 || nx >= w || ny >= h) { type[cur] = 0; return; }
       const j = ny * w + nx, tj = type[j];
       const sj = STATE[tj];
+      if (tj === ID.WALL) { type[cur] = 0; return; } // Wand schirmt vollständig ab
       if (!tj || sj === S_GAS || sj === S_ENERGY) {
         if (t === PROT && tj === NEUT) { type[j] = 0; this.place(cur, ID.DEUT, 500); return; } // p + n → Deuteron
         if (t === NEUT && tj === ID.HYDR && rnd() < 0.03) { this.change(j, 'DEUT'); type[cur] = 0; return; } // Neutroneneinfang
         if (t === PROT && sj === S_GAS) { vx *= 0.9; vy *= 0.9; temp[j] += 5; }
-        if (tj === ID.WALL) { vx = -vx; vy = -vy; break; }
-        this.swap(cur, j); cur = j; cx = nx; cy = ny;
+        if (sj !== S_ENERGY || j === cur) { if (j !== cur) this.swap(cur, j); cur = j; }
+        cx = nx; cy = ny;
         continue;
       }
-      if (tj === ID.WALL) { vx = -vx; vy = -vy; break; }
       const S = E[this.sub(j)];
       if (t === NEUT) {
+        // Neutronen sind ungeladen: sie fliegen durch Materie, bis sie zufällig einen Kern treffen.
+        // Trefferwahrscheinlichkeit pro Zelle ~ Kerndichte × Wirkungsquerschnitt (thermisch deutlich größer)
         const thermal = sp < 1.5;
+        let sigma = S.fissile || S.absorber || S.moderator ? 0.3 : Math.min(0.35, 0.025 * RHO[this.sub(j) * 3 + PH[tj]] / 1000);
+        if (thermal) sigma *= 1.8;
+        cx = nx; cy = ny; // virtuelle Position im Material
+        if (budget-- <= 0) { type[cur] = 0; temp[j] += 2; return; }
+        if (rnd() >= sigma) { if (s === steps - 1) steps++; continue; } // kein Stoß – weiter durch das Material
         if (S.fissile && rnd() < (thermal ? S.fissile : S.fissile * 0.12)) { type[cur] = 0; this.fission(j); return; }
         if (S.absorber && rnd() < S.absorber) { type[cur] = 0; temp[j] += 8; return; }
-        if (S.key === 'THOR' && rnd() < 0.05) { type[cur] = 0; this.change(j, 'URAN'); return; } // Brutreaktion Th-232 → U-233
-        if (S.key === 'WATR' && rnd() < 0.02) { type[cur] = 0; temp[j] += 5; return; } // Einfang im leichten Wasser
-        const loss = S.moderator ?? (sj === S_LIQUID ? 0.35 : 0.08);
+        if (S.key === 'THOR' && rnd() < 0.08) { type[cur] = 0; this.change(j, 'URAN'); return; } // Brutreaktion Th-232 → U-233
+        if (S.key === 'WATR' && rnd() < 0.03) { type[cur] = 0; temp[j] += 5; return; } // Einfang im leichten Wasser
+        if (!S.moderator && rnd() < 0.01) { type[cur] = 0; temp[j] += 3; return; } // Strahlungseinfang (n,γ)
+        // Elastische Streuung: schwere Kerne lenken nur ab, leichte bremsen stark
+        const loss = S.moderator ?? 0.04;
         const ns = Math.max(0.6, sp * (1 - loss));
-        const a = rnd() * Math.PI * 2;
-        vx = Math.cos(a) * ns; vy = Math.sin(a) * ns;
+        const ang = rnd() * Math.PI * 2;
+        vx = Math.cos(ang) * ns; vy = Math.sin(ang) * ns;
         temp[j] += (sp - ns) * 3;
-        break;
+        sp = ns;
+        if (s === steps - 1) steps++;
+        continue;
       }
       // Proton: ionisiert und wird stark abgebremst (Bragg-Peak)
       temp[j] += sp * 25;
