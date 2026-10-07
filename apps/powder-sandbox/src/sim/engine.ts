@@ -190,7 +190,7 @@ export class Sim {
   }
 
   explode(x: number, y: number, power: number) {
-    const r = Math.min(14, Math.ceil(power * 2.2));
+    const r = Math.min(32, Math.ceil(power * 2.2));
     for (let dy = -r; dy <= r; dy++) for (let dx = -r; dx <= r; dx++) {
       const nx = x + dx, ny = y + dy, d2 = dx * dx + dy * dy;
       if (nx < 0 || ny < 0 || nx >= this.w || ny >= this.h || d2 > r * r) continue;
@@ -451,6 +451,12 @@ export class Sim {
     }
     if (n >= 0 && this.react(i, x, y, t, n)) return;
 
+    if (t === ID.BHOL) {
+      // Schwarzes Loch: starker Unterdruck saugt Luft an, Nachbarn werden verschlungen
+      this.pres[c] = Math.max(-MAX_P, this.pres[c] - 3);
+      for (let k = 0; k < 3; k++) { const m = this.randNeighbor(x, y); if (m >= 0 && type[m] && type[m] !== ID.BHOL && type[m] !== ID.WALL) type[m] = 0; }
+      return;
+    }
     if (t === ID.CLNE) {
       // Kloner: merkt sich den ersten berührten Stoff und erzeugt ihn in freien Nachbarzellen
       if (!this.ctype[i]) { if (n >= 0 && type[n] && type[n] !== ID.CLNE && type[n] !== ID.WALL && STATE[type[n]] !== S_ENERGY) this.ctype[i] = type[n]; }
@@ -623,7 +629,7 @@ export class Sim {
     switch (t) {
       case ID.FIRE: {
         const Sn = E[this.sub(n)];
-        if (tn === ID.OXYG) { this.place(n, ID.FIRE, 1100); this.life[i] += 10; this.temp[i] += 100; return false; }
+        if (tn === ID.OXYG || tn === ID.LOXY) { this.place(n, ID.FIRE, 1100); this.life[i] += 10; this.temp[i] += 100; return false; }
         if (tn === ID.CO2 && rnd() < 0.3) { type[i] = 0; return true; }
         if (Sn.flammable && rnd() < Math.min(1, Sn.flammable * 2.5) && !(Sn.explosive && Sn.burnTemp! > 800)) { this.ignite(n, nx, ny); return false; }
         if ((tn === ID.WATR || tn === ID.SLTW) && rnd() < 0.5) { type[i] = 0; return true; }
@@ -662,6 +668,10 @@ export class Sim {
         if (tn === ID.DEUT && temp[i] > 3000 && rnd() < 0.05) {
           this.change(i, 'HELI'); type[n] = 0; temp[i] += 3000; this.emit(x, y, NEUT, 4); this.addPressure(x, y, 2); return true;
         }
+        return false;
+      case ID.ANTI:
+        // Annihilation: Materie + Antimaterie → reine Energie
+        if (tn !== ID.ANTI && tn !== ID.WALL && tn !== ID.BHOL) { type[n] = 0; type[i] = 0; this.explode(x, y, 4); return true; }
         return false;
       case ID.CAUS:
         // Neutralisation: NaOH + Säure → Salzwasser + Wärme

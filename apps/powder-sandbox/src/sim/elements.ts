@@ -88,7 +88,7 @@ export const ELEMENTS: ElementDef[] = [
   { key: 'SMKE', name: 'Rauch', desc: 'Heiß leichter als Luft, sinkt abgekühlt', cat: 'gas', state: 'gas', color: [78, 78, 82], temp: 180, rho: [1800, 1500, 1.3], k: [0.2, 0.15, 0.025], life: 200 },
   { key: 'FIRE', name: 'Feuer', desc: 'Brennendes Gas (~900 °C) – flackert am Brandherd', cat: 'gas', state: 'gas', color: [255, 140, 40], temp: 900, rho: [1800, 1500, 1.2], k: [0.2, 0.15, 0.08], life: 70 },
   { key: 'GAS', name: 'Methan', desc: '0,67 kg/m³ · leichter als Luft, brennbar', cat: 'gas', state: 'gas', color: [220, 220, 140], temp: 22, rho: [500, 422, 0.668], k: [0.3, 0.19, 0.03], melt: -182, boil: -162, flammable: 1, burnTemp: 540, explosive: 1.2 },
-  { key: 'OXYG', name: 'Sauerstoff', desc: '1,33 kg/m³ · schwerer als Luft, facht Feuer an', cat: 'gas', state: 'gas', color: [140, 180, 255], temp: 22, rho: [1426, 1141, 1.331], k: [0.2, 0.15, 0.024], melt: -218, boil: -183 },
+  { key: 'OXYG', name: 'Sauerstoff', desc: '1,33 kg/m³ · schwerer als Luft, facht Feuer an', cat: 'gas', state: 'gas', color: [140, 180, 255], temp: 22, rho: [1426, 1141, 1.331], k: [0.2, 0.15, 0.024], melt: -218, boil: -183, forms: { 1: 'LOXY' } },
   { key: 'HYDR', name: 'Wasserstoff', desc: '0,084 kg/m³ · leichtestes Gas, brennt zu Dampf', cat: 'gas', state: 'gas', color: [235, 240, 255], temp: 22, rho: [86, 71, 0.0838], k: [0.2, 0.1, 0.168], melt: -259, boil: -253, flammable: 1, burnTemp: 500, explosive: 1.5 },
   { key: 'NITG', name: 'Stickstoff', desc: '1,165 kg/m³ · siedet −196 °C, erstarrt −210 °C', cat: 'gas', state: 'gas', color: [150, 160, 200], temp: 22, rho: [1030, 808, 1.165], k: [0.2, 0.14, 0.024], melt: -210, boil: -196, forms: { 1: 'LN2' } },
   { key: 'CO2', name: 'Kohlendioxid', desc: '1,84 kg/m³ · sinkt zu Boden, löscht Feuer', cat: 'gas', state: 'gas', color: [170, 170, 190], temp: 22, rho: [1562, 1101, 1.842], k: [0.6, 0.1, 0.0146], melt: -79, boil: -78, forms: { 0: 'DRYI' } },
@@ -166,6 +166,11 @@ export const ELEMENTS: ElementDef[] = [
   { key: 'TNT', name: 'TNT', desc: '1654 kg/m³ · schmilzt 80 °C, detoniert ab 300 °C', cat: 'explosive', state: 'solid', color: [200, 60, 50], temp: 22, rho: [1654, 1470, 7.8], k: [0.26, 0.2, 0.02], melt: 80, boil: 240, flammable: 1, burnTemp: 300, explosive: 5 },
   { key: 'DRYI', name: 'Trockeneis', desc: '1562 kg/m³ · festes CO₂, sublimiert bei −78 °C', cat: 'solid', state: 'solid', color: [225, 235, 245], temp: -85, sub: 'CO2' },
   { key: 'CAUS', name: 'Natronlauge', desc: '1515 kg/m³ · neutralisiert Säure unter Hitze', cat: 'liquid', state: 'liquid', color: [180, 120, 220], temp: 22, rho: [2130, 1515, 2], k: [0.7, 0.6, 0.02], melt: 12, boil: 140 },
+
+  { key: 'LOXY', name: 'Flüssigsauerstoff', desc: '1141 kg/m³ · −183 °C, blassblau, facht Feuer extrem an', cat: 'liquid', state: 'liquid', color: [150, 190, 255], temp: -190, sub: 'OXYG' },
+  { key: 'ANTI', name: 'Antimaterie', desc: 'Vernichtet jede Materie bei Berührung (E = mc²)', cat: 'explosive', state: 'liquid', color: [255, 60, 200], temp: 22, rho: [1000, 1000, 1], k: [0.1, 0.1, 0.02], viscosity: 3 },
+  { key: 'BHOL', name: 'Schwarzes Loch', desc: 'Saugt Luft und Teilchen an und verschlingt sie', cat: 'tools', state: 'solid', color: [25, 10, 40], temp: 22, rho: [99999], k: [0] },
+  { key: 'HYPR', name: 'Hyperium', desc: 'Super-Sprengstoff · gewaltige Detonation per Funke, Hitze oder Druck', cat: 'explosive', state: 'solid', color: [255, 40, 90], temp: 22, rho: [2100, 1900, 9], k: [0.3, 0.2, 0.02], melt: 400, boil: 600, flammable: 1, burnTemp: 350, explosive: 25, breaks: { p: 5, to: 'FIRE' } },
 
   // ── Werkzeuge
   { key: 'HEAT', name: 'Heizen', desc: 'Erwärmt Partikel und Luft', cat: 'tools', state: 'none', color: [255, 90, 40], temp: 0, tool: true },
