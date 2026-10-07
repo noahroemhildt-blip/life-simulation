@@ -551,9 +551,11 @@ export class Sim {
     const x = j % this.w, y = (j / this.w) | 0;
     const n = rnd() < 0.45 ? 3 : 2;
     for (let k = 0; k < n; k++) this.emit(x, y, NEUT, 3 + rnd() * 1.5);
-    this.temp[j] += 350;
-    this.hv[this.cell(x, y)] += 15;
-    this.addPressure(x, y, 0.35);
+    this.temp[j] += 1500;
+    // Wärme auch an die Umgebung abgeben
+    for (let k = 0; k < 4; k++) { const m = this.randNeighbor(x, y); if (m >= 0 && this.type[m] && this.type[m] !== ID.WALL) this.temp[m] += 600; }
+    this.hv[this.cell(x, y)] += 80;
+    this.addPressure(x, y, 1.6);
     if (rnd() < 0.08) this.change(j, 'NWAS');
   }
 
