@@ -79,7 +79,7 @@ export const ELEMENTS: ElementDef[] = [
   { key: 'WATR', name: 'Wasser', desc: '1000 kg/m³ · λ 0,61 · 0 °C / 100 °C', cat: 'liquid', state: 'liquid', color: [40, 110, 230], temp: 22, rho: [917, 1000, 0.75], k: [2.18, 0.606, 0.025], melt: 0, boil: 100, forms: { 0: 'ICE', 2: 'STEM' } },
   { key: 'SLTW', name: 'Salzwasser', desc: '1025 kg/m³ · gefriert −21 °C, siedet 102 °C', cat: 'liquid', state: 'liquid', color: [70, 130, 220], temp: 22, rho: [1000, 1025, 0.75], k: [2.0, 0.6, 0.025], melt: -21, boil: 102 },
   { key: 'OIL', name: 'Öl', desc: '900 kg/m³ · λ 0,15 · siedet 300 °C, brennbar', cat: 'liquid', state: 'liquid', color: [92, 70, 30], temp: 22, rho: [950, 900, 3.5], k: [0.2, 0.15, 0.02], melt: -20, boil: 300, flammable: 0.5, burnTemp: 260, viscosity: 2 },
-  { key: 'LAVA', name: 'Lava', desc: '2600 kg/m³ · λ 1,5 · erstarrt unter 1200 °C zu Stein', cat: 'liquid', state: 'liquid', color: [255, 92, 22], temp: 1400, sub: 'STNE', viscosity: 1 },
+  { key: 'LAVA', name: 'Lava', desc: '2600 kg/m³ · λ 1,5 · erstarrt unter 1200 °C zu Stein', cat: 'liquid', state: 'liquid', color: [255, 92, 22], temp: 1900, sub: 'STNE', viscosity: 1 },
   { key: 'ACID', name: 'Schwefelsäure', desc: '1840 kg/m³ · siedet 337 °C, zersetzt fast alles', cat: 'liquid', state: 'liquid', color: [130, 250, 60], temp: 22, rho: [1900, 1840, 3.4], k: [0.6, 0.5, 0.02], melt: 10, boil: 337 },
   { key: 'LN2', name: 'Flüssigstickstoff', desc: '808 kg/m³ · siedet −196 °C', cat: 'liquid', state: 'liquid', color: [196, 220, 255], temp: -200, sub: 'NITG' },
 
@@ -91,10 +91,10 @@ export const ELEMENTS: ElementDef[] = [
   { key: 'OXYG', name: 'Sauerstoff', desc: '1,33 kg/m³ · schwerer als Luft, facht Feuer an', cat: 'gas', state: 'gas', color: [140, 180, 255], temp: 22, rho: [1426, 1141, 1.331], k: [0.2, 0.15, 0.024], melt: -218, boil: -183 },
   { key: 'HYDR', name: 'Wasserstoff', desc: '0,084 kg/m³ · leichtestes Gas, brennt zu Dampf', cat: 'gas', state: 'gas', color: [235, 240, 255], temp: 22, rho: [86, 71, 0.0838], k: [0.2, 0.1, 0.168], melt: -259, boil: -253, flammable: 1, burnTemp: 500, explosive: 1.5 },
   { key: 'NITG', name: 'Stickstoff', desc: '1,165 kg/m³ · siedet −196 °C, erstarrt −210 °C', cat: 'gas', state: 'gas', color: [150, 160, 200], temp: 22, rho: [1030, 808, 1.165], k: [0.2, 0.14, 0.024], melt: -210, boil: -196, forms: { 1: 'LN2' } },
-  { key: 'CO2', name: 'Kohlendioxid', desc: '1,84 kg/m³ · sinkt zu Boden, löscht Feuer', cat: 'gas', state: 'gas', color: [170, 170, 190], temp: 22, rho: [1562, 1101, 1.842], k: [0.6, 0.1, 0.0146], melt: -79, boil: -78 },
+  { key: 'CO2', name: 'Kohlendioxid', desc: '1,84 kg/m³ · sinkt zu Boden, löscht Feuer', cat: 'gas', state: 'gas', color: [170, 170, 190], temp: 22, rho: [1562, 1101, 1.842], k: [0.6, 0.1, 0.0146], melt: -79, boil: -78, forms: { 0: 'DRYI' } },
 
   // ── Feststoffe
-  { key: 'STNE', name: 'Stein', desc: '2700 kg/m³ · λ 2,5 · schmilzt 1200 °C', cat: 'solid', state: 'solid', color: [130, 130, 135], temp: 22, rho: [2700, 2600, 3], k: [2.5, 1.5, 0.03], melt: 1200, boil: 2500, forms: { 1: 'LAVA' }, breaks: { p: 6, to: 'SAND' } },
+  { key: 'STNE', name: 'Stein', desc: '2700 kg/m³ · λ 2,5 · schmilzt 1200 °C', cat: 'solid', state: 'solid', color: [130, 130, 135], temp: 22, rho: [2700, 2600, 3], k: [2.5, 0.4, 0.03], melt: 1200, boil: 2500, forms: { 1: 'LAVA' }, breaks: { p: 6, to: 'SAND' } },
   { key: 'METL', name: 'Eisen', desc: '7870 kg/m³ · λ 80 · schmilzt 1538 °C, leitet Strom', cat: 'solid', state: 'solid', color: [150, 158, 170], temp: 22, rho: [7870, 6980, 5], k: [80, 40, 0.03], melt: 1538, boil: 2862, conductor: true },
   { key: 'WOOD', name: 'Holz', desc: '700 kg/m³ · λ 0,15 · entzündet ab 300 °C', cat: 'solid', state: 'solid', color: [130, 85, 45], temp: 22, rho: [700, 1100, 2.5], k: [0.15, 0.2, 0.03], melt: 2000, boil: 2500, flammable: 0.06, burnTemp: 300 },
   { key: 'ICE', name: 'Eis', desc: '917 kg/m³ · λ 2,18 · schmilzt 0 °C', cat: 'solid', state: 'solid', color: [170, 210, 250], temp: -15, sub: 'WATR', breaks: { p: 4, to: 'SNOW' } },
@@ -158,6 +158,14 @@ export const ELEMENTS: ElementDef[] = [
 
   { key: 'LITH', name: 'Lithium', desc: '534 kg/m³ · λ 85 · leichtestes Metall, reagiert mit Wasser', cat: 'electronic', state: 'solid', color: [200, 195, 205], temp: 22, rho: [534, 512, 0.5], k: [85, 45, 0.03], melt: 181, boil: 1342, conductor: true },
   { key: 'NEON', name: 'Neon', desc: '0,9 kg/m³ · Edelgas, leuchtet rot unter Strom', cat: 'gas', state: 'gas', color: [255, 90, 70], temp: 22, rho: [1444, 1207, 0.9], k: [0.1, 0.1, 0.049], melt: -249, boil: -246 },
+
+  // ── Interessante Stoffe
+  { key: 'CLNE', name: 'Kloner', desc: 'Merkt sich den ersten berührten Stoff und erzeugt ihn endlos', cat: 'tools', state: 'solid', color: [230, 210, 60], temp: 22, rho: [99999], k: [0] },
+  { key: 'NAPM', name: 'Napalm', desc: '900 kg/m³ · klebriges Brandgel, brennt lange und heiß', cat: 'explosive', state: 'liquid', color: [200, 120, 40], temp: 22, rho: [950, 900, 4], k: [0.2, 0.15, 0.02], melt: -30, boil: 300, flammable: 0.9, burnTemp: 200, viscosity: 1 },
+  { key: 'FUSE', name: 'Zündschnur', desc: '600 kg/m³ · brennt langsam und gleichmäßig ab', cat: 'explosive', state: 'solid', color: [120, 90, 160], temp: 22, rho: [600, 900, 2], k: [0.1, 0.15, 0.02], melt: 2000, boil: 2500, flammable: 1, burnTemp: 250 },
+  { key: 'TNT', name: 'TNT', desc: '1654 kg/m³ · schmilzt 80 °C, detoniert ab 300 °C', cat: 'explosive', state: 'solid', color: [200, 60, 50], temp: 22, rho: [1654, 1470, 7.8], k: [0.26, 0.2, 0.02], melt: 80, boil: 240, flammable: 1, burnTemp: 300, explosive: 5 },
+  { key: 'DRYI', name: 'Trockeneis', desc: '1562 kg/m³ · festes CO₂, sublimiert bei −78 °C', cat: 'solid', state: 'solid', color: [225, 235, 245], temp: -85, sub: 'CO2' },
+  { key: 'CAUS', name: 'Natronlauge', desc: '1515 kg/m³ · neutralisiert Säure unter Hitze', cat: 'liquid', state: 'liquid', color: [180, 120, 220], temp: 22, rho: [2130, 1515, 2], k: [0.7, 0.6, 0.02], melt: 12, boil: 140 },
 
   // ── Werkzeuge
   { key: 'HEAT', name: 'Heizen', desc: 'Erwärmt Partikel und Luft', cat: 'tools', state: 'none', color: [255, 90, 40], temp: 0, tool: true },

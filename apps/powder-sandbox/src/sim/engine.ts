@@ -48,7 +48,7 @@ const BASE: Record<number, Phys> = {
 const OVERRIDE: Record<string, Partial<Phys>> = {
   DUST: { adv: 0.7, drag: 0.02 }, SNOW: { adv: 0.7 }, ASH: { adv: 0.8 },
   LAVA: { adv: 0.3, grav: 0.15 }, MELT: { adv: 0.3 }, OIL: { adv: 0.5 },
-  FIRE: { adv: 0.15, drag: 0.06, airLoss: 0.97, hotAir: 0.0015, loss: 0.9 },
+  FIRE: { adv: 0, drag: 0.06, airLoss: 0.97, hotAir: 0.0015, loss: 0.9 },
   STEM: { hotAir: 0.002 }, HYDR: { adv: 2 }, OXYG: { adv: 1.5 },
 };
 const PHYS: Phys[] = E.map((e, i) => ({ ...BASE[STATE[i]], ...OVERRIDE[e.key] }));
@@ -197,8 +197,8 @@ export class Sim {
       const j = ny * this.w + nx;
       const t = this.type[j];
       const fall = 1 - Math.sqrt(d2) / (r + 1);
-      if ((t === 0 || STATE[t] === S_GAS) && t !== ID.FIRE && rnd() < 0.5 + fall * 0.45) { this.place(j, ID.FIRE, 1200 + power * 150 * fall); this.life[j] += (rnd() * 40) | 0; }
-      else if (t && t !== ID.WALL) this.temp[j] += 500 * power * fall;
+      if ((t === 0 || STATE[t] === S_GAS) && t !== ID.FIRE && rnd() < 0.5 + fall * 0.45) { this.place(j, ID.FIRE, 750 + power * 30 * fall); this.life[j] += (rnd() * 40) | 0; }
+      else if (t && t !== ID.WALL) this.temp[j] += 90 * power * fall;
       // Druckwelle schleudert Teilchen nach außen
       if (this.type[j] && STATE[this.type[j]] !== S_SOLID) { const d = Math.sqrt(d2) + 0.5; this.pvx[j] += (dx / d) * power * fall * 1.5; this.pvy[j] += (dy / d) * power * fall * 1.5; }
     }
@@ -208,7 +208,7 @@ export class Sim {
       if (xx < 1 || yy < 1 || xx >= this.cw - 1 || yy >= this.ch - 1) continue;
       const c = yy * this.cw + xx, f = Math.max(0, 1 - Math.hypot(i, j) / (cr + 1));
       this.pres[c] = Math.min(MAX_P, this.pres[c] + power * 6 * f);
-      this.hv[c] += power * 80 * f;
+      this.hv[c] += power * 15 * f;
     }
   }
 
@@ -222,6 +222,8 @@ export class Sim {
     const old = this.temp[i];
     this.place(i, ID.FIRE, Math.max(old, 900));
     if (t === ID.COAL) { this.life[i] = 260; this.temp[i] = 1300; }
+    if (t === ID.NAPM) { this.life[i] = 320; this.temp[i] = 1250; }
+    if (t === ID.FUSE) { this.life[i] = 25; this.temp[i] = 700; }
     if (S.key === 'MGNS') { this.life[i] = 150; this.temp[i] = 3000; }
     if (t === ID.DUST) this.addPressure(x, y, 0.3);
     if (rnd() < 0.1) { /* Verbrennung erzeugt CO2 */ const j = this.randNeighbor(x, y); if (j >= 0 && !this.type[j]) this.place(j, ID.CO2, 600); }
@@ -417,7 +419,8 @@ export class Sim {
       temp[i] += d; temp[n] -= d;
     }
     // Wärmeaustausch mit der Umgebungsluft
-    {
+    // Nur Oberflächenteilchen (Nachbar ist Luft) geben Wärme an die Luft ab – das Innere bleibt lange heiß
+    if (st === S_GAS || (n >= 0 && (!type[n] || STATE[type[n]] === S_GAS))) {
       const f = st === S_GAS ? 0.05 : ki * 0.06;
       const d = (temp[i] - this.hv[c]) * f;
       temp[i] -= d * 0.5; this.hv[c] += d * 0.5;
@@ -448,6 +451,12 @@ export class Sim {
     }
     if (n >= 0 && this.react(i, x, y, t, n)) return;
 
+    if (t === ID.CLNE) {
+      // Kloner: merkt sich den ersten berührten Stoff und erzeugt ihn in freien Nachbarzellen
+      if (!this.ctype[i]) { if (n >= 0 && type[n] && type[n] !== ID.CLNE && type[n] !== ID.WALL && STATE[type[n]] !== S_ENERGY) this.ctype[i] = type[n]; }
+      else { const m = this.randNeighbor(x, y); if (m >= 0 && !type[m]) { this.place(m, this.ctype[i]); this.moved[m] = this.frame; } }
+      return;
+    }
     if (st === S_SOLID) return;
 
     if (st === S_GAS) {
@@ -554,7 +563,8 @@ export class Sim {
     const x = j % this.w, y = (j / this.w) | 0;
     const n = rnd() < 0.45 ? 3 : 2;
     for (let k = 0; k < n; k++) this.emit(x, y, NEUT, 3 + rnd() * 1.5);
-    this.temp[j] += 350;
+    this.temp[j] += 1400;
+    for (let k = 0; k < 3; k++) { const m = this.randNeighbor(x, y); if (m >= 0 && this.type[m] && this.type[m] !== ID.WALL) this.temp[m] += 500; }
     this.hv[this.cell(x, y)] += 15;
     this.addPressure(x, y, 0.35);
     if (rnd() < 0.08) this.change(j, 'NWAS');
@@ -652,6 +662,10 @@ export class Sim {
         if (tn === ID.DEUT && temp[i] > 3000 && rnd() < 0.05) {
           this.change(i, 'HELI'); type[n] = 0; temp[i] += 3000; this.emit(x, y, NEUT, 4); this.addPressure(x, y, 2); return true;
         }
+        return false;
+      case ID.CAUS:
+        // Neutralisation: NaOH + Säure → Salzwasser + Wärme
+        if (tn === ID.ACID && rnd() < 0.2) { this.change(i, 'SLTW'); this.change(n, 'SLTW'); temp[i] += 60; temp[n] += 60; return true; }
         return false;
       case ID.BTRY:
         if (E[tn].conductor && this.life[n] === 0) this.sparkAt(n);
@@ -825,8 +839,10 @@ export class Sim {
         else if (E[t].conductor && life[i] > 0) { cr += 40; cg += 40; }
         const tt = temp[i];
         if (tt > 450 && st !== S_GAS) {
+          // Glühfarbe (Schwarzkörper): dunkelrot → orange → gelb → weiß
           const f = Math.min(1, (tt - 450) / 1100);
           cr += (255 - cr) * f; cg += (110 + f * 80 - cg) * f; cb += (30 - cb) * f;
+          if (tt > 1550) { const g2 = Math.min(1, (tt - 1550) / 600); cg += (250 - cg) * g2; cb += (235 - cb) * g2; }
         }
         if (st === S_GAS && view === 'normal') {
           // Gase halbtransparent – das Leuchten kommt aus dem Glow-Puffer
