@@ -265,7 +265,10 @@ export class Sim {
     for (let y = 0; y < ch; y++) for (let x = 0; x < cw; x++) {
       if (x > 1 && x < cw - 2 && y > 1 && y < ch - 2) continue;
       const c = y * cw + x;
-      pv[c] *= 0.8; vx[c] *= 0.9; vy[c] *= 0.9; hv[c] = AMBIENT;
+      // Offener Rand: Druck entweicht, Strömung fließt ungehindert hinaus (keine Reflexion)
+      const ix = Math.min(cw - 3, Math.max(2, x)), iy = Math.min(ch - 3, Math.max(2, y));
+      const inner = iy * cw + ix;
+      pv[c] = 0; vx[c] = vx[inner]; vy[c] = vy[inner]; hv[c] = AMBIENT;
     }
     for (let y = 1; y < ch - 1; y++) for (let x = 1; x < cw - 1; x++) {
       const c = y * cw + x;
@@ -424,12 +427,12 @@ export class Sim {
     if (this.phaseChange(i, t)) return;
 
     const pr = Math.abs(this.pres[c]);
-    if (e.breaks && pr > e.breaks.p) {
+    if (e.breaks && pr > e.breaks.p * (S.explosive ? 1 : 2.5)) {
       if (S.explosive) { this.ignite(i, x, y); return; }
       this.change(i, e.breaks.to); return;
     }
     // Jeder Feststoff zerbricht ab einer Druckgrenze (dichter = fester) zu Pulver
-    if (st === S_SOLID && !e.breaks && !S.tool && pr > 3 + RHO[this.sub(i) * 3] / 1500 && rnd() < 0.3) {
+    if (st === S_SOLID && !e.breaks && !S.tool && pr > 12 + RHO[this.sub(i) * 3] / 500 && rnd() < 0.1) {
       if (S.explosive) { this.ignite(i, x, y); return; }
       const sid = this.sub(i), vx = this.pvx[i], vy = this.pvy[i];
       this.place(i, PWDR, temp[i]); this.ctype[i] = sid; this.pvx[i] = vx; this.pvy[i] = vy; this.moved[i] = this.frame;
