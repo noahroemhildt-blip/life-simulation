@@ -73,6 +73,7 @@ export class Sim {
   block: Uint8Array; blockNext: Uint8Array;
   gw: number; gh: number; glow: Float32Array; glowTmp: Float32Array;
   frame = 0;
+  fissions = 0;
   count = 0;
 
   constructor(w: number, h: number) {
@@ -323,6 +324,7 @@ export class Sim {
 
   step() {
     this.frame++;
+    this.fissions = 0;
     const b = this.block; this.block = this.blockNext; this.blockNext = b; b.fill(0);
     this.updateAir();
     this.updateAir();
@@ -501,6 +503,47 @@ export class Sim {
       this.moved[j] = this.frame;
       return;
     }
+    if (t !== NEUT) return;
+    // Kein freier Nachbar (z. B. mitten im Plutonium-Block): Neutron virtuell durch das Material verfolgen
+    let a = rnd() * Math.PI * 2, sp = speed, fx = x + 0.5, fy = y + 0.5, cx = x, cy = y;
+    for (let n = 0; n < 120; n++) {
+      fx += Math.cos(a); fy += Math.sin(a);
+      const nx = Math.floor(fx), ny = Math.floor(fy);
+      if (nx === cx && ny === cy) continue;
+      cx = nx; cy = ny;
+      if (nx < 0 || ny < 0 || nx >= this.w || ny >= this.h) return;
+      const j = ny * this.w + nx, tj = this.type[j];
+      if (tj === ID.WALL) return;
+      if (!tj || STATE[tj] === S_GAS) {
+        this.place(j, NEUT);
+        this.pvx[j] = Math.cos(a) * sp; this.pvy[j] = Math.sin(a) * sp;
+        this.moved[j] = this.frame;
+        return;
+      }
+      if (STATE[tj] === S_ENERGY) continue;
+      const res = this.nCollide(j, sp);
+      if (res < 0) return;
+      if (res > 0) { sp = res; a = rnd() * Math.PI * 2; }
+    }
+  }
+
+  /** Neutron durchquert Zelle j: 0 = kein Stoß, -1 = eingefangen/Spaltung, >0 = gestreut mit neuer Geschwindigkeit.
+   *  Trefferwahrscheinlichkeit ~ Kerndichte × Wirkungsquerschnitt; langsame (thermische) Neutronen treffen öfter. */
+  nCollide(j: number, sp: number): number {
+    const S = E[this.sub(j)], temp = this.temp;
+    const thermal = sp < 1.5;
+    let sigma = S.fissile ? 0.1 : S.absorber && S.absorber > 0.3 ? S.absorber * 0.4 : S.moderator ? 0.2
+      : Math.min(0.3, 0.02 * RHO[this.sub(j) * 3 + PH[this.type[j]]] / 1000);
+    if (thermal) sigma = Math.min(0.9, sigma * 2);
+    if (rnd() >= sigma) return 0;
+    if (S.fissile && rnd() < (thermal ? S.fissile : S.fissile * 0.35)) { if (this.fissions++ < 400) this.fission(j); return -1; }
+    if (S.absorber && rnd() < S.absorber) { temp[j] += 8; return -1; }
+    if (S.key === 'THOR' && rnd() < 0.08) { this.change(j, 'URAN'); return -1; } // Brutreaktion Th-232 → U-233
+    if (S.key === 'WATR' && rnd() < 0.03) { temp[j] += 5; return -1; }
+    if (!S.moderator && rnd() < 0.01) { temp[j] += 3; return -1; } // Strahlungseinfang (n,γ)
+    const ns = Math.max(0.6, sp * (1 - (S.moderator ?? 0.04)));
+    temp[j] += (sp - ns) * 3;
+    return ns;
   }
 
   /** Kernspaltung: 2–3 schnelle Neutronen, ~200 MeV als Wärme und Druck, Brennstoff wird zu Spaltprodukten */
@@ -540,28 +583,12 @@ export class Sim {
         cx = nx; cy = ny;
         continue;
       }
-      const S = E[this.sub(j)];
       if (t === NEUT) {
-        // Neutronen sind ungeladen: sie fliegen durch Materie, bis sie zufällig einen Kern treffen.
-        // Trefferwahrscheinlichkeit pro Zelle ~ Kerndichte × Wirkungsquerschnitt (thermisch deutlich größer)
-        const thermal = sp < 1.5;
-        let sigma = S.fissile || S.absorber || S.moderator ? 0.3 : Math.min(0.35, 0.025 * RHO[this.sub(j) * 3 + PH[tj]] / 1000);
-        if (thermal) sigma *= 1.8;
         cx = nx; cy = ny; // virtuelle Position im Material
-        if (budget-- <= 0) { type[cur] = 0; temp[j] += 2; return; }
-        if (rnd() >= sigma) { if (s === steps - 1) steps++; continue; } // kein Stoß – weiter durch das Material
-        if (S.fissile && rnd() < (thermal ? S.fissile : S.fissile * 0.12)) { type[cur] = 0; this.fission(j); return; }
-        if (S.absorber && rnd() < S.absorber) { type[cur] = 0; temp[j] += 8; return; }
-        if (S.key === 'THOR' && rnd() < 0.08) { type[cur] = 0; this.change(j, 'URAN'); return; } // Brutreaktion Th-232 → U-233
-        if (S.key === 'WATR' && rnd() < 0.03) { type[cur] = 0; temp[j] += 5; return; } // Einfang im leichten Wasser
-        if (!S.moderator && rnd() < 0.01) { type[cur] = 0; temp[j] += 3; return; } // Strahlungseinfang (n,γ)
-        // Elastische Streuung: schwere Kerne lenken nur ab, leichte bremsen stark
-        const loss = S.moderator ?? 0.04;
-        const ns = Math.max(0.6, sp * (1 - loss));
-        const ang = rnd() * Math.PI * 2;
-        vx = Math.cos(ang) * ns; vy = Math.sin(ang) * ns;
-        temp[j] += (sp - ns) * 3;
-        sp = ns;
+        if (budget-- <= 0) { type[cur] = 0; return; }
+        const res = this.nCollide(j, sp);
+        if (res < 0) { type[cur] = 0; return; }
+        if (res > 0) { const ang = rnd() * Math.PI * 2; sp = res; vx = Math.cos(ang) * sp; vy = Math.sin(ang) * sp; }
         if (s === steps - 1) steps++;
         continue;
       }
