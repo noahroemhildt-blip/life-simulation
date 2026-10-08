@@ -105,7 +105,7 @@ export const ELEMENTS: ElementDef[] = [
   // ── Explosiv
   { key: 'GUNP', name: 'Schießpulver', desc: '1700 kg/m³ · zündet ab 330 °C', cat: 'explosive', state: 'powder', color: [190, 190, 160], temp: 22, rho: [1700, 1600, 2], k: [0.2, 0.2, 0.03], melt: 900, boil: 1500, flammable: 1, burnTemp: 330, explosive: 3 },
   { key: 'C4', name: 'C-4', desc: '1600 kg/m³ · zündet nur durch Funke oder Hitze', cat: 'explosive', state: 'solid', color: [210, 160, 220], temp: 22, rho: [1600, 1500, 2], k: [0.25, 0.2, 0.03], melt: 1000, boil: 1500, flammable: 1, burnTemp: 900, explosive: 9 },
-  { key: 'NITR', name: 'Nitroglyzerin', desc: '1600 kg/m³ · explodiert bei Druck oder 200 °C', cat: 'explosive', state: 'liquid', color: [40, 210, 80], temp: 22, rho: [1600, 1600, 7.8], k: [0.2, 0.2, 0.02], melt: 13, boil: 256, flammable: 1, burnTemp: 200, explosive: 6, breaks: { p: 100, to: 'FIRE' }, viscosity: 2 },
+  { key: 'NITR', name: 'Nitroglyzerin', desc: '1600 kg/m³ · explodiert bei Druck oder 200 °C', cat: 'explosive', state: 'liquid', color: [40, 210, 80], temp: 22, rho: [1600, 1600, 7.8], k: [0.2, 0.2, 0.02], melt: 13, boil: 256, flammable: 1, burnTemp: 200, explosive: 6, breaks: { p: 2, to: 'FIRE' }, viscosity: 2 },
   { key: 'THRM', name: 'Thermit', desc: '4000 kg/m³ · reagiert zu flüssigem Eisen (2700 °C)', cat: 'explosive', state: 'powder', color: [180, 110, 90], temp: 22, rho: [4000, 3500, 4], k: [0.5, 1, 0.03], melt: 1550, boil: 2900, flammable: 1, burnTemp: 600 },
 
   // ── Elektronik
