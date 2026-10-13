@@ -132,7 +132,7 @@ export const ELEMENTS: ElementDef[] = [
 
   // ── Nuklear
   { key: 'URAN', name: 'Uran', desc: '19100 kg/m³ · λ 27 · spaltbar, zerfällt langsam', cat: 'nuclear', state: 'solid', color: [90, 140, 60], temp: 22, rho: [19100, 17300, 8], k: [27, 20, 0.03], melt: 1132, boil: 4131, fissile: 0.6, decay: 0.0003, selfHeat: 0.02 },
-  { key: 'PLUT', name: 'Plutonium', desc: '19800 kg/m³ · λ 6,7 · hoch spaltbar, warm', cat: 'nuclear', state: 'solid', color: [130, 80, 120], temp: 22, rho: [19800, 16630, 8], k: [6.7, 6, 0.03], melt: 640, boil: 3228, fissile: 0.85, decay: 0.001, selfHeat: 0.5 },
+  { key: 'PLUT', name: 'Plutonium', desc: '19800 kg/m³ · λ 6,7 · hoch spaltbar, warm', cat: 'nuclear', state: 'solid', color: [130, 80, 120], temp: 22, rho: [19800, 16630, 8], k: [6.7, 6, 0.03], melt: 640, boil: 3228, fissile: 0.85, decay: 0.001, selfHeat: 100 },
   { key: 'THOR', name: 'Thorium', desc: '11700 kg/m³ · λ 54 · brütet zu Uran', cat: 'nuclear', state: 'solid', color: [110, 110, 90], temp: 22, rho: [11700, 10500, 7], k: [54, 30, 0.03], melt: 1750, boil: 4788, decay: 0.00005 },
   { key: 'POLO', name: 'Polonium', desc: '9200 kg/m³ · λ 20 · extrem heißer α-Strahler', cat: 'nuclear', state: 'powder', color: [190, 200, 160], temp: 22, rho: [9200, 9400, 7], k: [20, 15, 0.03], melt: 254, boil: 962, decay: 0.0005, selfHeat: 0.6 },
   { key: 'RADN', name: 'Radon', desc: '9,73 kg/m³ · schweres radioaktives Gas', cat: 'nuclear', state: 'gas', color: [130, 230, 170], temp: 22, rho: [4400, 4400, 9.73], k: [0.1, 0.1, 0.0036], melt: -71, boil: -62, decay: 0.002 },
