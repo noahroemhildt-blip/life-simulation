@@ -3,7 +3,7 @@ import { ELEMENTS as E, ID } from './elements';
 // Luftsimulation nach dem Vorbild von The Powder Toy (src/simulation/Air.cpp):
 // grobes 4x4-Zellraster mit Druck (pv), Geschwindigkeit (vx/vy) und Lufttemperatur (hv).
 const CELL = 4;
-const AMBIENT = 150;
+const AMBIENT = 22;
 const AIR_RHO = 1.204; // kg/m³ bei 20 °C
 const AIR_TSTEPP = 0.3;
 const AIR_TSTEPV = 0.4;
