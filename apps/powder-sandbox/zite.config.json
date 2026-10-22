@@ -1,4 +1,10 @@
 {
   "accessMode": "external",
-  "id": "13yf9szhjc"
+  "id": "13yf9szhjc",
+  "seoSettings": {
+    "title": "cellsibar",
+    "description": "Cellular powder game",
+    "thumbnailUrl": "",
+    "faviconUrl": ""
+  }
 }
