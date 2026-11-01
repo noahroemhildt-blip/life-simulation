@@ -9,7 +9,7 @@ const AIR_TSTEPP = 0.3;
 const AIR_TSTEPV = 0.4;
 const AIR_VADV = 0.3;
 const AIR_VLOSS = 0.9995;
-const AIR_PLOSS = 0.9999;
+const AIR_PLOSS = 0.998; // Druck gleicht sich mit der Zeit aus
 const MAX_P = 4096; // hoch skaliert: Kernreaktionen ≫ Chemie ≫ bewegte Materie
 const CHUNK = 16;
 const ADV_DIST = 0.9;
@@ -241,10 +241,21 @@ export class Sim {
    *  Druckwelle, Feuer, Staub und Brüche entstehen daraus von selbst. */
   detonate(i: number, x: number, y: number, energy: number) {
     // Reaktionsprodukte: heißes Gas (CO₂/Wasserdampf)
-    this.place(i, ID.CO2, 1800 + energy * 350);
+    // Reaktionsprodukte: glühend heißes Gas (Flamme), nur ein kleiner Teil bleibt als CO₂ zurück
+    this.place(i, rnd() < 0.15 ? ID.CO2 : ID.FIRE, 2000 + energy * 250);
+    if (this.type[i] === ID.FIRE) this.life[i] = 40 + ((rnd() * 40) | 0);
     const c = this.cell(x, y);
-    this.pres[c] = Math.min(MAX_P, this.pres[c] + energy * 0.15); // Gasexpansion (chemisch: wenig Druck)
+    // Gasexpansion: Druckpuls ∝ freigesetzter Energie (1 Einheit ≈ 1 bar)
+    this.pres[c] = Math.min(MAX_P, this.pres[c] + energy * 0.5);
     this.hv[c] += energy * 4;
+    // Feuerball: freie Nachbarzellen füllen sich mit heißem Reaktionsgas, das nach außen strömt
+    for (let k = 0; k < 2; k++) {
+      const j = this.randNeighbor(x, y);
+      if (j < 0 || this.type[j]) continue;
+      this.place(j, ID.FIRE, 1800 + energy * 200); this.life[j] = 30 + ((rnd() * 40) | 0);
+      const jx = j % this.w - x, jy = ((j / this.w) | 0) - y;
+      this.pvx[j] = jx * energy * 0.5; this.pvy[j] = jy * energy * 0.5;
+    }
     for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) {
       if (!dx && !dy) continue;
       const nx = x + dx, ny = y + dy;
@@ -539,7 +550,7 @@ export class Sim {
     if (t === ID.NEON && life[i] > 0) life[i]--;
     if (e.life) {
       if (--life[i] <= 0) {
-        if (t === ID.FIRE && rnd() < 0.25) this.change(i, 'SMKE');
+        if (t === ID.FIRE && rnd() < 0.06) this.change(i, 'SMKE');
         else type[i] = 0;
         return;
       }
@@ -563,7 +574,6 @@ export class Sim {
       const d = (temp[i] - this.hv[c]) * f;
       temp[i] -= d * 0.5; this.hv[c] += d * 0.5;
     }
-    if (ph.hotAir && temp[i] > AMBIENT) this.pres[c] = Math.min(MAX_P, this.pres[c] + ph.hotAir * Math.min(10, (temp[i] - AMBIENT) / 100));
 
     if (this.phaseChange(i, t)) return;
 
@@ -602,8 +612,11 @@ export class Sim {
     }
 
     const ax = this.sample(this.vx, x, y), ay = this.sample(this.vy, x, y);
-    let pvx = this.pvx[i] * ph.loss + ph.adv * ax;
-    let pvy = this.pvy[i] * ph.loss + ph.adv * ay + ph.grav;
+    // Luftwiderstand: jedes Teilchen wird zur Windrichtung seiner Luftzelle gezogen – leichte Stoffe stark, schwere kaum
+    const dn = this.dens(i);
+    const couple = st === S_GAS ? 0.35 : Math.min(0.45, ph.adv * 14 / Math.sqrt(dn));
+    let pvx = this.pvx[i] * ph.loss + (ax * 1.5 - this.pvx[i]) * couple;
+    let pvy = this.pvy[i] * ph.loss + (ay * 1.5 - this.pvy[i]) * couple + ph.grav;
     pvx = Math.max(-10, Math.min(10, pvx)); pvy = Math.max(-10, Math.min(10, pvy));
     this.pvx[i] = pvx; this.pvy[i] = pvy;
     this.vx[c] = this.vx[c] * ph.airLoss + ph.drag * pvx;
