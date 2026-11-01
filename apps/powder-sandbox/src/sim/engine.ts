@@ -23,7 +23,14 @@ const PH = E.map((e) => (e.state === 'gas' ? 2 : e.state === 'liquid' ? 1 : 0));
 const SUBID = E.map((e) => ID[e.sub ?? e.key]);
 const FRZN = ID.FRZN, MELT = ID.MELT, VAPR = ID.VAPR, SPRK = ID.SPRK, PWDR = ID.PWDR;
 const GENERIC = [FRZN, MELT, VAPR];
-const NEUT = ID.NEUT, PROT = ID.PROT;
+const NEUT = ID.NEUT, PROT = ID.PROT, ELEC = ID.ELEC, PHOT = ID.PHOT;
+const TRANSPARENT = new Set([ID.GLAS, ID.WATR, ID.ICE, ID.SLTW, ID.HEVW]);
+/** Energieskalierung: Kernspaltung setzt ~1,7·10⁷-mal mehr Energie pro kg frei als TNT (≈80 TJ/kg vs. 4,6 MJ/kg).
+ *  Wirkung wird mit der vierten Wurzel komprimiert (≈64×), damit beides sichtbar bleibt, ohne alles zu sprengen. */
+const CHEM_P = 0.5; // bar je MJ/kg und Pixel
+const FISSION_SCALE = Math.pow(80e6 / 4.6, 0.25); // ≈ 64
+const FISSION_P = 4.6 * CHEM_P * FISSION_SCALE; // ≈ 150 bar je Spaltung
+const FISSION_T = 8000;
 
 // Stoffdaten vorberechnen: Dichte & Wärmeleitwert je (Stoff, Zustand)
 const RHO = new Float32Array(E.length * 3);
@@ -169,7 +176,7 @@ export class Sim {
     this.ctype[i] = 0;
     this.pvx[i] = 0; this.pvy[i] = 0;
     this.shade[i] = (rnd() * 255) | 0;
-    if (STATE[t] === S_ENERGY) { const a = rnd() * Math.PI * 2, v = t === NEUT ? 3.5 : 3; this.pvx[i] = Math.cos(a) * v; this.pvy[i] = Math.sin(a) * v; }
+    if (STATE[t] === S_ENERGY) { const a = rnd() * Math.PI * 2, v = t === PHOT ? 6 : t === NEUT ? 3.5 : t === ELEC ? 2 : 3; this.pvx[i] = Math.cos(a) * v; this.pvy[i] = Math.sin(a) * v; }
   }
 
   change(i: number, key: string) {
@@ -218,6 +225,22 @@ export class Sim {
     }
   }
 
+  /** Schockwelle: Energie wird schlagartig in Druck UND nach außen gerichtete Luftgeschwindigkeit umgesetzt.
+   *  Die Welle verteilt sich danach auf immer größeres Volumen → Druck fällt schnell ab. */
+  blast(x: number, y: number, p: number) {
+    const cx = (x / CELL) | 0, cy = (y / CELL) | 0;
+    const R = p > 60 ? 2 : 1;
+    for (let dy = -R; dy <= R; dy++) for (let dx = -R; dx <= R; dx++) {
+      const nx = cx + dx, ny = cy + dy;
+      if (nx < 1 || ny < 1 || nx >= this.cw - 1 || ny >= this.ch - 1) continue;
+      const c = ny * this.cw + nx, d = Math.hypot(dx, dy);
+      if (this.block[c]) continue;
+      const f = 1 / (1 + d * d);
+      this.pres[c] = Math.min(MAX_P, this.pres[c] + p * f);
+      if (d > 0) { const v = Math.sqrt(p) * 0.25 * f; this.vx[c] += (dx / d) * v; this.vy[c] += (dy / d) * v; }
+    }
+  }
+
   /** Materialfestigkeit (Druckeinheiten): Belastung, ab der ein Feststoff bricht */
   strength(i: number) {
     const e = E[this.type[i]], sid = this.sub(i);
@@ -246,7 +269,7 @@ export class Sim {
     if (this.type[i] === ID.FIRE) this.life[i] = 40 + ((rnd() * 40) | 0);
     const c = this.cell(x, y);
     // Gasexpansion: Druckpuls ∝ freigesetzter Energie (1 Einheit ≈ 1 bar)
-    this.pres[c] = Math.min(MAX_P, this.pres[c] + energy * 0.5);
+    this.blast(x, y, energy * CHEM_P);
     this.hv[c] += energy * 4;
     // Feuerball: freie Nachbarzellen füllen sich mit heißem Reaktionsgas, das nach außen strömt
     for (let k = 0; k < 2; k++) {
@@ -541,7 +564,9 @@ export class Sim {
     const e = E[t];
     const S = E[this.sub(i)];
     // Radioaktiver Zerfall: spontane Neutronenemission + Zerfallswärme
-    if (S.decay && rnd() < S.decay) {
+    const pc = this.pres[this.cell(x, y)];
+    const decayP = S.key === 'PLUT' ? S.decay! * Math.max(0, Math.min(20, (pc - 30) / 15)) : S.decay;
+    if (decayP && rnd() < decayP) {
       if (S.key === 'RADN') { this.setPhase(i, ID.POLO, 0); this.emit(x, y, PROT, 3); return; }
       this.emit(x, y, NEUT, 3.5);
       if (S.key === 'POLO' && rnd() < 0.1) { this.change(i, 'LEAD'); return; }
@@ -723,6 +748,8 @@ export class Sim {
     let sigma = S.fissile ? 0.1 : S.absorber && S.absorber > 0.3 ? S.absorber * 0.4 : S.moderator ? 0.2
       : Math.min(0.3, 0.02 * RHO[this.sub(j) * 3 + PH[this.type[j]]] / 1000);
     if (thermal) sigma = Math.min(0.9, sigma * 2);
+    // Kompression erhöht die Kerndichte → mehr Reaktionen (Implosionsprinzip)
+    if (S.fissile) { const x = j % this.w, y = (j / this.w) | 0; sigma = Math.min(0.95, sigma * (1 + Math.max(0, this.pres[this.cell(x, y)]) / 40)); }
     if (rnd() >= sigma) return 0;
     if (S.fissile && rnd() < (thermal ? S.fissile : S.fissile * 0.35)) { if (this.fissions++ < 400) this.fission(j); return -1; }
     if (S.absorber && rnd() < S.absorber) { temp[j] += 8; return -1; }
@@ -739,10 +766,11 @@ export class Sim {
     const x = j % this.w, y = (j / this.w) | 0;
     const n = rnd() < 0.45 ? 3 : 2;
     for (let k = 0; k < n; k++) this.emit(x, y, NEUT, 3 + rnd() * 1.5);
-    this.temp[j] += 1400;
-    for (let k = 0; k < 3; k++) { const m = this.randNeighbor(x, y); if (m >= 0 && this.type[m] && this.type[m] !== ID.WALL) this.temp[m] += 500; }
-    this.hv[this.cell(x, y)] += 15;
-    this.addPressure(x, y, 25); // Kernspaltung: um Größenordnungen mehr Druck als Chemie
+    if (rnd() < 0.5) this.emit(x, y, PHOT, 6); // prompte γ-Strahlung
+    this.temp[j] += FISSION_T;
+    for (let k = 0; k < 4; k++) { const m = this.randNeighbor(x, y); if (m >= 0 && this.type[m] && this.type[m] !== ID.WALL) this.temp[m] += FISSION_T * 0.3; }
+    this.hv[this.cell(x, y)] += 200;
+    this.blast(x, y, FISSION_P); // ≈ 64× chemische Wirkung je Pixel
     if (rnd() < 0.08) this.change(j, 'NWAS');
   }
 
@@ -771,6 +799,25 @@ export class Sim {
         if (sj !== S_ENERGY || j === cur) { if (j !== cur) this.swap(cur, j); cur = j; }
         cx = nx; cy = ny;
         continue;
+      }
+      if (t === ELEC) {
+        // Elektronen fließen nur durch Leiter; Isolatoren stoppen sie (Energie → Wärme)
+        const ej = E[this.sub(j)];
+        const semi = ej.semiconductor !== undefined && temp[j] > ej.semiconductor;
+        if ((ej.conductor || semi) && budget-- > 0) {
+          cx = nx; cy = ny;
+          if (tj !== SPRK && this.life[j] === 0 && rnd() < 0.3) this.sparkAt(j);
+          if (s === steps - 1) steps++;
+          continue;
+        }
+        temp[j] += sp * 10; type[cur] = 0; return;
+      }
+      if (t === PHOT) {
+        // Photonen durchdringen transparente Stoffe, sonst Absorption → Wärme
+        if (TRANSPARENT.has(tj) && budget-- > 0) { cx = nx; cy = ny; if (rnd() < 0.01) { temp[j] += 5; type[cur] = 0; return; } if (s === steps - 1) steps++; continue; }
+        temp[j] += 40;
+        if (E[this.sub(j)].flammable && rnd() < 0.05) this.ignite(j, nx, ny);
+        type[cur] = 0; return;
       }
       if (t === NEUT) {
         cx = nx; cy = ny; // virtuelle Position im Material
@@ -885,7 +932,8 @@ export class Sim {
       }
     } else if (st === S_LIQUID) {
       // Zähigkeit: zähe Stoffe (Teer, Lava, Schweröl) bewegen sich seltener
-      const visc = E[t].viscosity ?? 4;
+      // Lava/Schmelze: Viskosität fällt stark mit der Temperatur (zäh beim Erkalten, flüssiger wenn heiß)
+      const visc = t === ID.LAVA || t === MELT ? Math.max(0.08, Math.min(2.5, (this.temp[i] - 1150) / 400)) : E[t].viscosity ?? 4;
       if (rnd() > 0.12 + visc * 0.22) return;
       if (this.tryMove(i, x, y, 0, 1) >= 0) return;
       const d = rnd() < 0.5 ? -1 : 1;
@@ -959,14 +1007,19 @@ export class Sim {
     }
     for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
       const i = y * w + x, t = type[i];
-      if (t === NEUT || t === PROT) { const c = E[t].color; glowTmp[(((y / GLOW) | 0) * gw + ((x / GLOW) | 0)) * 3] += c[0] * 0.15; glowTmp[(((y / GLOW) | 0) * gw + ((x / GLOW) | 0)) * 3 + 1] += c[1] * 0.15; glowTmp[(((y / GLOW) | 0) * gw + ((x / GLOW) | 0)) * 3 + 2] += c[2] * 0.15; continue; }
+      if (STATE[t] === S_ENERGY) { const c = E[t].color; glowTmp[(((y / GLOW) | 0) * gw + ((x / GLOW) | 0)) * 3] += c[0] * 0.15; glowTmp[(((y / GLOW) | 0) * gw + ((x / GLOW) | 0)) * 3 + 1] += c[1] * 0.15; glowTmp[(((y / GLOW) | 0) * gw + ((x / GLOW) | 0)) * 3 + 2] += c[2] * 0.15; continue; }
       if (t === ID.NEON) { const o = (((y / GLOW) | 0) * gw + ((x / GLOW) | 0)) * 3, f = life[i] > 0 ? 1 : 0.18; glowTmp[o] += 60 * f; glowTmp[o + 1] += 12 * f; glowTmp[o + 2] += 8 * f; continue; }
+      // Glühende Schmelzen (Lava) strahlen leicht
+      if ((t === ID.LAVA || t === MELT) && this.temp[i] > 900) {
+        const o = (((y / GLOW) | 0) * gw + ((x / GLOW) | 0)) * 3, bb = blackbody(this.temp[i]), f = Math.min(1, (this.temp[i] - 900) / 1200) * 0.05;
+        glowTmp[o] += bb[0] * f; glowTmp[o + 1] += bb[1] * f; glowTmp[o + 2] += bb[2] * f; continue;
+      }
       // Leuchten nur durch Flammen (und Neon) – andere Gase bleiben matt
       if (t !== ID.FIRE) continue;
       const o = (((y / GLOW) | 0) * gw + ((x / GLOW) | 0)) * 3;
       {
-        const f = Math.max(0, Math.min(1, (this.temp[i] - 400) / 1200)) * 0.25;
-        glowTmp[o] += 255 * f; glowTmp[o + 1] += (80 + 120 * f) * f; glowTmp[o + 2] += 20 * f;
+        const bb = blackbody(this.temp[i]), f = Math.max(0, Math.min(1, (this.temp[i] - 500) / 1500)) * 0.3;
+        glowTmp[o] += bb[0] * f; glowTmp[o + 1] += bb[1] * f; glowTmp[o + 2] += bb[2] * f;
       }
     }
     // zweiter Weichzeichner-Durchgang
@@ -1049,14 +1102,18 @@ export class Sim {
         const k = t === ID.WATR || t === ID.SLTW ? 6 : 18;
         let cr = base[0] + v * k, cg = base[1] + v * k, cb = base[2] + v * k;
         if (t === ID.FIRE) {
-          const f = Math.max(0, Math.min(1, (temp[i] - 400) / 1200));
-          cr = 120 + 135 * Math.min(1, f * 2); cg = 30 + f * 190 + v * 20; cb = 10 + f * f * 120;
+          const bb = blackbody(temp[i]);
+          cr = bb[0]; cg = bb[1] + v * 15; cb = bb[2];
         } else if (t === SPRK) { cr = 255; cg = 255; cb = 170; }
         else if (st === S_ENERGY) { cr = base[0]; cg = base[1]; cb = base[2]; }
         else if (t === ID.NEON && life[i] > 0) { cr = 255; cg = 80; cb = 60; }
         else if (E[t].conductor && life[i] > 0) { cr += 40; cg += 40; }
         const tt = temp[i];
-        if (tt > 450 && st !== S_GAS) {
+        if (t === ID.LAVA || t === MELT) {
+          // Lava: Farbe und Helligkeit folgen der Temperatur (Schwarzkörper), erkaltend dunkelrot mit Kruste
+          const bb = blackbody(tt), k2 = Math.max(0, Math.min(1, (tt - 700) / 900));
+          cr = bb[0] * (0.45 + 0.55 * k2) + v * 12; cg = bb[1] * (0.35 + 0.65 * k2) + v * 8; cb = bb[2] * k2;
+        } else if (tt > 450 && st !== S_GAS) {
           // Glühfarbe (Schwarzkörper): dunkelrot → orange → gelb → weiß
           const f = Math.min(1, (tt - 450) / 1100);
           cr += (255 - cr) * f; cg += (110 + f * 80 - cg) * f; cb += (30 - cb) * f;
@@ -1148,4 +1205,21 @@ function presColor(u: number): [number, number, number] {
     }
   }
   return PRES_STOPS[PRES_STOPS.length - 1][1];
+}
+
+/** Schwarzkörperfarbe: dunkelrot (~600 °C) → rot → orange → gelb → weiß (>2500 °C) */
+const BB_STOPS: [number, [number, number, number]][] = [
+  [500, [70, 8, 0]], [800, [170, 25, 0]], [1100, [235, 85, 5]], [1400, [255, 150, 30]],
+  [1800, [255, 215, 110]], [2500, [255, 245, 220]], [4000, [235, 240, 255]],
+];
+function blackbody(t: number): [number, number, number] {
+  if (t <= BB_STOPS[0][0]) return BB_STOPS[0][1];
+  for (let k = 1; k < BB_STOPS.length; k++) {
+    const [t1, c1] = BB_STOPS[k];
+    if (t <= t1) {
+      const [t0, c0] = BB_STOPS[k - 1], f = (t - t0) / (t1 - t0);
+      return [c0[0] + (c1[0] - c0[0]) * f, c0[1] + (c1[1] - c0[1]) * f, c0[2] + (c1[2] - c0[2]) * f];
+    }
+  }
+  return BB_STOPS[BB_STOPS.length - 1][1];
 }

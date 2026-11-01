@@ -75,12 +75,12 @@ export const ELEMENTS: ElementDef[] = [
   // ── Pulver
   { key: 'SAND', name: 'Sand', desc: '1600 kg/m³ · λ 0,25 · schmilzt 1700 °C zu Glas', cat: 'powder', state: 'powder', color: [222, 190, 122], temp: 22, rho: [1600, 2200, 2.6], k: [0.25, 1.5, 0.03], melt: 1700, boil: 2230, meltsInto: 'GLAS' },
   { key: 'SALT', name: 'Salz', desc: '2160 kg/m³ · λ 6,5 · schmilzt 801 °C, siedet 1465 °C', cat: 'powder', state: 'powder', color: [238, 238, 232], temp: 22, rho: [2160, 1550, 2.5], k: [6.5, 0.5, 0.02], melt: 801, boil: 1465, hvap: 171, crit: 3627 },
-  { key: 'SNOW', name: 'Schnee', desc: '300 kg/m³ · λ 0,15 · schmilzt 0 °C', cat: 'powder', state: 'powder', color: [226, 238, 255], temp: -10, rho: [300, 1000, 0.75], k: [0.15, 0.606, 0.025], melt: 0, boil: 100, meltsInto: 'WATR' },
+  { key: 'SNOW', name: 'Schnee', desc: '300 kg/m³ · λ 0,15 · schmilzt 0 °C', cat: 'powder', state: 'powder', color: [226, 238, 255], temp: -10, rho: [300, 1000, 0.75], k: [0.15, 0.606, 0.025], melt: 0, boil: 100, meltsInto: 'WATR', moderator: 0.35 },
   { key: 'DUST', name: 'Staub', desc: '500 kg/m³ · entzündet sich ab 250 °C', cat: 'powder', state: 'powder', color: [190, 160, 120], temp: 22, rho: [500, 1100, 2], k: [0.08, 0.2, 0.03], melt: 900, boil: 2000, flammable: 0.4, burnTemp: 250 },
   { key: 'ASH', name: 'Asche', desc: '600 kg/m³ · λ 0,07 · verschmilzt bei 1200 °C', cat: 'powder', state: 'powder', color: [118, 114, 110], temp: 22, rho: [600, 2600, 3], k: [0.07, 1.5, 0.03], melt: 1200, boil: 2500, meltsInto: 'STNE' },
 
   // ── Flüssigkeiten
-  { key: 'WATR', name: 'Wasser', desc: '1000 kg/m³ · λ 0,61 · 0 °C / 100 °C', cat: 'liquid', state: 'liquid', color: [40, 110, 230], temp: 22, rho: [917, 1000, 0.75], k: [2.18, 0.606, 0.025], melt: 0, boil: 100, forms: { 0: 'ICE', 2: 'STEM' }, hvap: 40.66, crit: 373.9 },
+  { key: 'WATR', name: 'Wasser', desc: '1000 kg/m³ · λ 0,61 · 0 °C / 100 °C', cat: 'liquid', state: 'liquid', color: [40, 110, 230], temp: 22, rho: [917, 1000, 0.75], k: [2.18, 0.606, 0.025], melt: 0, boil: 100, forms: { 0: 'ICE', 2: 'STEM' }, hvap: 40.66, crit: 373.9, moderator: 0.5 },
   { key: 'SLTW', name: 'Salzwasser', desc: '1025 kg/m³ · gefriert −21 °C, siedet 102 °C', cat: 'liquid', state: 'liquid', color: [70, 130, 220], temp: 22, rho: [1000, 1025, 0.75], k: [2.0, 0.6, 0.025], melt: -21, boil: 102, hvap: 40.7, crit: 374 },
   { key: 'OIL', name: 'Öl', desc: '900 kg/m³ · λ 0,15 · siedet 300 °C, brennbar', cat: 'liquid', state: 'liquid', color: [92, 70, 30], temp: 22, rho: [950, 900, 3.5], k: [0.2, 0.15, 0.02], melt: -20, boil: 300, flammable: 0.5, burnTemp: 260, viscosity: 2, hvap: 55, crit: 450 },
   { key: 'HOIL', name: 'Schweröl', desc: '980 kg/m³ · sehr zäh, schwimmt knapp auf Wasser, brennbar', cat: 'liquid', state: 'liquid', color: [45, 35, 20], temp: 22, rho: [1010, 980, 4], k: [0.2, 0.13, 0.02], melt: -5, boil: 350, flammable: 0.4, burnTemp: 300, viscosity: 0.6, hvap: 70, crit: 520 },
@@ -101,9 +101,9 @@ export const ELEMENTS: ElementDef[] = [
 
   // ── Feststoffe
   { key: 'STNE', name: 'Stein', desc: '2700 kg/m³ · λ 2,5 · schmilzt 1200 °C', cat: 'solid', state: 'solid', color: [130, 130, 135], temp: 22, rho: [2700, 2600, 3], k: [2.5, 0.4, 0.03], melt: 1200, boil: 2500, forms: { 1: 'LAVA' }, breaks: { p: 6, to: 'SAND' } },
-  { key: 'METL', name: 'Eisen', desc: '7870 kg/m³ · λ 80 · schmilzt 1538 °C, leitet Strom', cat: 'solid', state: 'solid', color: [150, 158, 170], temp: 22, rho: [7870, 6980, 5], k: [80, 40, 0.03], melt: 1538, boil: 2862, conductor: true, hvap: 340, crit: 8977 },
+  { key: 'METL', name: 'Eisen', desc: '7870 kg/m³ · λ 80 · schmilzt 1538 °C, leitet Strom', cat: 'solid', state: 'solid', color: [150, 158, 170], temp: 22, rho: [7870, 6980, 5], k: [80, 40, 0.03], melt: 1538, boil: 2862, conductor: true, hvap: 340, crit: 8977, absorber: 0.05 },
   { key: 'WOOD', name: 'Holz', desc: '700 kg/m³ · λ 0,15 · entzündet ab 300 °C', cat: 'solid', state: 'solid', color: [130, 85, 45], temp: 22, rho: [700, 1100, 2.5], k: [0.15, 0.2, 0.03], melt: 2000, boil: 2500, flammable: 0.06, burnTemp: 300 },
-  { key: 'ICE', name: 'Eis', desc: '917 kg/m³ · λ 2,18 · schmilzt 0 °C', cat: 'solid', state: 'solid', color: [170, 210, 250], temp: -15, sub: 'WATR', breaks: { p: 4, to: 'SNOW' } },
+  { key: 'ICE', name: 'Eis', desc: '917 kg/m³ · λ 2,18 · schmilzt 0 °C', cat: 'solid', state: 'solid', color: [170, 210, 250], temp: -15, sub: 'WATR', breaks: { p: 4, to: 'SNOW' }, moderator: 0.5 },
   { key: 'GLAS', name: 'Glas', desc: '2500 kg/m³ · λ 1,0 · schmilzt 1500 °C, bruchempfindlich', cat: 'solid', state: 'solid', color: [180, 220, 220], temp: 22, rho: [2500, 2300, 3], k: [1.0, 1.5, 0.03], melt: 1500, boil: 2230, breaks: { p: 3, to: 'SAND' } },
   { key: 'COAL', name: 'Kohle', desc: '1350 kg/m³ · λ 0,2 · glüht lange', cat: 'solid', state: 'solid', color: [40, 40, 42], temp: 22, rho: [1350, 1800, 2], k: [0.2, 1.5, 0.03], melt: 3550, boil: 3825, flammable: 0.02, burnTemp: 450 },
   { key: 'PLNT', name: 'Pflanze', desc: 'Wächst mit Wasser, brennbar', cat: 'solid', state: 'solid', color: [40, 170, 55], temp: 22, rho: [1000, 1000, 0.75], k: [0.4, 0.6, 0.025], melt: 1500, boil: 1800, flammable: 0.15, burnTemp: 300 },
@@ -115,12 +115,12 @@ export const ELEMENTS: ElementDef[] = [
   { key: 'THRM', name: 'Thermit', desc: '4000 kg/m³ · reagiert zu flüssigem Eisen (2700 °C)', cat: 'explosive', state: 'powder', color: [180, 110, 90], temp: 22, rho: [4000, 3500, 4], k: [0.5, 1, 0.03], melt: 1550, boil: 2900, flammable: 1, burnTemp: 600 },
 
   // ── Elektronik
-  { key: 'WIRE', name: 'Kupfer', desc: '8960 kg/m³ · λ 400 · schmilzt 1085 °C', cat: 'electronic', state: 'solid', color: [205, 120, 60], temp: 22, rho: [8960, 8020, 5], k: [400, 160, 0.03], melt: 1085, boil: 2562, conductor: true, hvap: 300, crit: 7350 },
+  { key: 'WIRE', name: 'Kupfer', desc: '8960 kg/m³ · λ 400 · schmilzt 1085 °C', cat: 'electronic', state: 'solid', color: [205, 120, 60], temp: 22, rho: [8960, 8020, 5], k: [400, 160, 0.03], melt: 1085, boil: 2562, conductor: true, hvap: 300, crit: 7350, absorber: 0.04 },
   { key: 'BTRY', name: 'Batterie', desc: 'Sendet ständig Funken in Leiter', cat: 'electronic', state: 'solid', color: [80, 200, 120], temp: 22, rho: [3000, 2800, 3], k: [1, 0.8, 0.03], melt: 1300, boil: 2500 },
   { key: 'SPRK', name: 'Funke', desc: 'Auf Metall malen, um Strom auszulösen', cat: 'electronic', state: 'solid', color: [255, 255, 160], temp: 22, tool: true },
 
   // ── Neue Stoffe
-  { key: 'GOLD', name: 'Gold', desc: '19300 kg/m³ · λ 318 · schmilzt 1064 °C, leitet Strom', cat: 'electronic', state: 'solid', color: [235, 190, 60], temp: 22, rho: [19300, 17310, 7], k: [318, 105, 0.03], melt: 1064, boil: 2856, conductor: true, hvap: 324, crit: 6977 },
+  { key: 'GOLD', name: 'Gold', desc: '19300 kg/m³ · λ 318 · schmilzt 1064 °C, leitet Strom', cat: 'electronic', state: 'solid', color: [235, 190, 60], temp: 22, rho: [19300, 17310, 7], k: [318, 105, 0.03], melt: 1064, boil: 2856, conductor: true, hvap: 324, crit: 6977, absorber: 0.1 },
   { key: 'ALUM', name: 'Aluminium', desc: '2700 kg/m³ · λ 237 · schmilzt 660 °C, leitet Strom', cat: 'solid', state: 'solid', color: [200, 205, 212], temp: 22, rho: [2700, 2375, 1.2], k: [237, 91, 0.03], melt: 660, boil: 2470, conductor: true, hvap: 294, crit: 6427 },
   { key: 'MERC', name: 'Quecksilber', desc: '13534 kg/m³ · λ 8,3 · erstarrt −39 °C, siedet 357 °C', cat: 'liquid', state: 'liquid', color: [180, 185, 195], temp: 22, rho: [14190, 13534, 8.2], k: [30, 8.3, 0.009], melt: -39, boil: 357, conductor: true, viscosity: 3, hvap: 59.1, crit: 1477 },
   { key: 'ETHA', name: 'Ethanol', desc: '789 kg/m³ · λ 0,17 · siedet 78 °C, leicht brennbar', cat: 'liquid', state: 'liquid', color: [215, 235, 245], temp: 22, rho: [1025, 789, 1.9], k: [0.25, 0.17, 0.015], melt: -114, boil: 78, flammable: 0.8, burnTemp: 365, viscosity: 5, hvap: 38.56, crit: 241 },
@@ -129,7 +129,7 @@ export const ELEMENTS: ElementDef[] = [
 
   // ── Elektronik (neu)
   { key: 'SILI', name: 'Silizium', desc: '2330 kg/m³ · λ 148 · Halbleiter, leitet erst über 100 °C', cat: 'electronic', state: 'solid', color: [90, 100, 125], temp: 22, rho: [2330, 2570, 2], k: [148, 60, 0.03], melt: 1414, boil: 3265, semiconductor: 100 },
-  { key: 'SLVR', name: 'Silber', desc: '10490 kg/m³ · λ 429 · bester Leiter, schmilzt 962 °C', cat: 'electronic', state: 'solid', color: [215, 220, 228], temp: 22, rho: [10490, 9320, 6], k: [429, 175, 0.03], melt: 962, boil: 2162, conductor: true, hvap: 255, crit: 6100 },
+  { key: 'SLVR', name: 'Silber', desc: '10490 kg/m³ · λ 429 · bester Leiter, schmilzt 962 °C', cat: 'electronic', state: 'solid', color: [215, 220, 228], temp: 22, rho: [10490, 9320, 6], k: [429, 175, 0.03], melt: 962, boil: 2162, conductor: true, hvap: 255, crit: 6100, absorber: 0.2 },
   { key: 'TUNG', name: 'Wolfram', desc: '19250 kg/m³ · λ 173 · schmilzt erst 3422 °C', cat: 'electronic', state: 'solid', color: [120, 125, 135], temp: 22, rho: [19250, 17600, 8], k: [173, 70, 0.03], melt: 3422, boil: 5555, conductor: true, hvap: 774, crit: 13500 },
   { key: 'NICR', name: 'Heizdraht', desc: 'Nichrom · 8400 kg/m³ · λ 11 · glüht unter Strom', cat: 'electronic', state: 'solid', color: [160, 120, 110], temp: 22, rho: [8400, 7800, 6], k: [11.3, 8, 0.03], melt: 1400, boil: 2700, conductor: true, heater: 60 },
   { key: 'INSL', name: 'Gummi', desc: '1100 kg/m³ · λ 0,16 · Isolator, schmilzt 180 °C', cat: 'electronic', state: 'solid', color: [50, 45, 50], temp: 22, rho: [1100, 1000, 3], k: [0.16, 0.13, 0.02], melt: 180, boil: 400, flammable: 0.1, burnTemp: 350 },
@@ -146,6 +146,8 @@ export const ELEMENTS: ElementDef[] = [
   { key: 'NWAS', name: 'Atommüll', desc: 'Spaltprodukte · 9000 kg/m³ · strahlt und heizt', cat: 'nuclear', state: 'powder', color: [60, 200, 70], temp: 22, rho: [9000, 8000, 6], k: [5, 4, 0.03], melt: 1400, boil: 3000, decay: 0.0008, selfHeat: 0.15, absorber: 0.1 },
   { key: 'NEUT', name: 'Neutron', desc: 'Neutral, durchdringt Materie, spaltet Uran', cat: 'nuclear', state: 'energy', color: [120, 200, 255], temp: 22, life: 400 },
   { key: 'PROT', name: 'Proton', desc: 'Positiv geladen, wird abgebremst → Wasserstoff', cat: 'nuclear', state: 'energy', color: [255, 110, 110], temp: 22, life: 300 },
+  { key: 'ELEC', name: 'Elektron', desc: 'Negativ geladen, fließt durch Leiter, wird von Isolatoren gestoppt', cat: 'nuclear', state: 'energy', color: [230, 230, 120], temp: 22, life: 200 },
+  { key: 'PHOT', name: 'Photon', desc: 'Licht/γ-Strahlung, durchdringt Glas, Wasser, Eis und Gase', cat: 'nuclear', state: 'energy', color: [255, 255, 255], temp: 22, life: 160 },
   { key: 'DEUT', name: 'Deuterium', desc: '0,17 kg/m³ · fusioniert ab 3000 °C zu Helium', cat: 'nuclear', state: 'gas', color: [200, 160, 255], temp: 22, rho: [195, 163, 0.168], k: [0.2, 0.1, 0.13], melt: -254, boil: -249, flammable: 1, burnTemp: 570, hvap: 1.23, crit: -234.8 },
   { key: 'HELI', name: 'Helium', desc: '0,166 kg/m³ · Edelgas, steigt stark auf', cat: 'nuclear', state: 'gas', color: [255, 220, 200], temp: 22, rho: [187, 125, 0.166], k: [0.1, 0.03, 0.151], melt: -272, boil: -269, hvap: 0.083, crit: -267.96 },
   { key: 'HEVW', name: 'Schweres Wasser', desc: '1107 kg/m³ · λ 0,6 · Moderator mit wenig Einfang', cat: 'nuclear', state: 'liquid', color: [60, 90, 200], temp: 22, rho: [1018, 1107, 0.8], k: [2.2, 0.6, 0.025], melt: 3.8, boil: 101.4, moderator: 0.5, absorber: 0.001, hvap: 41.6, crit: 370.7 },
