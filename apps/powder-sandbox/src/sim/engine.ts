@@ -10,7 +10,8 @@ const AIR_TSTEPV = 0.4;
 const AIR_VADV = 0.3;
 const AIR_VLOSS = 0.9995;
 const AIR_PLOSS = 0.9999;
-const MAX_P = 256;
+const MAX_P = 4096; // hoch skaliert: Kernreaktionen ≫ Chemie ≫ bewegte Materie
+const CHUNK = 16;
 const ADV_DIST = 0.9;
 const VORTICITY = 0.25;
 const GLOW = 3; // Auflösung des Gas-Leuchtpuffers (Pixel pro Zelle)
@@ -73,6 +74,9 @@ export class Sim {
   block: Uint8Array; blockNext: Uint8Array;
   gw: number; gh: number; glow: Float32Array; glowTmp: Float32Array;
   frame = 0;
+  /** Aktive 16×16-Blöcke (leere Blöcke werden nicht simuliert) */
+  kw = 0; act: Uint8Array = new Uint8Array(0); actNext: Uint8Array = new Uint8Array(0);
+  solidCnt: Uint16Array = new Uint16Array(0);
   fissions = 0;
   count = 0;
 
@@ -89,6 +93,9 @@ export class Sim {
     this.opv = new Float32Array(cn); this.ovx = new Float32Array(cn); this.ovy = new Float32Array(cn);
     this.ohv = new Float32Array(cn);
     this.block = new Uint8Array(cn); this.blockNext = new Uint8Array(cn);
+    this.solidCnt = new Uint16Array(cn);
+    this.kw = Math.ceil(w / CHUNK);
+    this.act = new Uint8Array(this.kw * Math.ceil(h / CHUNK)); this.actNext = new Uint8Array(this.act.length);
     this.gw = Math.ceil(w / GLOW); this.gh = Math.ceil(h / GLOW);
     this.glow = new Float32Array(this.gw * this.gh * 3); this.glowTmp = new Float32Array(this.gw * this.gh * 3);
   }
@@ -136,6 +143,7 @@ export class Sim {
   place(i: number, t: number, temp?: number) {
     const e = E[t];
     this.type[i] = t;
+    this.actNext[(((i / this.w) | 0) >> 4) * this.kw + ((i % this.w) >> 4)] = 1;
     this.temp[i] = temp ?? e.temp;
     this.life[i] = e.life ? Math.round(e.life * (0.6 + rnd() * 0.8)) : 0;
     this.ctype[i] = 0;
@@ -177,6 +185,7 @@ export class Sim {
     f = pvx[a]; pvx[a] = pvx[b]; pvx[b] = f;
     f = pvy[a]; pvy[a] = pvy[b]; pvy[b] = f;
     this.moved[b] = this.frame;
+    this.actNext[(((b / this.w) | 0) >> 4) * this.kw + ((b % this.w) >> 4)] = 1;
   }
 
   addPressure(x: number, y: number, amount: number) {
@@ -189,26 +198,41 @@ export class Sim {
     }
   }
 
-  explode(x: number, y: number, power: number) {
-    const r = Math.min(32, Math.ceil(power * 2.2));
-    for (let dy = -r; dy <= r; dy++) for (let dx = -r; dx <= r; dx++) {
-      const nx = x + dx, ny = y + dy, d2 = dx * dx + dy * dy;
-      if (nx < 0 || ny < 0 || nx >= this.w || ny >= this.h || d2 > r * r) continue;
-      const j = ny * this.w + nx;
-      const t = this.type[j];
-      const fall = 1 - Math.sqrt(d2) / (r + 1);
-      if ((t === 0 || STATE[t] === S_GAS) && t !== ID.FIRE && rnd() < 0.5 + fall * 0.45) { this.place(j, ID.FIRE, 750 + power * 30 * fall); this.life[j] += (rnd() * 40) | 0; }
-      else if (t && t !== ID.WALL) this.temp[j] += 90 * power * fall;
-      // Druckwelle schleudert Teilchen nach außen
-      if (this.type[j] && STATE[this.type[j]] !== S_SOLID) { const d = Math.sqrt(d2) + 0.5; this.pvx[j] += (dx / d) * power * fall * 1.5; this.pvy[j] += (dy / d) * power * fall * 1.5; }
+  /** Materialfestigkeit (Druckeinheiten): Belastung, ab der ein Feststoff bricht */
+  strength(i: number) {
+    const e = E[this.type[i]], sid = this.sub(i);
+    return e.breaks ? e.breaks.p * (E[sid].explosive ? 1 : 2.5) : 12 + RHO[sid * 3] / 500;
+  }
+
+  /** Höchster Luftdruck in den Nachbarzellen – Belastung auf eine Feststoffoberfläche */
+  load(x: number, y: number) {
+    const cx = (x / CELL) | 0, cy = (y / CELL) | 0;
+    let m = 0;
+    for (const [dx, dy] of [[0, 0], [1, 0], [-1, 0], [0, 1], [0, -1]]) {
+      const nx = cx + dx, ny = cy + dy;
+      if (nx < 0 || ny < 0 || nx >= this.cw || ny >= this.ch) continue;
+      const c = ny * this.cw + nx;
+      if (!this.block[c] || (dx === 0 && dy === 0)) m = Math.max(m, Math.abs(this.pres[c]));
     }
-    const cx = (x / CELL) | 0, cy = (y / CELL) | 0, cr = Math.ceil(r / CELL) + 1;
-    for (let j = -cr; j <= cr; j++) for (let i = -cr; i <= cr; i++) {
-      const xx = cx + i, yy = cy + j;
-      if (xx < 1 || yy < 1 || xx >= this.cw - 1 || yy >= this.ch - 1) continue;
-      const c = yy * this.cw + xx, f = Math.max(0, 1 - Math.hypot(i, j) / (cr + 1));
-      this.pres[c] = Math.min(MAX_P, this.pres[c] + power * 6 * f);
-      this.hv[c] += power * 15 * f;
+    return m;
+  }
+
+  /** Detonation eines einzelnen Pixels: gespeicherte chemische Energie (MJ/kg) → Wärme + Impuls.
+   *  Druckwelle, Feuer, Staub und Brüche entstehen daraus von selbst. */
+  detonate(i: number, x: number, y: number, energy: number) {
+    // Reaktionsprodukte: heißes Gas (CO₂/Wasserdampf)
+    this.place(i, ID.CO2, 1800 + energy * 350);
+    const c = this.cell(x, y);
+    this.pres[c] = Math.min(MAX_P, this.pres[c] + energy * 0.15); // Gasexpansion (chemisch: wenig Druck)
+    this.hv[c] += energy * 4;
+    for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) {
+      if (!dx && !dy) continue;
+      const nx = x + dx, ny = y + dy;
+      if (nx < 0 || ny < 0 || nx >= this.w || ny >= this.h) continue;
+      const j = ny * this.w + nx, tj = this.type[j];
+      if (!tj || tj === ID.WALL) continue;
+      this.temp[j] += energy * 200; // Wärmeübertrag an direkte Nachbarn
+      if (STATE[tj] !== S_SOLID) { const d = Math.hypot(dx, dy); this.pvx[j] += (dx / d) * energy * 0.6; this.pvy[j] += (dy / d) * energy * 0.6; }
     }
   }
 
@@ -216,7 +240,7 @@ export class Sim {
     const t = this.type[i];
     const S = E[this.sub(i)];
     if (t === ID.THRM) { this.setPhase(i, ID.METL, 1, 2700); return; }
-    if (S.explosive) { this.place(i, ID.FIRE, 1500); this.explode(x, y, S.explosive); return; }
+    if (S.explosive) { this.detonate(i, x, y, S.explosive); return; }
     if (S.key === 'HYDR') { this.setPhase(i, ID.WATR, 2, 1200); this.addPressure(x, y, 0.6); return; }
     if (t === ID.WOOD && rnd() < 0.15) { this.change(i, 'COAL'); return; }
     const old = this.temp[i];
@@ -225,7 +249,7 @@ export class Sim {
     if (t === ID.NAPM) { this.life[i] = 320; this.temp[i] = 1250; }
     if (t === ID.FUSE) { this.life[i] = 25; this.temp[i] = 700; }
     if (S.key === 'MGNS') { this.life[i] = 150; this.temp[i] = 3000; }
-    if (t === ID.DUST) this.addPressure(x, y, 0.3);
+    if (t === ID.DUST) this.pres[this.cell(x, y)] += 0.3;
     if (rnd() < 0.1) { /* Verbrennung erzeugt CO2 */ const j = this.randNeighbor(x, y); if (j >= 0 && !this.type[j]) this.place(j, ID.CO2, 600); }
   }
 
@@ -331,24 +355,38 @@ export class Sim {
     this.frame++;
     this.fissions = 0;
     const b = this.block; this.block = this.blockNext; this.blockNext = b; b.fill(0);
+    const a = this.act; this.act = this.actNext; this.actNext = a; a.fill(0);
+    this.solidCnt.fill(0);
     this.updateAir();
     this.updateAir();
     const { w, h, type } = this;
     const l2r = this.frame % 2 === 0;
     let count = 0;
+    const { act, actNext, kw, solidCnt } = this;
     for (let y = h - 1; y >= 0; y--) {
+      const krow = (y >> 4) * kw;
       for (let xi = 0; xi < w; xi++) {
         const x = l2r ? xi : w - 1 - xi;
+        const k = krow + (x >> 4);
+        if (!act[k]) { // leerer Block: überspringen
+          if (l2r) xi = Math.min(w, ((x >> 4) + 1) << 4) - 1; else xi = w - 1 - ((x >> 4) << 4);
+          continue;
+        }
         const i = y * w + x;
         const t = type[i];
         if (!t) continue;
         count++;
+        actNext[k] = 1;
+        if (STATE[t] === S_SOLID) solidCnt[this.cell(x, y)]++;
         if (t === ID.WALL) { this.blockNext[this.cell(x, y)] = 1; continue; }
         if (this.moved[i] === this.frame) continue;
         this.update(i, x, y, t);
       }
     }
     this.count = count;
+    // Feststoffe sind für Luft/Druck undurchlässig: überwiegend feste Luftzellen werden gesperrt
+    const half = (CELL * CELL) >> 1;
+    for (let c = 0; c < solidCnt.length; c++) if (solidCnt[c] >= half) this.blockNext[c] = 1;
   }
 
   randNeighbor(x: number, y: number) {
@@ -429,13 +467,13 @@ export class Sim {
 
     if (this.phaseChange(i, t)) return;
 
-    const pr = Math.abs(this.pres[c]);
-    if (e.breaks && pr > e.breaks.p * (S.explosive ? 1 : 2.5)) {
+    const pr = st === S_SOLID ? this.load(x, y) : Math.abs(this.pres[c]);
+    if (e.breaks && pr > this.strength(i)) {
       if (S.explosive) { this.ignite(i, x, y); return; }
       this.change(i, e.breaks.to); return;
     }
-    // Jeder Feststoff zerbricht ab einer Druckgrenze (dichter = fester) zu Pulver
-    if (st === S_SOLID && !e.breaks && !S.tool && pr > 12 + RHO[this.sub(i) * 3] / 500 && rnd() < 0.1) {
+    // Jeder Feststoff zerbricht, wenn die Belastung seine Materialfestigkeit übersteigt
+    if (st === S_SOLID && !e.breaks && !S.tool && pr > this.strength(i) && rnd() < 0.1) {
       if (S.explosive) { this.ignite(i, x, y); return; }
       const sid = this.sub(i), vx = this.pvx[i], vy = this.pvy[i];
       this.place(i, PWDR, temp[i]); this.ctype[i] = sid; this.pvx[i] = vx; this.pvy[i] = vy; this.moved[i] = this.frame;
@@ -445,24 +483,12 @@ export class Sim {
     if (S.flammable && temp[i] > (S.burnTemp ?? 400)) { this.ignite(i, x, y); return; }
     if (t === ID.FIRE) {
       // Flammen breiten sich aus: heißes Feuer erzeugt neue Flammen in freien Nachbarzellen
+      // Flamme = heißes, reagierendes Gas: gibt Wärme an Nachbarn ab, Brennstoff entzündet sich erst an seiner Zündtemperatur
       const m = this.randNeighbor(x, y);
-      if (m >= 0 && !type[m] && temp[i] > 700 && life[i] > 15 && rnd() < 0.12) { this.place(m, ID.FIRE, temp[i] * 0.9); life[m] = (life[i] * 0.55) | 0; this.moved[m] = this.frame; }
-      else if (m >= 0 && type[m] && E[this.sub(m)].flammable && rnd() < 0.5) { this.ignite(m, m % this.w, (m / this.w) | 0); }
+      if (m >= 0 && type[m] && type[m] !== ID.WALL) { const d = (temp[i] - temp[m]) * 0.25; temp[m] += d; temp[i] -= d * 0.3; }
     }
     if (n >= 0 && this.react(i, x, y, t, n)) return;
 
-    if (t === ID.BHOL) {
-      // Schwarzes Loch: starker Unterdruck saugt Luft an, Nachbarn werden verschlungen
-      this.pres[c] = Math.max(-MAX_P, this.pres[c] - 3);
-      for (let k = 0; k < 3; k++) { const m = this.randNeighbor(x, y); if (m >= 0 && type[m] && type[m] !== ID.BHOL && type[m] !== ID.WALL) type[m] = 0; }
-      return;
-    }
-    if (t === ID.CLNE) {
-      // Kloner: merkt sich den ersten berührten Stoff und erzeugt ihn in freien Nachbarzellen
-      if (!this.ctype[i]) { if (n >= 0 && type[n] && type[n] !== ID.CLNE && type[n] !== ID.WALL && STATE[type[n]] !== S_ENERGY) this.ctype[i] = type[n]; }
-      else { const m = this.randNeighbor(x, y); if (m >= 0 && !type[m]) { this.place(m, this.ctype[i]); this.moved[m] = this.frame; } }
-      return;
-    }
     if (st === S_SOLID) return;
 
     if (st === S_GAS) {
@@ -501,11 +527,27 @@ export class Sim {
       if (nx < 0 || ny < 0 || nx >= this.w || ny >= this.h) { this.type[cur] = 0; return true; }
       const j = ny * this.w + nx;
       if (!this.canMove(cur, j, Math.sign(ny - cy))) {
-        if (ny !== cy) this.pvy[cur] *= STATE[this.type[cur]] === S_GAS ? -0.5 : 0;
-        if (nx !== cx) this.pvx[cur] *= -0.4;
+        const tj = this.type[j], sj = STATE[tj], sc = STATE[this.type[cur]];
+        if (sc !== S_GAS && tj && (sj === S_POWDER || sj === S_LIQUID)) {
+          // Impulserhaltung: Stoß überträgt Impuls (massengewichtet) auf das getroffene Teilchen → Haufen rutscht gemeinsam
+          const ma = this.dens(cur), mb = this.dens(j), f = ma / (ma + mb);
+          this.pvx[j] += this.pvx[cur] * f; this.pvy[j] += this.pvy[cur] * f;
+          this.pvx[cur] *= 1 - f; this.pvy[cur] *= 1 - f;
+        } else if (sc !== S_GAS && sj === S_SOLID && tj !== ID.WALL) {
+          // Aufprall: Staudruck ρ·v² gegen Materialfestigkeit
+          const impact = this.dens(cur) * (this.pvx[cur] ** 2 + this.pvy[cur] ** 2) / 20000;
+          if (impact > this.strength(j)) { const sid = this.sub(j), T = this.temp[j]; this.place(j, PWDR, T); this.ctype[j] = sid; this.pvx[j] = this.pvx[cur] * 0.5; this.pvy[j] = this.pvy[cur] * 0.5; }
+          if (ny !== cy) this.pvy[cur] *= -0.2;
+          if (nx !== cx) this.pvx[cur] *= -0.3;
+        } else {
+          if (ny !== cy) this.pvy[cur] *= sc === S_GAS ? -0.5 : 0;
+          if (nx !== cx) this.pvx[cur] *= -0.4;
+        }
         break;
       }
       this.swap(cur, j); cur = j; cx = nx; cy = ny; moved = true;
+      // Bewegte Materie verdrängt Luft → Druck
+      if (len > 2) { const c = this.cell(nx, ny); this.pres[c] = Math.min(MAX_P, this.pres[c] + this.dens(cur) * len * 0.000004); }
     }
     return moved;
   }
@@ -572,7 +614,7 @@ export class Sim {
     this.temp[j] += 1400;
     for (let k = 0; k < 3; k++) { const m = this.randNeighbor(x, y); if (m >= 0 && this.type[m] && this.type[m] !== ID.WALL) this.temp[m] += 500; }
     this.hv[this.cell(x, y)] += 15;
-    this.addPressure(x, y, 0.35);
+    this.addPressure(x, y, 25); // Kernspaltung: um Größenordnungen mehr Druck als Chemie
     if (rnd() < 0.08) this.change(j, 'NWAS');
   }
 
@@ -666,12 +708,8 @@ export class Sim {
       case ID.DEUT:
         // Kernfusion D + D → He + n bei Plasmatemperatur
         if (tn === ID.DEUT && temp[i] > 3000 && rnd() < 0.05) {
-          this.change(i, 'HELI'); type[n] = 0; temp[i] += 3000; this.emit(x, y, NEUT, 4); this.addPressure(x, y, 2); return true;
+          this.change(i, 'HELI'); type[n] = 0; temp[i] += 3000; this.emit(x, y, NEUT, 4); this.addPressure(x, y, 40); return true;
         }
-        return false;
-      case ID.ANTI:
-        // Annihilation: Materie + Antimaterie → reine Energie
-        if (tn !== ID.ANTI && tn !== ID.WALL && tn !== ID.BHOL) { type[n] = 0; type[i] = 0; this.explode(x, y, 4); return true; }
         return false;
       case ID.CAUS:
         // Neutralisation: NaOH + Säure → Salzwasser + Wärme
@@ -792,9 +830,10 @@ export class Sim {
       const i = y * w + x, t = type[i];
       if (t === NEUT || t === PROT) { const c = E[t].color; glowTmp[(((y / GLOW) | 0) * gw + ((x / GLOW) | 0)) * 3] += c[0] * 0.15; glowTmp[(((y / GLOW) | 0) * gw + ((x / GLOW) | 0)) * 3 + 1] += c[1] * 0.15; glowTmp[(((y / GLOW) | 0) * gw + ((x / GLOW) | 0)) * 3 + 2] += c[2] * 0.15; continue; }
       if (t === ID.NEON && life[i] > 0) { const o = (((y / GLOW) | 0) * gw + ((x / GLOW) | 0)) * 3; glowTmp[o] += 60; glowTmp[o + 1] += 12; glowTmp[o + 2] += 8; continue; }
-      if (t !== ID.FIRE) continue;
+      // Glühen entsteht nur aus Temperatur: Flammen und jedes Gas über ~800 °C
+      if (t !== ID.FIRE && (STATE[t] !== S_GAS || this.temp[i] < 800)) continue;
       const o = (((y / GLOW) | 0) * gw + ((x / GLOW) | 0)) * 3;
-      if (t === ID.FIRE) {
+      {
         const f = Math.max(0, Math.min(1, (this.temp[i] - 400) / 1200)) * 0.25;
         glowTmp[o] += 255 * f; glowTmp[o + 1] += (80 + 120 * f) * f; glowTmp[o + 2] += 20 * f;
       }
@@ -867,7 +906,7 @@ export class Sim {
         const p = this.sample(this.pres, x, y);
         const wv = Math.abs(this.sample(this.vx, x, y)) + Math.abs(this.sample(this.vy, x, y));
         r *= 0.4; g *= 0.4; b *= 0.4;
-        if (p > 0) r += Math.min(220, p * 40); else b += Math.min(220, -p * 40);
+        if (p > 0) r += Math.min(230, Math.log1p(p) * 45); else b += Math.min(230, Math.log1p(-p) * 45);
         g += Math.min(160, wv * 40);
       }
       data[o] = r; data[o + 1] = g; data[o + 2] = b; data[o + 3] = 255;

@@ -1,3 +1,3 @@
 # Powder Sandbox
 
-Eine öffentliche Physik-Sandbox im Browser. Besucher malen Elemente wie Sand, Wasser, Feuer, Lava, Metall oder Sprengstoff auf eine Fläche und beobachten realistische Wechselwirkungen: Schwerkraft und Dichte, Wärmeleitung und Phasenwechsel, Luftdruck, Explosionen, chemische Reaktionen und Elektrizität. Alle Elemente und Werkzeuge liegen in einer Toolbar mit Reitern am unteren Rand. Kein Login, keine Datenspeicherung.
+Eine öffentliche, möglichst realistische Physik-Sandbox im Browser – ein Nachfolger von The Powder Toy, der nur reale Stoffe kennt. Besucher malen Stoffe wie Sand, Wasser, Metalle, Gase, Sprengstoffe oder Uran auf eine Fläche. Alles Verhalten folgt aus Masse, Energie und Impuls: Druck, Temperatur, Dichte und Materialfestigkeit erzeugen Strömungen, Feuer, Druckwellen, Brüche und Phasenwechsel von selbst. Kein Login, keine Datenspeicherung.

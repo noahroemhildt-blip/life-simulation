@@ -104,8 +104,8 @@ export const ELEMENTS: ElementDef[] = [
 
   // ── Explosiv
   { key: 'GUNP', name: 'Schießpulver', desc: '1700 kg/m³ · zündet ab 330 °C', cat: 'explosive', state: 'powder', color: [190, 190, 160], temp: 22, rho: [1700, 1600, 2], k: [0.2, 0.2, 0.03], melt: 900, boil: 1500, flammable: 1, burnTemp: 330, explosive: 3 },
-  { key: 'C4', name: 'C-4', desc: '1600 kg/m³ · zündet nur durch Funke oder Hitze', cat: 'explosive', state: 'solid', color: [210, 160, 220], temp: 22, rho: [1600, 1500, 2], k: [0.25, 0.2, 0.03], melt: 1000, boil: 1500, flammable: 1, burnTemp: 900, explosive: 9 },
-  { key: 'NITR', name: 'Nitroglyzerin', desc: '1600 kg/m³ · explodiert bei Druck oder 200 °C', cat: 'explosive', state: 'liquid', color: [40, 210, 80], temp: 22, rho: [1600, 1600, 7.8], k: [0.2, 0.2, 0.02], melt: 13, boil: 256, flammable: 1, burnTemp: 200, explosive: 6, breaks: { p: 2, to: 'FIRE' }, viscosity: 2 },
+  { key: 'C4', name: 'C-4', desc: '1600 kg/m³ · zündet nur durch Funke oder Hitze', cat: 'explosive', state: 'solid', color: [210, 160, 220], temp: 22, rho: [1600, 1500, 2], k: [0.25, 0.2, 0.03], melt: 1000, boil: 1500, flammable: 1, burnTemp: 900, explosive: 6.7 },
+  { key: 'NITR', name: 'Nitroglyzerin', desc: '1600 kg/m³ · explodiert bei Druck oder 200 °C', cat: 'explosive', state: 'liquid', color: [40, 210, 80], temp: 22, rho: [1600, 1600, 7.8], k: [0.2, 0.2, 0.02], melt: 13, boil: 256, flammable: 1, burnTemp: 200, explosive: 6.3, breaks: { p: 2, to: 'FIRE' }, viscosity: 2 },
   { key: 'THRM', name: 'Thermit', desc: '4000 kg/m³ · reagiert zu flüssigem Eisen (2700 °C)', cat: 'explosive', state: 'powder', color: [180, 110, 90], temp: 22, rho: [4000, 3500, 4], k: [0.5, 1, 0.03], melt: 1550, boil: 2900, flammable: 1, burnTemp: 600 },
 
   // ── Elektronik
@@ -160,17 +160,13 @@ export const ELEMENTS: ElementDef[] = [
   { key: 'NEON', name: 'Neon', desc: '0,9 kg/m³ · Edelgas, leuchtet rot unter Strom', cat: 'gas', state: 'gas', color: [255, 90, 70], temp: 22, rho: [1444, 1207, 0.9], k: [0.1, 0.1, 0.049], melt: -249, boil: -246 },
 
   // ── Interessante Stoffe
-  { key: 'CLNE', name: 'Kloner', desc: 'Merkt sich den ersten berührten Stoff und erzeugt ihn endlos', cat: 'tools', state: 'solid', color: [230, 210, 60], temp: 22, rho: [99999], k: [0] },
   { key: 'NAPM', name: 'Napalm', desc: '900 kg/m³ · klebriges Brandgel, brennt lange und heiß', cat: 'explosive', state: 'liquid', color: [200, 120, 40], temp: 22, rho: [950, 900, 4], k: [0.2, 0.15, 0.02], melt: -30, boil: 300, flammable: 0.9, burnTemp: 200, viscosity: 1 },
   { key: 'FUSE', name: 'Zündschnur', desc: '600 kg/m³ · brennt langsam und gleichmäßig ab', cat: 'explosive', state: 'solid', color: [120, 90, 160], temp: 22, rho: [600, 900, 2], k: [0.1, 0.15, 0.02], melt: 2000, boil: 2500, flammable: 1, burnTemp: 250 },
-  { key: 'TNT', name: 'TNT', desc: '1654 kg/m³ · schmilzt 80 °C, detoniert ab 300 °C', cat: 'explosive', state: 'solid', color: [200, 60, 50], temp: 22, rho: [1654, 1470, 7.8], k: [0.26, 0.2, 0.02], melt: 80, boil: 240, flammable: 1, burnTemp: 300, explosive: 5 },
+  { key: 'TNT', name: 'TNT', desc: '1654 kg/m³ · schmilzt 80 °C, detoniert ab 300 °C', cat: 'explosive', state: 'solid', color: [200, 60, 50], temp: 22, rho: [1654, 1470, 7.8], k: [0.26, 0.2, 0.02], melt: 80, boil: 240, flammable: 1, burnTemp: 300, explosive: 4.6 },
   { key: 'DRYI', name: 'Trockeneis', desc: '1562 kg/m³ · festes CO₂, sublimiert bei −78 °C', cat: 'solid', state: 'solid', color: [225, 235, 245], temp: -85, sub: 'CO2' },
   { key: 'CAUS', name: 'Natronlauge', desc: '1515 kg/m³ · neutralisiert Säure unter Hitze', cat: 'liquid', state: 'liquid', color: [180, 120, 220], temp: 22, rho: [2130, 1515, 2], k: [0.7, 0.6, 0.02], melt: 12, boil: 140 },
 
   { key: 'LOXY', name: 'Flüssigsauerstoff', desc: '1141 kg/m³ · −183 °C, blassblau, facht Feuer extrem an', cat: 'liquid', state: 'liquid', color: [150, 190, 255], temp: -190, sub: 'OXYG' },
-  { key: 'ANTI', name: 'Antimaterie', desc: 'Vernichtet jede Materie bei Berührung (E = mc²)', cat: 'explosive', state: 'liquid', color: [255, 60, 200], temp: 22, rho: [1000, 1000, 1], k: [0.1, 0.1, 0.02], viscosity: 3 },
-  { key: 'BHOL', name: 'Schwarzes Loch', desc: 'Saugt Luft und Teilchen an und verschlingt sie', cat: 'tools', state: 'solid', color: [25, 10, 40], temp: 22, rho: [99999], k: [0] },
-  { key: 'HYPR', name: 'Hyperium', desc: 'Super-Sprengstoff · gewaltige Detonation per Funke, Hitze oder Druck', cat: 'explosive', state: 'solid', color: [255, 40, 90], temp: 22, rho: [2100, 1900, 9], k: [0.3, 0.2, 0.02], melt: 400, boil: 600, flammable: 1, burnTemp: 350, explosive: 25, breaks: { p: 5, to: 'FIRE' } },
 
   // ── Werkzeuge
   { key: 'HEAT', name: 'Heizen', desc: 'Erwärmt Partikel und Luft', cat: 'tools', state: 'none', color: [255, 90, 40], temp: 0, tool: true },

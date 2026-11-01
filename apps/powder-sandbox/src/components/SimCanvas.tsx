@@ -1,4 +1,4 @@
-import { useEffect, useRef } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Sim, View } from '../sim/engine';
 
 export interface Controls {
@@ -16,7 +16,6 @@ export interface Status {
   probe: { key: string; temp: number; pressure: number; density: number } | null;
 }
 
-const SCALE = 2;
 
 export default function SimCanvas({ controls, onStatus, onSize }: {
   controls: React.MutableRefObject<Controls>;
@@ -25,11 +24,13 @@ export default function SimCanvas({ controls, onStatus, onSize }: {
 }) {
   const wrapRef = useRef<HTMLDivElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
+  // 1,5 Bildschirmpunkte pro Simulationspixel; fällt auf 2 zurück, wenn der Rechner zu langsam ist
+  const [scale, setScale] = useState(1.5);
 
   useEffect(() => {
     const wrap = wrapRef.current!, canvas = canvasRef.current!;
-    const w = Math.max(80, Math.floor(wrap.clientWidth / SCALE));
-    const h = Math.max(60, Math.floor(wrap.clientHeight / SCALE));
+    const w = Math.max(80, Math.floor(wrap.clientWidth / scale));
+    const h = Math.max(60, Math.floor(wrap.clientHeight / scale));
     canvas.width = w; canvas.height = h;
     const sim = new Sim(w, h);
     const ctx = canvas.getContext('2d')!;
@@ -70,7 +71,8 @@ export default function SimCanvas({ controls, onStatus, onSize }: {
     canvas.addEventListener('wheel', onWheel, { passive: false });
     canvas.addEventListener('contextmenu', noMenu);
 
-    let raf = 0, frames = 0, last = performance.now(), fps = 0;
+    let raf = 0, frames = 0, last = performance.now(), fps = 0, slow = 0;
+    const started = performance.now();
     const loop = () => {
       const c = controls.current;
       if (c.clear) { sim.clearAll(); c.clear = false; }
@@ -82,6 +84,7 @@ export default function SimCanvas({ controls, onStatus, onSize }: {
       const now = performance.now();
       if (now - last > 400) {
         fps = Math.round((frames * 1000) / (now - last)); frames = 0; last = now;
+        if (scale < 2 && now - started > 3000) { slow = fps < 35 ? slow + 1 : 0; if (slow >= 4) setScale(2); }
         onStatus({ fps, count: sim.count, probe: pointer.x >= 0 ? sim.probe(pointer.x, pointer.y) : null });
       }
       raf = requestAnimationFrame(loop);
@@ -97,7 +100,7 @@ export default function SimCanvas({ controls, onStatus, onSize }: {
       canvas.removeEventListener('contextmenu', noMenu);
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
+  }, [scale]);
 
   return (
     <div ref={wrapRef} className="flex-1 min-h-0 flex items-center justify-center bg-black/40 overflow-hidden">
