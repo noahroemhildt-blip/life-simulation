@@ -535,7 +535,9 @@ export class Sim {
           this.pvx[cur] *= 1 - f; this.pvy[cur] *= 1 - f;
         } else if (sc !== S_GAS && sj === S_SOLID && tj !== ID.WALL) {
           // Aufprall: Staudruck ρ·v² gegen Materialfestigkeit
-          const impact = this.dens(cur) * (this.pvx[cur] ** 2 + this.pvy[cur] ** 2) / 20000;
+          // Nur echte Geschosse (deutlich schneller als Fallgeschwindigkeit) können Feststoffe brechen
+          const v2 = this.pvx[cur] ** 2 + this.pvy[cur] ** 2;
+          const impact = v2 > 64 ? this.dens(cur) * v2 / 100000 : 0;
           if (impact > this.strength(j)) { const sid = this.sub(j), T = this.temp[j]; this.place(j, PWDR, T); this.ctype[j] = sid; this.pvx[j] = this.pvx[cur] * 0.5; this.pvy[j] = this.pvy[cur] * 0.5; }
           if (ny !== cy) this.pvy[cur] *= -0.2;
           if (nx !== cx) this.pvx[cur] *= -0.3;

@@ -26,12 +26,31 @@ export default function SimCanvas({ controls, onStatus, onSize }: {
   const canvasRef = useRef<HTMLCanvasElement>(null);
   // 1,5 Bildschirmpunkte pro Simulationspixel; fällt auf 2 zurück, wenn der Rechner zu langsam ist
   const [scale, setScale] = useState(1.5);
+  const [box, setBox] = useState<{ w: number; h: number } | null>(null);
+
+  // Containergröße beobachten → Raster passt sich bei Fenstergröße an (entprellt)
+  useEffect(() => {
+    const wrap = wrapRef.current!;
+    let t = 0;
+    const measure = () => setBox((b) => {
+      const w = Math.floor(wrap.clientWidth), h = Math.floor(wrap.clientHeight);
+      return b && Math.abs(b.w - w) < 8 && Math.abs(b.h - h) < 8 ? b : { w, h };
+    });
+    measure();
+    const ro = new ResizeObserver(() => { clearTimeout(t); t = window.setTimeout(measure, 200); });
+    ro.observe(wrap);
+    return () => { ro.disconnect(); clearTimeout(t); };
+  }, []);
 
   useEffect(() => {
-    const wrap = wrapRef.current!, canvas = canvasRef.current!;
-    const w = Math.max(80, Math.floor(wrap.clientWidth / scale));
-    const h = Math.max(60, Math.floor(wrap.clientHeight / scale));
+    if (!box) return;
+    const canvas = canvasRef.current!;
+    const w = Math.max(80, Math.floor(box.w / scale));
+    const h = Math.max(60, Math.floor(box.h / scale));
     canvas.width = w; canvas.height = h;
+    // Exakt quadratische Simulationspixel: CSS-Größe = Raster × Skalierung (kein Verzerren)
+    canvas.style.width = `${w * scale}px`;
+    canvas.style.height = `${h * scale}px`;
     const sim = new Sim(w, h);
     const ctx = canvas.getContext('2d')!;
     const img = ctx.createImageData(w, h);
@@ -100,13 +119,13 @@ export default function SimCanvas({ controls, onStatus, onSize }: {
       canvas.removeEventListener('contextmenu', noMenu);
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [scale]);
+  }, [scale, box]);
 
   return (
-    <div ref={wrapRef} className="flex-1 min-h-0 flex items-center justify-center bg-black/40 overflow-hidden">
+    <div ref={wrapRef} className="flex-1 min-h-0 min-w-0 flex items-center justify-center bg-black/40 overflow-hidden">
       <canvas
         ref={canvasRef}
-        className="w-full h-full cursor-crosshair touch-none"
+        className="block shrink-0 cursor-crosshair touch-none"
         style={{ imageRendering: 'pixelated' }}
       />
     </div>
