@@ -169,13 +169,15 @@ export class Sim {
 
   place(i: number, t: number, temp?: number) {
     const e = E[t];
+    const fresh = !this.type[i] || STATE[this.type[i]] === S_GAS || STATE[t] === S_GAS;
     this.type[i] = t;
     this.actNext[(((i / this.w) | 0) >> 4) * this.kw + ((i % this.w) >> 4)] = 1;
     this.temp[i] = temp ?? e.temp;
     this.life[i] = e.life ? Math.round(e.life * (0.6 + rnd() * 0.8)) : 0;
     this.ctype[i] = 0;
     this.pvx[i] = 0; this.pvy[i] = 0;
-    this.shade[i] = (rnd() * 255) | 0;
+    // Neue Teilchen erhalten eine feste Musterung; bei Umwandlung (Bruch, Schmelzen) bleibt die Farbvariation erhalten
+    if (fresh) this.shade[i] = pattern(e.key, i % this.w, (i / this.w) | 0);
     if (STATE[t] === S_ENERGY) { const a = rnd() * Math.PI * 2, v = t === PHOT ? 6 : t === NEUT ? 3.5 : t === ELEC ? 2 : 3; this.pvx[i] = Math.cos(a) * v; this.pvy[i] = Math.sin(a) * v; }
   }
 
@@ -605,12 +607,16 @@ export class Sim {
     const pr = st === S_SOLID ? this.load(x, y) : Math.abs(this.pres[c]);
     if (e.breaks && pr > this.strength(i)) {
       if (S.explosive) { this.ignite(i, x, y); return; }
+      if (S.porous) this.pres[c] = Math.min(MAX_P, this.pres[c] + 0.4);
+      // extremer Druck pulverisiert statt nur zu zerbrechen – Staub behält die Ursprungsfarbe
+      if (pr > this.strength(i) * 3) { const sid = this.sub(i); this.place(i, PWDR, temp[i]); this.ctype[i] = sid; this.moved[i] = this.frame; return; }
       this.change(i, e.breaks.to); return;
     }
     // Jeder Feststoff zerbricht, wenn die Belastung seine Materialfestigkeit übersteigt
     if (st === S_SOLID && !e.breaks && !S.tool && pr > this.strength(i) && rnd() < 0.1) {
       if (S.explosive) { this.ignite(i, x, y); return; }
       const sid = this.sub(i), vx = this.pvx[i], vy = this.pvy[i];
+      if (S.porous) this.pres[c] = Math.min(MAX_P, this.pres[c] + 0.4); // eingeschlossene Luft entweicht → beschleunigt Bruch
       this.place(i, PWDR, temp[i]); this.ctype[i] = sid; this.pvx[i] = vx; this.pvy[i] = vy; this.moved[i] = this.frame;
       return;
     }
@@ -890,6 +896,9 @@ export class Sim {
         // Neutralisation: NaOH + Säure → Salzwasser + Wärme
         if (tn === ID.ACID && rnd() < 0.2) { this.change(i, 'SLTW'); this.change(n, 'SLTW'); temp[i] += 60; temp[n] += 60; return true; }
         return false;
+      case ID.CMNT:
+        if ((tn === ID.WATR || tn === ID.SLTW) && rnd() < 0.02) { type[n] = 0; this.change(i, 'CNCR'); temp[i] += 15; return true; } // Hydratation
+        return false;
       case ID.BTRY:
         if (E[tn].conductor && this.life[n] === 0) this.sparkAt(n);
         return false;
@@ -984,12 +993,12 @@ export class Sim {
 
   color(i: number, t: number): [number, number, number] {
     if (t === FRZN || t === MELT || t === VAPR || t === PWDR) {
-      const c = E[this.ctype[i]].color;
+      const c = variant(this.ctype[i], this.shade[i]);
       if (t === PWDR) return [c[0] * 0.85 + 15, c[1] * 0.85 + 15, c[2] * 0.85 + 15];
       if (t === FRZN) return [c[0] * 0.6 + 100, c[1] * 0.6 + 100, c[2] * 0.6 + 110];
       return [c[0], c[1], c[2]];
     }
-    return E[t].color;
+    return variant(t, this.shade[i]);
   }
 
   /** Weicher Gas-Look wie in TPT: Gase zeichnen in einen niedrig aufgelösten Leuchtpuffer, der geblurrt wird und abklingt */
@@ -1099,8 +1108,7 @@ export class Sim {
         const st = STATE[t];
         const base = this.color(i, t);
         const v = (shade[i] - 128) / 128;
-        const k = t === ID.WATR || t === ID.SLTW ? 6 : 18;
-        let cr = base[0] + v * k, cg = base[1] + v * k, cb = base[2] + v * k;
+        let cr = base[0], cg = base[1], cb = base[2];
         if (t === ID.FIRE) {
           const bb = blackbody(temp[i]);
           cr = bb[0]; cg = bb[1] + v * 15; cb = bb[2];
@@ -1222,4 +1230,51 @@ function blackbody(t: number): [number, number, number] {
     }
   }
   return BB_STOPS[BB_STOPS.length - 1][1];
+}
+
+/** Deterministisches Rauschen je Position */
+function hash(x: number, y: number) { let h = (x * 374761393 + y * 668265263) | 0; h = Math.imul(h ^ (h >>> 13), 1274126177); return ((h ^ (h >>> 16)) >>> 0) / 4294967296; }
+function vnoise(x: number, y: number, s: number) {
+  const fx = x / s, fy = y / s, ix = Math.floor(fx), iy = Math.floor(fy), tx = fx - ix, ty = fy - iy;
+  const a = hash(ix, iy), b = hash(ix + 1, iy), c = hash(ix, iy + 1), d = hash(ix + 1, iy + 1);
+  return (a * (1 - tx) + b * tx) * (1 - ty) + (c * (1 - tx) + d * tx) * ty;
+}
+/** Musterwert (0..255) eines neuen Teilchens: feste Strukturen wie in Sandboxels */
+function pattern(key: string, x: number, y: number): number {
+  const r = hash(x, y);
+  switch (key) {
+    case 'BRCK': { const row = Math.floor(y / 4), off = row % 2 ? 4 : 0; if (y % 4 === 3 || (x + off) % 9 === 8) return 250; return Math.floor(vnoise(x + row * 31, y, 6) * 120 + r * 60); }
+    case 'STNE': case 'GRNT': case 'BASL': {
+      const vein = Math.abs(vnoise(x, y, 14) - 0.5) < 0.025; if (vein && key !== 'GRNT') return 245;
+      if (key === 'GRNT') return r < 0.12 ? 245 : r < 0.3 ? 10 : 60 + Math.floor(r * 120);
+      return Math.floor(vnoise(x, y, 5) * 160 + r * 60 + 20);
+    }
+    case 'MARB': return Math.abs(vnoise(x + y * 0.5, y, 18) - 0.5) < 0.03 ? 5 : 150 + Math.floor(r * 80);
+    case 'COAL': return r < 0.08 ? 250 : r < 0.25 ? 5 : 80 + Math.floor(vnoise(x, y, 4) * 80);
+    case 'GLAS': case 'OBSD': return (x + y) % 11 < 2 || (x + y) % 23 === 0 ? 250 : 100 + Math.floor(r * 30);
+    case 'WOOD': return Math.floor(128 + Math.sin(y * 0.9 + vnoise(x, y, 8) * 6) * 70 + r * 30 - 15);
+    case 'CNCR': case 'ASPH': return r < 0.1 ? 240 : r < 0.2 ? 15 : 100 + Math.floor(r * 50);
+    default: return Math.floor(r * 255);
+  }
+}
+const VCACHE = new Map<number, [number, number, number]>();
+/** Farbe eines Stoffs für einen Musterwert – auch Pulver/Schmelze nutzen sie und behalten so ihre Variation */
+function variant(sid: number, sh: number): [number, number, number] {
+  const key = sid * 256 + sh, hit = VCACHE.get(key); if (hit) return hit;
+  const e = E[sid], [r, g, b] = e.color, v = (sh - 128) / 128;
+  let c: [number, number, number];
+  switch (e.key) {
+    case 'BRCK': c = sh >= 245 ? [205, 198, 188] : [r + v * 30, g + v * 20, b + v * 15]; break;
+    case 'STNE': case 'BASL': c = sh >= 245 ? [r + 70, g + 65, b + 55] : [r + v * 28 + (sh % 7 === 0 ? 18 : 0), g + v * 26, b + v * 22]; break;
+    case 'GRNT': c = sh >= 245 ? [235, 225, 215] : sh <= 10 ? [35, 32, 35] : [r + v * 40 + 15, g + v * 25, b + v * 25]; break;
+    case 'MARB': c = sh <= 5 ? [140, 140, 145] : [r + v * 10, g + v * 10, b + v * 10]; break;
+    case 'COAL': c = sh >= 250 ? [75, 75, 85] : sh <= 5 ? [12, 12, 14] : [r + v * 10, g + v * 10, b + v * 10]; break;
+    case 'GLAS': c = sh >= 250 ? [235, 250, 250] : [r + v * 8, g + v * 8, b + v * 8]; break;
+    case 'OBSD': c = sh >= 250 ? [90, 85, 110] : [r + v * 6, g + v * 6, b + v * 8]; break;
+    case 'CNCR': case 'ASPH': c = sh >= 240 ? [r + 45, g + 42, b + 38] : sh <= 15 ? [r - 35, g - 35, b - 35] : [r + v * 12, g + v * 12, b + v * 12]; break;
+    case 'WATR': case 'SLTW': c = [r + v * 6, g + v * 6, b + v * 6]; break;
+    default: c = [r + v * 18, g + v * 18, b + v * 18];
+  }
+  c = [Math.max(0, Math.min(255, c[0])), Math.max(0, Math.min(255, c[1])), Math.max(0, Math.min(255, c[2]))];
+  VCACHE.set(key, c); return c;
 }

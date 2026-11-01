@@ -51,6 +51,8 @@ export interface ElementDef {
   /** Heizdraht: erhitzt sich unter Strom */
   heater?: number;
   hidden?: boolean;
+  /** Poröser Feststoff: zerfällt unter extremem Druck zu Schutt/Staub, eingeschlossene Luft beschleunigt den Bruch */
+  porous?: boolean;
 }
 
 export const CATEGORIES: { id: Category; label: string }[] = [
@@ -102,10 +104,10 @@ export const ELEMENTS: ElementDef[] = [
   // ── Feststoffe
   { key: 'STNE', name: 'Stein', desc: '2700 kg/m³ · λ 2,5 · schmilzt 1200 °C', cat: 'solid', state: 'solid', color: [130, 130, 135], temp: 22, rho: [2700, 2600, 3], k: [2.5, 0.4, 0.03], melt: 1200, boil: 2500, forms: { 1: 'LAVA' }, breaks: { p: 6, to: 'SAND' } },
   { key: 'METL', name: 'Eisen', desc: '7870 kg/m³ · λ 80 · schmilzt 1538 °C, leitet Strom', cat: 'solid', state: 'solid', color: [150, 158, 170], temp: 22, rho: [7870, 6980, 5], k: [80, 40, 0.03], melt: 1538, boil: 2862, conductor: true, hvap: 340, crit: 8977, absorber: 0.05 },
-  { key: 'WOOD', name: 'Holz', desc: '700 kg/m³ · λ 0,15 · entzündet ab 300 °C', cat: 'solid', state: 'solid', color: [130, 85, 45], temp: 22, rho: [700, 1100, 2.5], k: [0.15, 0.2, 0.03], melt: 2000, boil: 2500, flammable: 0.06, burnTemp: 300 },
+  { key: 'WOOD', name: 'Holz', desc: '700 kg/m³ · λ 0,15 · entzündet ab 300 °C', cat: 'solid', state: 'solid', color: [130, 85, 45], temp: 22, rho: [700, 1100, 2.5], k: [0.15, 0.2, 0.03], melt: 2000, boil: 2500, flammable: 0.06, burnTemp: 300, porous: true },
   { key: 'ICE', name: 'Eis', desc: '917 kg/m³ · λ 2,18 · schmilzt 0 °C', cat: 'solid', state: 'solid', color: [170, 210, 250], temp: -15, sub: 'WATR', breaks: { p: 4, to: 'SNOW' }, moderator: 0.5 },
   { key: 'GLAS', name: 'Glas', desc: '2500 kg/m³ · λ 1,0 · schmilzt 1500 °C, bruchempfindlich', cat: 'solid', state: 'solid', color: [180, 220, 220], temp: 22, rho: [2500, 2300, 3], k: [1.0, 1.5, 0.03], melt: 1500, boil: 2230, breaks: { p: 3, to: 'SAND' } },
-  { key: 'COAL', name: 'Kohle', desc: '1350 kg/m³ · λ 0,2 · glüht lange', cat: 'solid', state: 'solid', color: [40, 40, 42], temp: 22, rho: [1350, 1800, 2], k: [0.2, 1.5, 0.03], melt: 3550, boil: 3825, flammable: 0.02, burnTemp: 450 },
+  { key: 'COAL', name: 'Kohle', desc: '1350 kg/m³ · λ 0,2 · glüht lange', cat: 'solid', state: 'solid', color: [40, 40, 42], temp: 22, rho: [1350, 1800, 2], k: [0.2, 1.5, 0.03], melt: 3550, boil: 3825, flammable: 0.02, burnTemp: 450, porous: true },
   { key: 'PLNT', name: 'Pflanze', desc: 'Wächst mit Wasser, brennbar', cat: 'solid', state: 'solid', color: [40, 170, 55], temp: 22, rho: [1000, 1000, 0.75], k: [0.4, 0.6, 0.025], melt: 1500, boil: 1800, flammable: 0.15, burnTemp: 300 },
 
   // ── Explosiv
@@ -158,9 +160,9 @@ export const ELEMENTS: ElementDef[] = [
   { key: 'SODM', name: 'Natrium', desc: '968 kg/m³ · λ 142 · reagiert heftig mit Wasser', cat: 'solid', state: 'solid', color: [225, 225, 200], temp: 22, rho: [968, 927, 0.9], k: [142, 86, 0.03], melt: 98, boil: 883, conductor: true, hvap: 97.4, crit: 2300 },
   { key: 'PHOS', name: 'Phosphor', desc: '1820 kg/m³ · λ 0,24 · entzündet sich ab 34 °C', cat: 'powder', state: 'powder', color: [240, 240, 190], temp: 22, rho: [1820, 1740, 5], k: [0.24, 0.2, 0.02], melt: 44, boil: 280, flammable: 0.8, burnTemp: 34, hvap: 12.4, crit: 721 },
   { key: 'SULF', name: 'Schwefel', desc: '2070 kg/m³ · λ 0,2 · schmilzt 115 °C, brennbar', cat: 'powder', state: 'powder', color: [235, 215, 40], temp: 22, rho: [2070, 1820, 3], k: [0.2, 0.15, 0.02], melt: 115, boil: 445, flammable: 0.3, burnTemp: 230, hvap: 45, crit: 1041 },
-  { key: 'CNCR', name: 'Beton', desc: '2400 kg/m³ · λ 1,7 · bricht bei hohem Druck', cat: 'solid', state: 'solid', color: [160, 160, 155], temp: 22, rho: [2400, 2500, 3], k: [1.7, 1.4, 0.03], melt: 1500, boil: 2500, breaks: { p: 9, to: 'STNE' }, absorber: 0.03 },
+  { key: 'CNCR', name: 'Beton', desc: '2400 kg/m³ · λ 1,7 · bricht bei hohem Druck', cat: 'solid', state: 'solid', color: [160, 160, 155], temp: 22, rho: [2400, 2500, 3], k: [1.7, 1.4, 0.03], melt: 1500, boil: 2500, breaks: { p: 9, to: 'STNE' }, absorber: 0.03, porous: true },
   { key: 'TITN', name: 'Titan', desc: '4506 kg/m³ · λ 22 · fest und leicht, schmilzt 1668 °C', cat: 'solid', state: 'solid', color: [170, 175, 185], temp: 22, rho: [4506, 4110, 4], k: [22, 15, 0.03], melt: 1668, boil: 3287, conductor: true, hvap: 425, crit: 9000 },
-  { key: 'BRCK', name: 'Ziegel', desc: '1900 kg/m³ · λ 0,7 · hitzefest bis 1600 °C', cat: 'solid', state: 'solid', color: [170, 80, 55], temp: 22, rho: [1900, 2400, 3], k: [0.7, 1.2, 0.03], melt: 1600, boil: 2500, breaks: { p: 7, to: 'SAND' } },
+  { key: 'BRCK', name: 'Ziegel', desc: '1900 kg/m³ · λ 0,7 · hitzefest bis 1600 °C', cat: 'solid', state: 'solid', color: [170, 80, 55], temp: 22, rho: [1900, 2400, 3], k: [0.7, 1.2, 0.03], melt: 1600, boil: 2500, breaks: { p: 7, to: 'SAND' }, porous: true },
   { key: 'PLST', name: 'Kunststoff', desc: '950 kg/m³ · λ 0,3 · schmilzt 160 °C, brennt rußig', cat: 'solid', state: 'solid', color: [230, 240, 250], temp: 22, rho: [950, 800, 3], k: [0.3, 0.2, 0.02], melt: 160, boil: 400, flammable: 0.2, burnTemp: 350 },
   { key: 'AMMO', name: 'Ammoniak', desc: '0,73 kg/m³ · siedet −33 °C, leichter als Luft', cat: 'gas', state: 'gas', color: [210, 230, 255], temp: 22, rho: [817, 682, 0.73], k: [0.5, 0.5, 0.024], melt: -78, boil: -33, hvap: 23.35, crit: 132.4 },
   { key: 'CHLR', name: 'Chlor', desc: '3,2 kg/m³ · schweres Gas, bildet mit Natrium Salz', cat: 'gas', state: 'gas', color: [190, 230, 90], temp: 22, rho: [2030, 1560, 3.2], k: [0.2, 0.13, 0.009], melt: -101, boil: -34, hvap: 20.4, crit: 143.8 },
@@ -175,6 +177,27 @@ export const ELEMENTS: ElementDef[] = [
   { key: 'DRYI', name: 'Trockeneis', desc: '1562 kg/m³ · festes CO₂, sublimiert bei −78 °C', cat: 'solid', state: 'solid', color: [225, 235, 245], temp: -85, sub: 'CO2' },
   { key: 'CAUS', name: 'Natronlauge', desc: '1515 kg/m³ · neutralisiert Säure unter Hitze', cat: 'liquid', state: 'liquid', color: [180, 120, 220], temp: 22, rho: [2130, 1515, 2], k: [0.7, 0.6, 0.02], melt: 12, boil: 140, hvap: 40.7, crit: 374 },
 
+  // ── Erweiterung: reale Gesteine, Baustoffe, Metalle, Flüssigkeiten, Gase
+  { key: 'GRVL', name: 'Kies', desc: '1700 kg/m³ · grobe Gesteinskörnung', cat: 'powder', state: 'powder', color: [140, 135, 128], temp: 22, rho: [1700, 2600, 3], k: [0.4, 1.5, 0.03], melt: 1200, boil: 2500, meltsInto: 'LAVA' },
+  { key: 'CLAY', name: 'Ton', desc: '1750 kg/m³ · brennt ab 1000 °C zu Ziegel', cat: 'powder', state: 'powder', color: [165, 120, 90], temp: 22, rho: [1750, 2400, 3], k: [0.6, 1.2, 0.03], melt: 1000, boil: 2500, meltsInto: 'BRCK' },
+  { key: 'CMNT', name: 'Zement', desc: '1440 kg/m³ · bindet mit Wasser zu Beton ab', cat: 'powder', state: 'powder', color: [175, 175, 170], temp: 22, rho: [1440, 2500, 3], k: [0.3, 1.4, 0.03], melt: 1450, boil: 2500 },
+  { key: 'GYPS', name: 'Gips', desc: '2320 kg/m³ · weiches Mineralpulver', cat: 'powder', state: 'powder', color: [240, 238, 230], temp: 22, rho: [2320, 2000, 3], k: [0.5, 0.5, 0.03], melt: 1450, boil: 2500 },
+  { key: 'GRNT', name: 'Granit', desc: '2750 kg/m³ · λ 2,8 · hart, Feldspat/Quarz-Körnung', cat: 'solid', state: 'solid', color: [150, 140, 140], temp: 22, rho: [2750, 2600, 3], k: [2.8, 1.5, 0.03], melt: 1250, boil: 2500, forms: { 1: 'LAVA' }, breaks: { p: 10, to: 'GRVL' } },
+  { key: 'MARB', name: 'Marmor', desc: '2700 kg/m³ · λ 2,5 · weiß mit grauen Adern', cat: 'solid', state: 'solid', color: [230, 228, 222], temp: 22, rho: [2700, 2600, 3], k: [2.5, 1.5, 0.03], melt: 1339, boil: 2500, breaks: { p: 6, to: 'GYPS' } },
+  { key: 'BASL', name: 'Basalt', desc: '3000 kg/m³ · dunkles Vulkangestein', cat: 'solid', state: 'solid', color: [60, 60, 64], temp: 22, rho: [3000, 2700, 3], k: [2.0, 1.5, 0.03], melt: 1150, boil: 2500, forms: { 1: 'LAVA' }, breaks: { p: 9, to: 'GRVL' } },
+  { key: 'OBSD', name: 'Obsidian', desc: '2400 kg/m³ · vulkanisches Glas, splittert', cat: 'solid', state: 'solid', color: [25, 22, 30], temp: 22, rho: [2400, 2300, 3], k: [1.2, 1.5, 0.03], melt: 1000, boil: 2500, forms: { 1: 'LAVA' }, breaks: { p: 3, to: 'SAND' } },
+  { key: 'ASPH', name: 'Asphalt', desc: '2300 kg/m³ · wird ab 150 °C weich, brennbar', cat: 'solid', state: 'solid', color: [45, 45, 48], temp: 22, rho: [2300, 1200, 4], k: [0.75, 0.2, 0.02], melt: 150, boil: 400, meltsInto: 'TAR', flammable: 0.05, burnTemp: 400, porous: true },
+  { key: 'STEL', name: 'Stahl', desc: '7850 kg/m³ · λ 50 · sehr fest, schmilzt 1450 °C', cat: 'solid', state: 'solid', color: [125, 132, 145], temp: 22, rho: [7850, 7000, 5], k: [50, 30, 0.03], melt: 1450, boil: 2862, conductor: true, absorber: 0.05, hvap: 340, crit: 8977 },
+  { key: 'BRNZ', name: 'Bronze', desc: '8800 kg/m³ · λ 60 · Kupfer-Zinn, schmilzt 950 °C', cat: 'solid', state: 'solid', color: [180, 125, 70], temp: 22, rho: [8800, 7900, 5], k: [60, 30, 0.03], melt: 950, boil: 2300, conductor: true },
+  { key: 'ZINC', name: 'Zink', desc: '7140 kg/m³ · λ 116 · schmilzt 420 °C, siedet 907 °C', cat: 'electronic', state: 'solid', color: [170, 180, 190], temp: 22, rho: [7140, 6570, 5], k: [116, 50, 0.03], melt: 420, boil: 907, conductor: true, hvap: 115, crit: 2900 },
+  { key: 'TIN', name: 'Zinn', desc: '7290 kg/m³ · λ 67 · schmilzt 232 °C (Lötzinn)', cat: 'electronic', state: 'solid', color: [195, 195, 200], temp: 22, rho: [7290, 6990, 5], k: [67, 30, 0.03], melt: 232, boil: 2602, conductor: true, hvap: 296 },
+  { key: 'GLYC', name: 'Glycerin', desc: '1260 kg/m³ · sehr zäh, siedet 290 °C', cat: 'liquid', state: 'liquid', color: [225, 230, 225], temp: 22, rho: [1300, 1260, 3], k: [0.3, 0.29, 0.02], melt: 18, boil: 290, viscosity: 0.5, hvap: 91.7, crit: 577 },
+  { key: 'HONY', name: 'Honig', desc: '1420 kg/m³ · extrem zäh', cat: 'liquid', state: 'liquid', color: [220, 150, 30], temp: 22, rho: [1500, 1420, 1], k: [0.5, 0.5, 0.02], melt: -20, boil: 110, viscosity: 0.25, hvap: 40.7, crit: 374 },
+  { key: 'ACET', name: 'Aceton', desc: '784 kg/m³ · siedet 56 °C, sehr flüchtig, brennbar', cat: 'liquid', state: 'liquid', color: [220, 225, 240], temp: 22, rho: [900, 784, 2.0], k: [0.2, 0.16, 0.012], melt: -95, boil: 56, flammable: 1, burnTemp: 465, viscosity: 6, hvap: 29.1, crit: 235 },
+  { key: 'PROP', name: 'Propan', desc: '1,88 kg/m³ · schwerer als Luft, siedet −42 °C, brennbar', cat: 'gas', state: 'gas', color: [200, 210, 170], temp: 22, rho: [700, 580, 1.88], k: [0.2, 0.1, 0.018], melt: -188, boil: -42, flammable: 1, burnTemp: 470, explosive: 1.2, hvap: 19.0, crit: 96.7 },
+  { key: 'BUTN', name: 'Butan', desc: '2,48 kg/m³ · siedet −1 °C, brennbar (Feuerzeuggas)', cat: 'gas', state: 'gas', color: [210, 200, 160], temp: 22, rho: [735, 600, 2.48], k: [0.2, 0.1, 0.016], melt: -138, boil: -1, flammable: 1, burnTemp: 405, explosive: 1.2, hvap: 22.4, crit: 152 },
+  { key: 'ARGN', name: 'Argon', desc: '1,66 kg/m³ · Edelgas, schwerer als Luft, inert', cat: 'gas', state: 'gas', color: [190, 160, 230], temp: 22, rho: [1616, 1395, 1.66], k: [0.1, 0.1, 0.018], melt: -189, boil: -186, hvap: 6.43, crit: -122.3 },
+
   { key: 'LOXY', name: 'Flüssigsauerstoff', desc: '1141 kg/m³ · −183 °C, blassblau, facht Feuer extrem an', cat: 'liquid', state: 'liquid', color: [150, 190, 255], temp: -190, sub: 'OXYG' },
 
   // ── Werkzeuge
@@ -186,3 +209,43 @@ export const ELEMENTS: ElementDef[] = [
 ];
 
 export const ID: Record<string, number> = Object.fromEntries(ELEMENTS.map((e, i) => [e.key, i]));
+
+/** Alltäglichkeit: Reihenfolge innerhalb der Menüs (alltägliche Stoffe zuerst) */
+const COMMON = ['WATR','SAND','STNE','WOOD','FIRE','SMKE','STEM','ICE','SNOW','SALT','DUST','GRVL','CLAY','BRCK','CNCR','CMNT','GLAS','METL','STEL','ALUM','WIRE','OIL','BENZ','ETHA','GAS','PROP','BUTN','OXYG','CO2','NITG','HYDR','COAL','ASH','LAVA','GRNT','MARB','BASL','ASPH','GYPS','HONY','GLYC','ACET','PLST','WAX','INSL','SLTW','GOLD','SLVR','BRNZ','ZINC','TIN','LEAD','MERC','SODM','LITH','MGNS','HOIL','TAR','ACID','CAUS','AMMO','CHLR','ARGN','NEON','HELI','SULF','PHOS','OBSD','TITN','TUNG','SILI','NICR','BTRY','GUNP','FUSE','TNT','C4','NITR','THRM','NAPM','DRYI','LOXY','LN2','GRPH','CADM','BORN','URAN','PLUT','THOR','POLO','RADN','NWAS','DEUT','HEVW','NEUT','PROT','ELEC','PHOT'];
+export const COMMONNESS: Record<string, number> = Object.fromEntries(COMMON.map((k, i) => [k, i]));
+
+/** Parametersatz im Stil von The Powder Toy – aus den physikalischen Stoffdaten abgeleitet */
+export interface TPTProps {
+  identifier: string; name: string; description: string; colour: [number, number, number];
+  menusection: Category; menuvisible: boolean; advection: number; airdrag: number; airloss: number; loss: number;
+  collision: number; diffusion: number; explosive: number; falldown: 0 | 1 | 2; flammable: number; gravity: number;
+  hardness: number; heatconduct: number; hotair: number; meltable: boolean; state: ElementDef['state'];
+  temperature: number; weight: number; properties: string[];
+  lowtemperature?: number; lowtemperaturetransition?: string; hightemperature?: number; hightemperaturetransition?: string;
+  lowpressure?: number; lowpressuretransition?: string; highpressure?: number; highpressuretransition?: string;
+  /** Zusätzlich: echte Dichte (kg/m³), Wärmeleitfähigkeit (W/m·K), Siedepunkt-Kennwerte */
+  density: number; conductivity: number; hvap?: number; crit?: number; viscosity?: number;
+}
+export function tptProps(e: ElementDef): TPTProps {
+  const ph = e.state === 'gas' ? 2 : e.state === 'liquid' ? 1 : 0;
+  const rho = e.rho?.[ph] ?? (ph === 2 ? 1.2 : 1000), k = e.k?.[ph] ?? 0.2;
+  const props: string[] = [];
+  if (e.conductor) props.push('PROP_CONDUCTS'); if (e.porous) props.push('PROP_POROUS');
+  if (e.decay || e.fissile) props.push('PROP_RADIOACTIVE'); if (e.life) props.push('PROP_LIFE_DEC');
+  return {
+    identifier: 'DEFAULT_PT_' + e.key, name: e.key, description: e.desc, colour: e.color, menusection: e.cat, menuvisible: !e.hidden,
+    advection: ph === 2 ? 1 : ph === 1 ? 0.6 : e.state === 'powder' ? 0.4 : 0,
+    airdrag: ph === 2 ? 0.01 : e.state === 'powder' ? 0.04 : 0.01, airloss: ph === 2 ? 0.99 : 0.95, loss: ph === 2 ? 0.99 : 0.95,
+    collision: e.state === 'powder' ? -0.1 : 0, diffusion: ph === 2 ? 0.75 : 0, explosive: e.explosive ?? 0,
+    falldown: e.state === 'liquid' ? 2 : e.state === 'powder' ? 1 : 0, flammable: e.flammable ?? 0,
+    gravity: ph === 2 ? 0 : 0.1, hardness: e.breaks ? e.breaks.p : Math.round(12 + rho / 500), heatconduct: Math.round(255 * k / (k + 2)),
+    hotair: ph === 2 ? 0.001 : 0, meltable: e.melt !== undefined, state: e.state, temperature: e.temp + 273.15, weight: Math.round(Math.min(100, Math.log10(rho + 1) * 25)),
+    properties: props,
+    lowtemperature: e.melt !== undefined && ph >= 1 ? e.melt : e.boil !== undefined && ph === 2 ? e.boil : undefined,
+    lowtemperaturetransition: ph === 2 ? 'liquid' : ph === 1 ? 'solid' : undefined,
+    hightemperature: ph === 0 ? e.melt : ph === 1 ? e.boil : undefined, hightemperaturetransition: ph === 0 ? (e.meltsInto ?? 'liquid') : ph === 1 ? 'gas' : undefined,
+    highpressure: e.breaks?.p ?? (ph === 0 && e.state === 'solid' ? Math.round(12 + rho / 500) : undefined), highpressuretransition: e.breaks?.to ?? (e.state === 'solid' ? 'PWDR' : undefined),
+    density: rho, conductivity: k, hvap: e.hvap, crit: e.crit, viscosity: e.viscosity,
+  };
+}
+export const TPT = ELEMENTS.map(tptProps);

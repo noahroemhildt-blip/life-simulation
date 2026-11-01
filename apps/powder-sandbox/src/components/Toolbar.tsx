@@ -1,6 +1,6 @@
 import { Pause, Play, SkipForward, Trash2 } from 'lucide-react';
 import { cn } from '@project/components/lib/utils';
-import { CATEGORIES, Category, ELEMENTS } from '../sim/elements';
+import { CATEGORIES, Category, ELEMENTS, COMMONNESS } from '../sim/elements';
 import { View } from '../sim/engine';
 
 const VIEWS: { id: View; label: string }[] = [
@@ -21,7 +21,7 @@ interface Props {
 const textOn = ([r, g, b]: number[]) => (r * 0.299 + g * 0.587 + b * 0.114 > 140 ? '#111' : '#fff');
 
 export default function Toolbar(p: Props) {
-  const items = ELEMENTS.filter((e) => e.cat === p.tab && !e.hidden);
+  const items = ELEMENTS.filter((e) => e.cat === p.tab && !e.hidden).sort((a, b) => (COMMONNESS[a.key] ?? 999) - (COMMONNESS[b.key] ?? 999));
   return (
     <div className="bg-card select-none">
       <div className="flex items-center gap-1 overflow-x-auto px-1.5 pt-1">
