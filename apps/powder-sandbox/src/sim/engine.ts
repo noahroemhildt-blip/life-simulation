@@ -49,7 +49,7 @@ const BASE: Record<number, Phys> = {
 const OVERRIDE: Record<string, Partial<Phys>> = {
   DUST: { adv: 0.7, drag: 0.02 }, SNOW: { adv: 0.7 }, ASH: { adv: 0.8 },
   LAVA: { adv: 0.3, grav: 0.15 }, MELT: { adv: 0.3 }, OIL: { adv: 0.5 },
-  FIRE: { adv: 0, drag: 0.06, airLoss: 0.97, hotAir: 0.0015, loss: 0.9 },
+  FIRE: { adv: 0.9, drag: 0.06, airLoss: 0.97, hotAir: 0.0015, loss: 0.9 },
   STEM: { hotAir: 0.002 }, HYDR: { adv: 2 }, OXYG: { adv: 1.5 },
 };
 const PHYS: Phys[] = E.map((e, i) => ({ ...BASE[STATE[i]], ...OVERRIDE[e.key] }));
@@ -73,6 +73,8 @@ export class Sim {
   opv: Float32Array; ovx: Float32Array; ovy: Float32Array; ohv: Float32Array;
   block: Uint8Array; blockNext: Uint8Array;
   gw: number; gh: number; glow: Float32Array; glowTmp: Float32Array;
+  /** Geglätteter Gas-Puffer (r,g,b,Anzahl) in niedriger Auflösung → weiche Schwaden */
+  gas: Float32Array; gasTmp: Float32Array;
   frame = 0;
   /** Aktive 16×16-Blöcke (leere Blöcke werden nicht simuliert) */
   kw = 0; act: Uint8Array = new Uint8Array(0); actNext: Uint8Array = new Uint8Array(0);
@@ -98,6 +100,7 @@ export class Sim {
     this.act = new Uint8Array(this.kw * Math.ceil(h / CHUNK)); this.actNext = new Uint8Array(this.act.length);
     this.gw = Math.ceil(w / GLOW); this.gh = Math.ceil(h / GLOW);
     this.glow = new Float32Array(this.gw * this.gh * 3); this.glowTmp = new Float32Array(this.gw * this.gh * 3);
+    this.gas = new Float32Array(this.gw * this.gh * 4); this.gasTmp = new Float32Array(this.gw * this.gh * 4);
   }
 
   clearAll() {
@@ -263,10 +266,17 @@ export class Sim {
       sb = STATE[tb];
       if (sb === S_SOLID || sb === S_NONE || sb === S_POWDER) return false;
     }
-    if (dir > 0) return this.dens(a) > this.dens(b);
-    if (dir < 0) return this.dens(a) < this.dens(b);
+    if (dir !== 0) {
+      const da = this.dens(a), db = this.dens(b);
+      if (dir > 0 ? da <= db : da >= db) return false;
+      // In Flüssigkeiten: Sink-/Steiggeschwindigkeit ∝ relativem Dichteunterschied
+      if (sb === S_LIQUID) return rnd() < Math.min(1, 0.04 + Math.abs(da - db) / db * 2);
+      return true;
+    }
     if (!tb) return true; // seitlich in Luft
     if (sa === S_GAS && sb === S_GAS) return rnd() < 0.3; // Diffusion zwischen Gasen
+    // Schwere Flüssigkeit schiebt sich seitlich unter leichtere (Schichtbildung)
+    if (sa === S_LIQUID && sb === S_LIQUID) return this.dens(a) > this.dens(b) * 1.01 && rnd() < 0.6;
     return sb === S_GAS && sa !== S_GAS;
   }
 
@@ -294,7 +304,8 @@ export class Sim {
       // Offener Rand: Druck entweicht, Strömung fließt ungehindert hinaus (keine Reflexion)
       const ix = Math.min(cw - 3, Math.max(2, x)), iy = Math.min(ch - 3, Math.max(2, y));
       const inner = iy * cw + ix;
-      pv[c] = 0; vx[c] = vx[inner]; vy[c] = vy[inner]; hv[c] = AMBIENT;
+      // nicht-reflektierender Rand: Werte von innen übernehmen (Welle läuft hinaus), leicht gedämpft
+      pv[c] = pv[inner] * 0.85; vx[c] = vx[inner]; vy[c] = vy[inner]; hv[c] = hv[inner] * 0.5 + AMBIENT * 0.5;
     }
     for (let y = 1; y < ch - 1; y++) for (let x = 1; x < cw - 1; x++) {
       const c = y * cw + x;
@@ -331,6 +342,8 @@ export class Sim {
         dx = dx * (1 - AIR_VADV) + AIR_VADV * (wa * vx[a] + wb * vx[b] + wd * vx[d] + we * vx[e]);
         dy = dy * (1 - AIR_VADV) + AIR_VADV * (wa * vy[a] + wb * vy[b] + wd * vy[d] + we * vy[e]);
         dh = dh * (1 - AIR_VADV) + AIR_VADV * (wa * hv[a] + wb * hv[b] + wd * hv[d] + we * hv[e]);
+        // Druck wird mit der Strömung mitgetragen: starke Wellen laufen schneller (amplitudenabhängig)
+        dp = dp * (1 - AIR_VADV) + AIR_VADV * (wa * pv[a] + wb * pv[b] + wd * pv[d] + we * pv[e]);
       }
       if (x > 1 && x < cw - 2 && y > 1 && y < ch - 2) {
         const dwx = (Math.abs(this.vort(c + 1)) - Math.abs(this.vort(c - 1))) * 0.5;
@@ -495,7 +508,7 @@ export class Sim {
       // Auftrieb proportional zum Dichteunterschied (heißes Gas ist leichter, ideales Gasgesetz)
       const air = this.airDens(i);
       const buoy = Math.max(-1, Math.min(1, (air - this.dens(i)) / air));
-      if (t !== ID.FIRE) this.pvy[i] -= buoy * 0.08;
+      this.pvy[i] -= buoy * 0.08; // gilt auch für Flammen: sie steigen nur durch Auftrieb
       if (t === ID.FIRE) temp[i] -= (temp[i] - this.hv[c]) * 0.02; // Strahlungsabkühlung
       // Verdünnung: vereinzelter Rauch löst sich in der Luft auf
       if (t === ID.SMKE && rnd() < 0.02 && this.conc(x, y) < 0.15) { type[i] = 0; return; }
@@ -758,11 +771,14 @@ export class Sim {
         if (STATE[this.type[up]] === S_LIQUID && rnd() < 0.5) this.tryMove(i, x, y, 0, -1);
       }
     } else if (st === S_LIQUID) {
+      // Zähigkeit: zähe Stoffe (Teer, Lava, Schweröl) bewegen sich seltener
+      const visc = E[t].viscosity ?? 4;
+      if (rnd() > 0.12 + visc * 0.22) return;
       if (this.tryMove(i, x, y, 0, 1) >= 0) return;
       const d = rnd() < 0.5 ? -1 : 1;
       if (this.tryMove(i, x, y, d, 1) >= 0) return;
       if (this.tryMove(i, x, y, -d, 1) >= 0) return;
-      const spread = E[t].viscosity ?? 4;
+      const spread = Math.max(1, Math.round(visc));
       let cur = i, cx = x;
       for (let s = 0; s < spread; s++) {
         const nx = cx + d;
@@ -774,7 +790,7 @@ export class Sim {
     } else if (st === S_GAS) {
       // Auftrieb aus echtem Dichteunterschied zur Umgebungsluft + Brownsche Diffusion
       const air = this.airDens(i);
-      const buoy = t === ID.FIRE ? 0 : Math.max(-1, Math.min(1, (air - this.dens(i)) / air));
+      const buoy = Math.max(-1, Math.min(1, (air - this.dens(i)) / air));
       const pUp = 0.33 + buoy * 0.3, pDown = 0.33 - buoy * 0.3;
       const r = rnd();
       const dy = r < pUp ? -1 : r < pUp + pDown ? 1 : 0;
@@ -831,9 +847,9 @@ export class Sim {
     for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
       const i = y * w + x, t = type[i];
       if (t === NEUT || t === PROT) { const c = E[t].color; glowTmp[(((y / GLOW) | 0) * gw + ((x / GLOW) | 0)) * 3] += c[0] * 0.15; glowTmp[(((y / GLOW) | 0) * gw + ((x / GLOW) | 0)) * 3 + 1] += c[1] * 0.15; glowTmp[(((y / GLOW) | 0) * gw + ((x / GLOW) | 0)) * 3 + 2] += c[2] * 0.15; continue; }
-      if (t === ID.NEON && life[i] > 0) { const o = (((y / GLOW) | 0) * gw + ((x / GLOW) | 0)) * 3; glowTmp[o] += 60; glowTmp[o + 1] += 12; glowTmp[o + 2] += 8; continue; }
-      // Glühen entsteht nur aus Temperatur: Flammen und jedes Gas über ~800 °C
-      if (t !== ID.FIRE && (STATE[t] !== S_GAS || this.temp[i] < 800)) continue;
+      if (t === ID.NEON) { const o = (((y / GLOW) | 0) * gw + ((x / GLOW) | 0)) * 3, f = life[i] > 0 ? 1 : 0.18; glowTmp[o] += 60 * f; glowTmp[o + 1] += 12 * f; glowTmp[o + 2] += 8 * f; continue; }
+      // Leuchten nur durch Flammen (und Neon) – andere Gase bleiben matt
+      if (t !== ID.FIRE) continue;
       const o = (((y / GLOW) | 0) * gw + ((x / GLOW) | 0)) * 3;
       {
         const f = Math.max(0, Math.min(1, (this.temp[i] - 400) / 1200)) * 0.25;
@@ -853,6 +869,42 @@ export class Sim {
     }
   }
 
+  /** Gase physikalisch als Teilchen, grafisch als geglättete Konzentration (zwei Weichzeichner-Durchgänge) */
+  updateGas() {
+    const { gw, gh, gas, gasTmp, type, w, h } = this;
+    gasTmp.fill(0);
+    for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
+      const i = y * w + x, t = type[i];
+      if (!t || t === ID.FIRE || STATE[t] !== S_GAS) continue;
+      const c = this.color(i, t), o = (((y / GLOW) | 0) * gw + ((x / GLOW) | 0)) * 4;
+      gasTmp[o] += c[0]; gasTmp[o + 1] += c[1]; gasTmp[o + 2] += c[2]; gasTmp[o + 3] += 1;
+    }
+    for (let pass = 0; pass < 2; pass++) {
+      const src = pass ? gas : gasTmp, dst = pass ? gasTmp : gas;
+      for (let gy = 0; gy < gh; gy++) for (let gx = 0; gx < gw; gx++) {
+        let r = 0, g = 0, b = 0, a = 0, k = 0;
+        for (let j = -1; j <= 1; j++) for (let i = -1; i <= 1; i++, k++) {
+          const xx = gx + i, yy = gy + j;
+          if (xx < 0 || yy < 0 || xx >= gw || yy >= gh) continue;
+          const o = (yy * gw + xx) * 4, f = KERNEL[k];
+          r += src[o] * f; g += src[o + 1] * f; b += src[o + 2] * f; a += src[o + 3] * f;
+        }
+        const o = (gy * gw + gx) * 4;
+        dst[o] = r; dst[o + 1] = g; dst[o + 2] = b; dst[o + 3] = a;
+      }
+    }
+    // Ergebnis liegt in gasTmp → tauschen
+    this.gas = gasTmp; this.gasTmp = gas;
+  }
+
+  gasAt(x: number, y: number, out: number[]) {
+    const { gw, gh, gas } = this;
+    const fx = Math.min(gw - 1.001, Math.max(0, (x + 0.5) / GLOW - 0.5)), fy = Math.min(gh - 1.001, Math.max(0, (y + 0.5) / GLOW - 0.5));
+    const ix = fx | 0, iy = fy | 0, tx = fx - ix, ty = fy - iy;
+    const a = (iy * gw + ix) * 4, b = ix + 1 < gw ? a + 4 : a, d = iy + 1 < gh ? a + gw * 4 : a, e = d + (b - a);
+    for (let c = 0; c < 4; c++) out[c] = (gas[a + c] * (1 - tx) + gas[b + c] * tx) * (1 - ty) + (gas[d + c] * (1 - tx) + gas[e + c] * tx) * ty;
+  }
+
   /** Glow bilinear abtasten */
   glowAt(x: number, y: number, out: number[]) {
     const { gw, gh, glow } = this;
@@ -865,17 +917,19 @@ export class Sim {
   render(data: Uint8ClampedArray, view: View) {
     const { type, temp, shade, life, w } = this;
     const n = type.length;
-    if (view === 'normal') this.updateGlow();
-    const gc = [0, 0, 0];
+    if (view === 'normal') { this.updateGlow(); this.updateGas(); }
+    const gc = [0, 0, 0], gs = [0, 0, 0, 0];
+    const PL = Math.log1p(MAX_P);
     for (let i = 0; i < n; i++) {
       const t = type[i];
       const o = i * 4;
       const x = i % w, y = (i / w) | 0;
       let r = 13, g = 14, b = 18;
+      const softGas = view === 'normal' && t && t !== ID.FIRE && STATE[t] === S_GAS;
       if (view === 'heat') {
         if (t) [r, g, b] = heatColor(temp[i]);
         else { const hc = heatColor(this.hv[this.cell(x, y)]); r = hc[0] * 0.35; g = hc[1] * 0.35; b = hc[2] * 0.35; }
-      } else if (t) {
+      } else if (t && !softGas) {
         const st = STATE[t];
         const base = this.color(i, t);
         const v = (shade[i] - 128) / 128;
@@ -896,20 +950,28 @@ export class Sim {
           if (tt > 1550) { const g2 = Math.min(1, (tt - 1550) / 600); cg += (250 - cg) * g2; cb += (235 - cb) * g2; }
         }
         if (st === S_GAS && view === 'normal') {
-          // Gase halbtransparent – das Leuchten kommt aus dem Glow-Puffer
-          const a = t === ID.FIRE ? 0.35 : 0.08 + 0.5 * this.conc(x, y);
+          // Flammen halbtransparent – das Leuchten kommt aus dem Glow-Puffer
+          const a = 0.35;
           r += (cr - r) * a; g += (cg - g) * a; b += (cb - b) * a;
         } else { r = cr; g = cg; b = cb; }
       }
       if (view === 'normal') {
+        if (!t || softGas) {
+          // weiche Gasschwaden aus geglätteter Konzentration
+          this.gasAt(x, y, gs);
+          if (gs[3] > 0.01) {
+            const a = Math.min(0.85, (gs[3] / (GLOW * GLOW)) * 1.4);
+            r += (gs[0] / gs[3] - r) * a; g += (gs[1] / gs[3] - g) * a; b += (gs[2] / gs[3] - b) * a;
+          }
+        }
         this.glowAt(x, y, gc);
         r += gc[0]; g += gc[1]; b += gc[2];
       } else if (view === 'pressure') {
         const p = this.sample(this.pres, x, y);
-        const wv = Math.abs(this.sample(this.vx, x, y)) + Math.abs(this.sample(this.vy, x, y));
-        r *= 0.4; g *= 0.4; b *= 0.4;
-        if (p > 0) r += Math.min(230, Math.log1p(p) * 45); else b += Math.min(230, Math.log1p(-p) * 45);
-        g += Math.min(160, wv * 40);
+        const lp = Math.log1p(Math.abs(p));
+        const pc = presColor(Math.sign(p) * lp / PL);
+        const k = Math.min(1, lp / 1.2); // kleiner Druck → dunkel
+        r = r * 0.35 * (1 - k) + pc[0] * k; g = g * 0.35 * (1 - k) + pc[1] * k; b = b * 0.35 * (1 - k) + pc[2] * k;
       }
       data[o] = r; data[o + 1] = g; data[o + 2] = b; data[o + 3] = 255;
     }
@@ -955,4 +1017,22 @@ function heatColor(t: number): [number, number, number] {
     }
   }
   return [255, 255, 255];
+}
+
+/** Druckfarbe: −1 (stärkster Unterdruck, Blau) → 0 (Grün) → Gelb → Rot → +1 (höchster Druck, Violett) */
+const PRES_STOPS: [number, [number, number, number]][] = [
+  [-1, [20, 40, 255]], [-0.35, [0, 170, 255]], [0, [30, 220, 70]], [0.2, [250, 235, 0]],
+  [0.45, [255, 40, 0]], [1, [190, 0, 255]],
+];
+function presColor(u: number): [number, number, number] {
+  if (u <= -1) return PRES_STOPS[0][1];
+  for (let k = 1; k < PRES_STOPS.length; k++) {
+    const [u1, c1] = PRES_STOPS[k];
+    if (u <= u1) {
+      const [u0, c0] = PRES_STOPS[k - 1];
+      const f = (u - u0) / (u1 - u0);
+      return [c0[0] + (c1[0] - c0[0]) * f, c0[1] + (c1[1] - c0[1]) * f, c0[2] + (c1[2] - c0[2]) * f];
+    }
+  }
+  return PRES_STOPS[PRES_STOPS.length - 1][1];
 }
