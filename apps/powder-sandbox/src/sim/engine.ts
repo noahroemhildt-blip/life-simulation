@@ -668,8 +668,14 @@ export class Sim {
         break;
       }
       this.swap(cur, j); cur = j; cx = nx; cy = ny; moved = true;
-      // Bewegte Materie verdrängt Luft → Druck
-      if (len > 2) { const c = this.cell(nx, ny); this.pres[c] = Math.min(MAX_P, this.pres[c] + this.dens(cur) * len * 0.000004); }
+      // Bewegte Materie verdrängt Luft → Staudruck vorne, Sog hinten, Luft wird mitgerissen (Verwirbelung)
+      if (len > 0.8) {
+        const c = this.cell(nx, ny), m = this.dens(cur) * len;
+        this.pres[c] = Math.min(MAX_P, this.pres[c] + m * 0.00003);
+        const cb = this.cell(Math.max(0, Math.min(this.w - 1, Math.round(nx - sx * CELL))), Math.max(0, Math.min(this.h - 1, Math.round(ny - sy * CELL))));
+        if (cb !== c) this.pres[cb] = Math.max(-MAX_P, this.pres[cb] - m * 0.00002);
+        this.vx[c] += sx * m * 0.000004; this.vy[c] += sy * m * 0.000004;
+      }
     }
     return moved;
   }
