@@ -63,6 +63,23 @@ const KERNEL = (() => {
 export type View = 'normal' | 'heat' | 'pressure';
 const PHASE_LABEL = ['fest', 'flüssig', 'gas'];
 
+// Thermodynamik: Dampfdruckkurven (Clausius-Clapeyron), kritischer Punkt, Volumenfaktor flüssig→gas
+const R_GAS = 8.314e-3; // kJ/(mol·K)
+const P_ATM = 1; // 1 Druckeinheit ≈ 1 atm Überdruck
+const EXPAND = 0.003; // Druckanstieg je Volumenfaktor eines verdampfenden Pixels
+const TB = new Float32Array(E.length).fill(373), HVAP = new Float32Array(E.length).fill(40);
+const TCRIT = new Float32Array(E.length).fill(647), VF = new Float32Array(E.length).fill(1), EXTRA = new Uint8Array(E.length);
+E.forEach((e, i) => {
+  if (e.boil === undefined) return;
+  const tb = e.boil + 273.15;
+  TB[i] = tb;
+  HVAP[i] = e.hvap ?? 0.088 * tb; // Trouton-Regel
+  TCRIT[i] = e.crit !== undefined ? e.crit + 273.15 : tb * 1.5; // Guldberg-Regel
+  const liq = e.rho?.[1], gas = e.rho?.[2];
+  VF[i] = liq && gas ? Math.max(1, liq / gas) : 1000;
+  EXTRA[i] = Math.min(3, Math.floor(Math.log10(VF[i])));
+});
+
 export class Sim {
   w: number; h: number;
   type: Uint8Array; ctype: Uint8Array; shade: Uint8Array;
@@ -410,24 +427,94 @@ export class Sim {
     return ny * this.w + nx;
   }
 
-  /** Prüft Schmelz-/Siedepunkt des Stoffs und wechselt ggf. den Aggregatzustand */
+  /** Siedetemperatur (°C) beim lokalen Druck P (atm) – Clausius-Clapeyron, begrenzt durch den kritischen Punkt */
+  boilAt(sid: number, P: number) {
+    const inv = 1 / TB[sid] - (R_GAS * Math.log(P)) / HVAP[sid];
+    return (inv <= 1 / TCRIT[sid] ? TCRIT[sid] : 1 / inv) - 273.15;
+  }
+
+  /** Freie Nachbarzellen (leer oder Gas) – Platz für entstehenden Dampf */
+  freeAround(x: number, y: number) {
+    let n = 0;
+    for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) {
+      if (!dx && !dy) continue;
+      const nx = x + dx, ny = y + dy;
+      if (nx < 0 || ny < 0 || nx >= this.w || ny >= this.h) { n++; continue; }
+      const t = this.type[ny * this.w + nx];
+      if (!t || STATE[t] === S_GAS) n++;
+    }
+    return n;
+  }
+
+  /** Setzt den Zustand inkl. Sonderfälle (Salzwasser, Stoffe ohne eigene Schmelze); liefert Zielstoff */
+  finishPhase(i: number, sid: number, np: number, T: number) {
+    const S = E[sid];
+    if (sid === ID.SLTW && np === 2 && rnd() < 0.3) { this.setPhase(i, ID.SALT, 0, T); return -1; }
+    if (sid === ID.SLTW && np === 2) sid = ID.WATR;
+    const target = np >= 1 && S.meltsInto ? ID[S.meltsInto] : sid;
+    if (target !== sid && np === 2 && E[target].boil !== undefined && T < E[target].boil!) np = 1;
+    this.setPhase(i, target, np, T);
+    return target;
+  }
+
+  /** Schmelzen/Erstarren nach Schmelzpunkt; Verdampfen/Kondensieren nach Dampfdruckkurve und verfügbarem Raum */
   phaseChange(i: number, t: number): boolean {
     const sid = this.sub(i);
     const S = E[sid];
     if (S.melt === undefined && S.boil === undefined) return false;
-    const T = this.temp[i];
-    const p = PH[t];
-    let np = p;
-    if (S.boil !== undefined && p < 2 && T > S.boil) np = 2;
-    else if (S.melt !== undefined && p < 1 && T > S.melt) np = 1;
-    else if (S.boil !== undefined && p === 2 && T < S.boil - 1) np = S.melt !== undefined && T < S.melt - 1 ? 0 : 1;
-    else if (S.melt !== undefined && p === 1 && T < S.melt - 1) np = 0;
-    if (np === p) return false;
-    if (sid === ID.SLTW && np === 2) { if (rnd() < 0.3) this.setPhase(i, ID.SALT, 0); else this.setPhase(i, ID.WATR, 2); return true; }
-    // Stoffe ohne eigenen Flüssigzustand gehen in einen anderen über (Sand → Glasschmelze, Schnee → Wasser)
-    const target = np >= 1 && S.meltsInto ? ID[S.meltsInto] : sid;
-    if (target !== sid && np === 2 && E[target].boil !== undefined && T < E[target].boil!) np = 1;
-    this.setPhase(i, target, np);
+    const T = this.temp[i], p = PH[t];
+    const x = i % this.w, y = (i / this.w) | 0, c = this.cell(x, y);
+    if (S.boil !== undefined) {
+      const P = Math.max(0.01, 1 + this.pres[c] * P_ATM);
+      const tb = this.boilAt(sid, P);
+      if (p < 2 && T > tb) return this.evaporate(i, x, y, c, sid, T, tb);
+      if (p === 2) return T < tb && T < TCRIT[sid] - 273.15 ? this.condense(i, c, sid, T, tb) : false;
+    }
+    if (S.melt !== undefined) {
+      if (p === 0 && T > S.melt) { this.finishPhase(i, sid, 1, T); return true; }
+      if (p === 1 && T < S.melt - 1) { this.finishPhase(i, sid, 0, T); return true; }
+    }
+    return false;
+  }
+
+  evaporate(i: number, x: number, y: number, c: number, sid: number, T: number, tb: number) {
+    const vf = VF[sid];
+    const free = this.freeAround(x, y);
+    // Dampf braucht Platz: je größer der Volumenfaktor, desto mehr freie Nachbarn nötig
+    const need = Math.min(8, Math.max(1, Math.round(Math.log2(vf) / 2)));
+    const rate = Math.min(1, (T - tb) / 15 + 0.03) * Math.min(1, free / need);
+    if (free === 0 || rnd() > rate) return false;
+    // Verdampfungsenthalpie wird der Umgebung entzogen
+    const lat = HVAP[sid] * 0.4;
+    const n = this.randNeighbor(x, y);
+    if (n >= 0 && this.type[n] && this.type[n] !== ID.WALL && STATE[this.type[n]] !== S_GAS) this.temp[n] -= lat * 0.5;
+    const Tg = Math.max(tb + 1, T - lat * 0.5);
+    const target = this.finishPhase(i, sid, 2, Tg);
+    // Volumenzunahme → Druckanstieg (in geschlossenen Räumen bis zur Dampfexplosion)
+    this.pres[c] = Math.min(MAX_P, this.pres[c] + vf * EXPAND);
+    if (target < 0) return true;
+    // zusätzliche Dampfteilchen verdrängen die Umgebung
+    const extra = Math.min(free - 1, EXTRA[sid]);
+    for (let k = 0; k < extra; k++) {
+      const j = this.randNeighbor(x, y);
+      if (j < 0 || this.type[j]) continue;
+      this.setPhase(j, target, 2, Tg);
+      const jx = j % this.w - x, jy = ((j / this.w) | 0) - y;
+      this.pvx[j] = jx * 1.5; this.pvy[j] = jy * 1.5;
+    }
+    return true;
+  }
+
+  condense(i: number, c: number, sid: number, T: number, tb: number) {
+    if (rnd() > Math.min(1, (tb - T) / 10 + 0.02) * 0.5) return false;
+    const lat = HVAP[sid] * 0.4, ext = EXTRA[sid];
+    // Volumenabnahme → Unterdruck; Kondensationswärme geht an die Luft
+    this.pres[c] = Math.max(-MAX_P, this.pres[c] - (VF[sid] * EXPAND) / (1 + ext));
+    this.hv[c] += lat * 0.2;
+    if (rnd() < 1 / (1 + ext)) {
+      const S = E[sid];
+      this.finishPhase(i, sid, S.melt !== undefined && T < S.melt - 1 ? 0 : 1, Math.min(tb - 0.5, T + lat * 0.5));
+    } else this.type[i] = 0;
     return true;
   }
 
