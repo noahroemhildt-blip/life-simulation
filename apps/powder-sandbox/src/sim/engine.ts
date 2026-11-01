@@ -617,6 +617,13 @@ export class Sim {
     const couple = st === S_GAS ? 0.35 : Math.min(0.45, ph.adv * 14 / Math.sqrt(dn));
     let pvx = this.pvx[i] * ph.loss + (ax * 1.5 - this.pvx[i]) * couple;
     let pvy = this.pvy[i] * ph.loss + (ay * 1.5 - this.pvy[i]) * couple + ph.grav;
+    if (st === S_POWDER || st === S_LIQUID) {
+      // Druckgefälle schiebt Materie (F = −∇p / ρ): leichter Druck bewegt sanft, starker reißt mit
+      const gx = this.sample(this.pres, x - CELL, y) - this.sample(this.pres, x + CELL, y);
+      const gy = this.sample(this.pres, x, y - CELL) - this.sample(this.pres, x, y + CELL);
+      const k = 900 / dn;
+      pvx += gx * k; pvy += gy * k;
+    }
     pvx = Math.max(-10, Math.min(10, pvx)); pvy = Math.max(-10, Math.min(10, pvy));
     this.pvx[i] = pvx; this.pvy[i] = pvy;
     this.vx[c] = this.vx[c] * ph.airLoss + ph.drag * pvx;
