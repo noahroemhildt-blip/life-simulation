@@ -680,9 +680,9 @@ export class Sim {
     const ax = this.sample(this.vx, x, y), ay = this.sample(this.vy, x, y);
     // Luftwiderstand: jedes Teilchen wird zur Windrichtung seiner Luftzelle gezogen – leichte Stoffe stark, schwere kaum
     const dn = this.dens(i);
-    const couple = st === S_GAS ? 0.45 : Math.max(0.08, Math.min(0.8, (ph.adv * 30 / Math.sqrt(dn)) * (AIRDRAG[E[t].key] ?? 1)));
-    let pvx = this.pvx[i] * ph.loss + (ax * 1.5 - this.pvx[i]) * couple;
-    let pvy = this.pvy[i] * ph.loss + (ay * 1.5 - this.pvy[i]) * couple + ph.grav;
+    const couple = st === S_GAS ? 0.6 : Math.max(0.2, Math.min(0.9, (ph.adv * 60 / Math.sqrt(dn)) * (AIRDRAG[E[t].key] ?? 1)));
+    let pvx = this.pvx[i] * ph.loss + (ax * 3 - this.pvx[i]) * couple;
+    let pvy = this.pvy[i] * ph.loss + (ay * 3 - this.pvy[i]) * couple + ph.grav;
     if (st === S_POWDER || st === S_LIQUID) {
       // Druckgefälle schiebt Materie (F = −∇p / ρ): leichter Druck bewegt sanft, starker reißt mit
       const gx = this.sample(this.pres, x - CELL, y) - this.sample(this.pres, x + CELL, y);
@@ -695,7 +695,7 @@ export class Sim {
     if (vm > vmax) { pvx *= vmax / vm; pvy *= vmax / vm; }
     // Wind bewegt immer: lokale Luftströmung versetzt das Teilchen, auch wenn sein Impuls klein ist
     const wv = Math.hypot(ax, ay);
-    if (wv > 0.15 && rnd() < Math.min(0.9, wv * couple * 3)) {
+    if (wv > 0.08 && rnd() < Math.min(0.95, wv * couple * 6)) {
       const mx = Math.abs(ax) > Math.abs(ay) || rnd() < Math.abs(ax) / (wv + 1e-6) ? Math.sign(ax) : 0;
       const my = mx === 0 ? Math.sign(ay) : 0;
       if (this.tryMove(i, x, y, mx, my) >= 0) { this.pvx[i] = pvx; this.pvy[i] = pvy; return; }
