@@ -306,7 +306,7 @@ export class Sim {
   detonate(i: number, x: number, y: number, energy: number) {
     // Reaktionsprodukte: heißes Gas (CO₂/Wasserdampf)
     // Reaktionsprodukte: glühend heißes Gas (Flamme), nur ein kleiner Teil bleibt als CO₂ zurück
-    this.place(i, rnd() < 0.05 ? ID.CO2 : ID.FIRE, 2000 + energy * 250);
+    this.place(i, rnd() < 0.05 ? ID.CO2 : ID.FIRE, Math.min(1500, 1100 + energy * 60));
     if (this.type[i] === ID.FIRE) this.life[i] = 80 + ((rnd() * 80) | 0);
     const c = this.cell(x, y);
     // Gasexpansion: Druckpuls ∝ freigesetzter Energie (1 Einheit ≈ 1 bar)
@@ -316,7 +316,7 @@ export class Sim {
     for (let k = 0; k < 6; k++) {
       const j = this.randNeighbor(x, y);
       if (j < 0 || (this.type[j] && STATE[this.type[j]] !== S_GAS)) continue;
-      this.place(j, ID.FIRE, 1800 + energy * 200); this.life[j] = 70 + ((rnd() * 90) | 0);
+      this.place(j, ID.FIRE, Math.min(1400, 1000 + energy * 50)); this.life[j] = 70 + ((rnd() * 90) | 0);
       const jx = j % this.w - x, jy = ((j / this.w) | 0) - y;
       this.pvx[j] = jx * energy * 0.5; this.pvy[j] = jy * energy * 0.5;
     }
@@ -326,7 +326,7 @@ export class Sim {
       if (nx < 0 || ny < 0 || nx >= this.w || ny >= this.h) continue;
       const j = ny * this.w + nx, tj = this.type[j];
       if (!tj || tj === ID.WALL) continue;
-      this.temp[j] += energy * 200; // Wärmeübertrag an direkte Nachbarn
+      this.temp[j] += energy * 80; // Wärmeübertrag an direkte Nachbarn
       if (STATE[tj] !== S_SOLID) { const d = Math.hypot(dx, dy); this.pvx[j] += (dx / d) * energy * 0.6; this.pvy[j] += (dy / d) * energy * 0.6; }
     }
   }
@@ -693,13 +693,6 @@ export class Sim {
     // Höchstgeschwindigkeit (Endgeschwindigkeit) je Zustand
     const vmax = st === S_GAS ? 6 : 9, vm = Math.hypot(pvx, pvy);
     if (vm > vmax) { pvx *= vmax / vm; pvy *= vmax / vm; }
-    // Wind bewegt immer: lokale Luftströmung versetzt das Teilchen, auch wenn sein Impuls klein ist
-    const wv = Math.hypot(ax, ay);
-    if (wv > 0.08 && rnd() < Math.min(0.95, wv * couple * 6)) {
-      const mx = Math.abs(ax) > Math.abs(ay) || rnd() < Math.abs(ax) / (wv + 1e-6) ? Math.sign(ax) : 0;
-      const my = mx === 0 ? Math.sign(ay) : 0;
-      if (this.tryMove(i, x, y, mx, my) >= 0) { this.pvx[i] = pvx; this.pvy[i] = pvy; return; }
-    }
     this.pvx[i] = pvx; this.pvy[i] = pvy;
     this.vx[c] = this.vx[c] * ph.airLoss + ph.drag * pvx;
     this.vy[c] = this.vy[c] * ph.airLoss + ph.drag * pvy;
@@ -711,10 +704,10 @@ export class Sim {
   moveVel(i: number, x: number, y: number): boolean {
     const vx = this.pvx[i], vy = this.pvy[i];
     const len = Math.max(Math.abs(vx), Math.abs(vy));
-    if (len < 1 && rnd() > len) return false;
-    const steps = Math.max(1, Math.min(10, Math.round(len)));
-    const sx = vx / Math.max(len, 1), sy = vy / Math.max(len, 1);
-    let fx = x + 0.5, fy = y + 0.5, cx = x, cy = y, cur = i, moved = false;
+    if (len < 0.05) return false;
+    const steps = Math.max(1, Math.min(10, Math.ceil(len)));
+    const sx = vx / steps, sy = vy / steps;
+    let fx = x + rnd(), fy = y + rnd(), cx = x, cy = y, cur = i, moved = false;
     for (let s = 0; s < steps; s++) {
       fx += sx; fy += sy;
       const nx = Math.floor(fx), ny = Math.floor(fy);
@@ -743,24 +736,6 @@ export class Sim {
         break;
       }
       this.swap(cur, j); cur = j; cx = nx; cy = ny; moved = true;
-      // Bewegte Materie verdrängt Luft → Staudruck vorne, Sog hinten, Luft wird mitgerissen (Verwirbelung)
-      if (len > 0.5) {
-        const c = this.cell(nx, ny), m = this.dens(cur) * len;
-        if (this.pres[c] < 0.5) this.pres[c] += m * 0.00003; // Fallen erzeugt nur wenig Staudruck
-        const cb = this.cell(Math.max(0, Math.min(this.w - 1, Math.round(nx - sx * CELL))), Math.max(0, Math.min(this.h - 1, Math.round(ny - sy * CELL))));
-        if (cb !== c) this.pres[cb] = Math.max(-0.2, this.pres[cb] - m * 0.00001);
-        // Mitreißen der Luft + Gegenströmung an den Flanken → Wirbelpaare neben der fallenden Säule
-        const e = m * 0.00006;
-        this.vx[c] += sx * e; this.vy[c] += sy * e;
-        const px = Math.round(nx - sy * CELL), py = Math.round(ny + sx * CELL), qx = Math.round(nx + sy * CELL), qy = Math.round(ny - sx * CELL);
-        const side = (xx: number, yy: number, k: number) => {
-          if (xx < 0 || yy < 0 || xx >= this.w || yy >= this.h) return;
-          const cs = this.cell(xx, yy); if (this.block[cs]) return;
-          this.vx[cs] -= sx * e * k; this.vy[cs] -= sy * e * k;
-          this.vx[cs] += (xx - nx) / CELL * e * 0.3 * (rnd() - 0.3); this.vy[cs] += (yy - ny) / CELL * e * 0.3 * (rnd() - 0.3);
-        };
-        side(px, py, 0.45); side(qx, qy, 0.45);
-      }
     }
     return moved;
   }
