@@ -27,6 +27,7 @@ export default function SimCanvas({ controls, onStatus, onSize }: {
   // 1,5 Bildschirmpunkte pro Simulationspixel; fällt auf 2 zurück, wenn der Rechner zu langsam ist
   const [scale, setScale] = useState(1.5);
   const [box, setBox] = useState<{ w: number; h: number } | null>(null);
+  const simRef = useRef<Sim | null>(null);
 
   // Containergröße beobachten → Raster passt sich bei Fenstergröße an (entprellt)
   useEffect(() => {
@@ -51,7 +52,10 @@ export default function SimCanvas({ controls, onStatus, onSize }: {
     // Exakt quadratische Simulationspixel: CSS-Größe = Raster × Skalierung (kein Verzerren)
     canvas.style.width = `${w * scale}px`;
     canvas.style.height = `${h * scale}px`;
-    const sim = new Sim(w, h);
+    const old = simRef.current;
+    const sim = old && old.w === w && old.h === h ? old : new Sim(w, h);
+    if (old && sim !== old) sim.copyFrom(old); // Inhalt bleibt bei Größenänderung erhalten
+    simRef.current = sim;
     const ctx = canvas.getContext('2d')!;
     const img = ctx.createImageData(w, h);
     const pointer = { down: false, button: 0, x: -1, y: -1, lx: -1, ly: -1 };

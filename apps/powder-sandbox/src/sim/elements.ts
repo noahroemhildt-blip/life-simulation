@@ -72,6 +72,7 @@ export const ELEMENTS: ElementDef[] = [
   { key: 'FRZN', name: 'Erstarrt', desc: '', cat: 'solid', state: 'solid', color: [200, 220, 240], temp: -200, hidden: true },
   { key: 'MELT', name: 'Schmelze', desc: '', cat: 'liquid', state: 'liquid', color: [255, 120, 40], temp: 1500, hidden: true, viscosity: 1 },
   { key: 'PWDR', name: 'Pulver', desc: '', cat: 'powder', state: 'powder', color: [150, 150, 150], temp: 22, hidden: true },
+  { key: 'DSTG', name: 'Staubwolke', desc: '', cat: 'gas', state: 'gas', color: [160, 150, 140], temp: 22, rho: [2000, 2000, 1.6], k: [0.1, 0.1, 0.03], life: 140, hidden: true },
   { key: 'VAPR', name: 'Dampf', desc: '', cat: 'gas', state: 'gas', color: [200, 200, 200], temp: 3000, hidden: true },
 
   // ── Pulver
