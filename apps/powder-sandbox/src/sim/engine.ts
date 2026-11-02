@@ -680,7 +680,7 @@ export class Sim {
     const ax = this.sample(this.vx, x, y), ay = this.sample(this.vy, x, y);
     // Luftwiderstand: jedes Teilchen wird zur Windrichtung seiner Luftzelle gezogen – leichte Stoffe stark, schwere kaum
     const dn = this.dens(i);
-    const couple = st === S_GAS ? 0.45 : Math.max(0.15, Math.min(0.9, (ph.adv * 55 / Math.sqrt(dn)) * (AIRDRAG[E[t].key] ?? 1)));
+    const couple = st === S_GAS ? 0.45 : Math.max(0.08, Math.min(0.8, (ph.adv * 30 / Math.sqrt(dn)) * (AIRDRAG[E[t].key] ?? 1)));
     let pvx = this.pvx[i] * ph.loss + (ax * 1.5 - this.pvx[i]) * couple;
     let pvy = this.pvy[i] * ph.loss + (ay * 1.5 - this.pvy[i]) * couple + ph.grav;
     if (st === S_POWDER || st === S_LIQUID) {
