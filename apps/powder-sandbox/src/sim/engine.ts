@@ -48,7 +48,7 @@ E.forEach((e, i) => {
 
 interface Phys { adv: number; drag: number; airLoss: number; loss: number; grav: number; hotAir: number }
 const BASE: Record<number, Phys> = {
-  [S_POWDER]: { adv: 0.4, drag: 0.04, airLoss: 0.94, loss: 0.95, grav: 0.1, hotAir: 0 },
+  [S_POWDER]: { adv: 0.4, drag: 0.015, airLoss: 0.94, loss: 0.95, grav: 0.1, hotAir: 0 },
   [S_LIQUID]: { adv: 0.6, drag: 0.01, airLoss: 0.98, loss: 0.98, grav: 0.1, hotAir: 0 },
   [S_GAS]: { adv: 1.0, drag: 0.01, airLoss: 0.99, loss: 0.99, grav: 0, hotAir: 0.0005 },
   [S_SOLID]: { adv: 0, drag: 0, airLoss: 0.9, loss: 0, grav: 0, hotAir: 0 },
