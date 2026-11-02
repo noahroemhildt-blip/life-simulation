@@ -13,7 +13,7 @@ export interface Controls {
 export interface Status {
   fps: number;
   count: number;
-  probe: { key: string; temp: number; pressure: number; density: number } | null;
+  probe: { key: string; temp: number; pressure: number; density: number; info: string } | null;
 }
 
 
@@ -81,6 +81,7 @@ export default function SimCanvas({ controls, onStatus, onSize }: {
       [pointer.x, pointer.y] = toGrid(e);
       pointer.lx = pointer.x; pointer.ly = pointer.y;
       pointer.down = true; pointer.button = e.button;
+      sim.lastPipe = -1;
     };
     const onMove = (e: PointerEvent) => { [pointer.x, pointer.y] = toGrid(e); };
     const onUp = () => { pointer.down = false; };

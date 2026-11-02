@@ -201,6 +201,18 @@ export const ELEMENTS: ElementDef[] = [
 
   { key: 'LOXY', name: 'Flüssigsauerstoff', desc: '1141 kg/m³ · −183 °C, blassblau, facht Feuer extrem an', cat: 'liquid', state: 'liquid', color: [150, 190, 255], temp: -190, sub: 'OXYG' },
 
+  // ── Elektronik: Bauteile & Logik
+  { key: 'CLNE', name: 'Klonblock', desc: 'Merkt sich den ersten berührenden Stoff und erzeugt ihn endlos · Funke pausiert', cat: 'electronic', state: 'solid', color: [205, 200, 60], temp: 22, rho: [99999], k: [0] },
+  { key: 'PIPE', name: 'Rohr', desc: 'Als Linie zeichnen: transportiert Teilchen in Zeichenrichtung', cat: 'electronic', state: 'solid', color: [95, 100, 92], temp: 22, rho: [99999], k: [0] },
+  { key: 'EWAL', name: 'E-Wand', desc: 'Geschlossen ohne Strom, öffnet bei Funke ~1 s (auch für Luft)', cat: 'electronic', state: 'none', color: [120, 130, 160], temp: 22, tool: true },
+  { key: 'SWCH', name: 'Schalter', desc: 'Leitet nur eingeschaltet · Funke aus P schaltet ein, aus N aus', cat: 'electronic', state: 'solid', color: [110, 120, 70], temp: 22, rho: [7000, 6500, 5], k: [50, 30, 0.03], melt: 1400, boil: 2800 },
+  { key: 'PSCN', name: 'P-Halbleiter', desc: 'Leitet; gibt Strom an N weiter (Diode), schaltet Schalter ein', cat: 'electronic', state: 'solid', color: [200, 90, 80], temp: 22, rho: [2330, 2570, 2], k: [148, 60, 0.03], melt: 1414, boil: 3265, conductor: true },
+  { key: 'NSCN', name: 'N-Halbleiter', desc: 'Leitet; nimmt keinen Strom zurück zu P, schaltet Schalter aus', cat: 'electronic', state: 'solid', color: [80, 100, 210], temp: 22, rho: [2330, 2570, 2], k: [148, 60, 0.03], melt: 1414, boil: 3265, conductor: true },
+  { key: 'INST', name: 'Inverter', desc: 'Sendet Funken über N-Halbleiter, solange kein Eingangsfunke ankommt', cat: 'electronic', state: 'solid', color: [160, 70, 160], temp: 22, rho: [3000, 2800, 3], k: [0] },
+  { key: 'TSNS', name: 'Temperatursensor', desc: 'Funkt, wenn ein Nachbar heißer als der Schwellwert ist (Heizen/Kühlen ändert Schwelle)', cat: 'electronic', state: 'solid', color: [230, 110, 60], temp: 22, rho: [3000, 2800, 3], k: [0] },
+  { key: 'PSNS', name: 'Drucksensor', desc: 'Funkt über dem Schwelldruck (Heizen/Kühlen ändert Schwelle)', cat: 'electronic', state: 'solid', color: [90, 200, 200], temp: 22, rho: [3000, 2800, 3], k: [0] },
+  { key: 'LSNS', name: 'Lichtsensor', desc: 'Funkt bei Photonen oder Feuerglut in der Nähe', cat: 'electronic', state: 'solid', color: [240, 240, 140], temp: 22, rho: [3000, 2800, 3], k: [0] },
+
   // ── Werkzeuge
   { key: 'HEAT', name: 'Heizen', desc: 'Erwärmt Partikel und Luft', cat: 'tools', state: 'none', color: [255, 90, 40], temp: 0, tool: true },
   { key: 'COOL', name: 'Kühlen', desc: 'Kühlt Partikel und Luft', cat: 'tools', state: 'none', color: [80, 170, 255], temp: 0, tool: true },
@@ -212,7 +224,7 @@ export const ELEMENTS: ElementDef[] = [
 export const ID: Record<string, number> = Object.fromEntries(ELEMENTS.map((e, i) => [e.key, i]));
 
 /** Alltäglichkeit: Reihenfolge innerhalb der Menüs (alltägliche Stoffe zuerst) */
-const COMMON = ['WATR','SAND','STNE','WOOD','FIRE','SMKE','STEM','ICE','SNOW','SALT','DUST','GRVL','CLAY','BRCK','CNCR','CMNT','GLAS','METL','STEL','ALUM','WIRE','OIL','BENZ','ETHA','GAS','PROP','BUTN','OXYG','CO2','NITG','HYDR','COAL','ASH','LAVA','GRNT','MARB','BASL','ASPH','GYPS','HONY','GLYC','ACET','PLST','WAX','INSL','SLTW','GOLD','SLVR','BRNZ','ZINC','TIN','LEAD','MERC','SODM','LITH','MGNS','HOIL','TAR','ACID','CAUS','AMMO','CHLR','ARGN','NEON','HELI','SULF','PHOS','OBSD','TITN','TUNG','SILI','NICR','BTRY','GUNP','FUSE','TNT','C4','NITR','THRM','NAPM','DRYI','LOXY','LN2','GRPH','CADM','BORN','URAN','PLUT','THOR','POLO','RADN','NWAS','DEUT','HEVW','NEUT','PROT','ELEC','PHOT'];
+const COMMON = ['WATR','SAND','STNE','WOOD','FIRE','SMKE','STEM','ICE','SNOW','SALT','DUST','GRVL','CLAY','BRCK','CNCR','CMNT','GLAS','METL','STEL','ALUM','WIRE','OIL','BENZ','ETHA','GAS','PROP','BUTN','OXYG','CO2','NITG','HYDR','COAL','ASH','LAVA','GRNT','MARB','BASL','ASPH','GYPS','HONY','GLYC','ACET','PLST','WAX','INSL','SLTW','GOLD','SLVR','BRNZ','ZINC','TIN','LEAD','MERC','SODM','LITH','MGNS','HOIL','TAR','ACID','CAUS','AMMO','CHLR','ARGN','NEON','HELI','SULF','PHOS','OBSD','TITN','TUNG','SILI','NICR','BTRY','SWCH','PSCN','NSCN','INST','TSNS','PSNS','LSNS','CLNE','PIPE','EWAL','GUNP','FUSE','TNT','C4','NITR','THRM','NAPM','DRYI','LOXY','LN2','GRPH','CADM','BORN','URAN','PLUT','THOR','POLO','RADN','NWAS','DEUT','HEVW','NEUT','PROT','ELEC','PHOT'];
 export const COMMONNESS: Record<string, number> = Object.fromEntries(COMMON.map((k, i) => [k, i]));
 
 /** Parametersatz im Stil von The Powder Toy – aus den physikalischen Stoffdaten abgeleitet */

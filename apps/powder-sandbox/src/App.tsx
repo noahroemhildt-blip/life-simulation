@@ -42,7 +42,7 @@ export default function App() {
     <div className="flex h-full flex-col bg-background">
       <div className="pointer-events-none fixed left-2 top-1.5 z-10 font-mono text-[10px] text-white/50">
         {status.fps} FPS · {status.count.toLocaleString('de-DE')}
-        {pr && ` · ${pr.key === 'NONE' ? 'Luft' : pr.key} ${pr.temp.toFixed(0)} °C · ${pr.density < 10 ? pr.density.toFixed(2) : pr.density.toFixed(0)} kg/m³ · P ${pr.pressure.toFixed(1)}`}
+        {pr && ` · ${pr.key === 'NONE' ? 'Luft' : pr.key} ${pr.temp.toFixed(0)} °C · ${pr.density < 10 ? pr.density.toFixed(2) : pr.density.toFixed(0)} kg/m³ · P ${pr.pressure.toFixed(1)}${pr.info ? ` · ${pr.info}` : ''}`}
         {paused && ' · PAUSE'}
       </div>
       <SimCanvas controls={controls} onStatus={setStatus} onSize={bumpSize} />

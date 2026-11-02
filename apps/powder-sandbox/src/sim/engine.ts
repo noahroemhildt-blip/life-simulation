@@ -25,6 +25,15 @@ const PH = E.map((e) => (e.state === 'gas' ? 2 : e.state === 'liquid' ? 1 : 0));
 const SUBID = E.map((e) => ID[e.sub ?? e.key]);
 const FRZN = ID.FRZN, MELT = ID.MELT, VAPR = ID.VAPR, SPRK = ID.SPRK, PWDR = ID.PWDR, DSTG = ID.DSTG;
 const GENERIC = [FRZN, MELT, VAPR];
+const CLNE = ID.CLNE, PIPE = ID.PIPE, SWCH = ID.SWCH, PSCN = ID.PSCN, NSCN = ID.NSCN, INST = ID.INST, TSNS = ID.TSNS, PSNS = ID.PSNS, LSNS = ID.LSNS;
+const V_BAT = 100; // Batteriespannung
+/** Spezifischer Widerstand relativ zu Silber (≈ ρ / 1,6·10⁻⁸ Ω·m) */
+const RES_KEY: Record<string, number> = {
+  SLVR: 1, WIRE: 1.06, GOLD: 1.5, ALUM: 1.7, MGNS: 2.8, SODM: 3, ZINC: 3.7, TUNG: 3.4, CADM: 4.6, LITH: 5.8, METL: 6.1, TIN: 7, BRNZ: 9,
+  STEL: 10, LEAD: 13, TITN: 26, MERC: 60, NICR: 69, GRPH: 300, SILI: 40, PSCN: 20, NSCN: 20, SWCH: 4,
+};
+const RES = new Float32Array(E.length).fill(8);
+E.forEach((e, i) => { if (RES_KEY[e.key] !== undefined) RES[i] = RES_KEY[e.key]; });
 const NEUT = ID.NEUT, PROT = ID.PROT, ELEC = ID.ELEC, PHOT = ID.PHOT;
 const TRANSPARENT = new Set([ID.GLAS, ID.WATR, ID.ICE, ID.SLTW, ID.HEVW]);
 /** Energieskalierung: Kernspaltung setzt ~1,7·10⁷-mal mehr Energie pro kg frei als TNT (≈80 TJ/kg vs. 4,6 MJ/kg).
@@ -116,6 +125,10 @@ export class Sim {
   en = 0; et = new Uint8Array(EMAX); ex = new Float32Array(EMAX); ey = new Float32Array(EMAX);
   evx = new Float32Array(EMAX); evy = new Float32Array(EMAX); elife = new Int16Array(EMAX);
   count = 0;
+  /** Elektronik: Spannung des Funkens, Sensor-Schwellwert, Rohrinhalt/-verbindung, E-Wand-Overlay */
+  volt: Float32Array; thr: Float32Array; pc: Uint8Array; pcc: Uint8Array; pct: Float32Array;
+  pnext: Int32Array; pprev: Uint8Array; ew: Uint8Array; ewOpen: Int16Array; ewList: number[] = [];
+  lastPipe = -1;
 
   constructor(w: number, h: number) {
     this.w = w; this.h = h;
@@ -123,6 +136,8 @@ export class Sim {
     this.type = new Uint8Array(n); this.ctype = new Uint8Array(n); this.shade = new Uint8Array(n);
     this.temp = new Float32Array(n).fill(AMBIENT); this.life = new Int16Array(n); this.moved = new Uint32Array(n);
     this.pvx = new Float32Array(n); this.pvy = new Float32Array(n);
+    this.volt = new Float32Array(n); this.thr = new Float32Array(n); this.pc = new Uint8Array(n); this.pcc = new Uint8Array(n); this.pct = new Float32Array(n);
+    this.pnext = new Int32Array(n).fill(-1); this.pprev = new Uint8Array(n); this.ew = new Uint8Array(n); this.ewOpen = new Int16Array(n);
     this.cw = Math.ceil(w / CELL); this.ch = Math.ceil(h / CELL);
     const cn = this.cw * this.ch;
     this.pres = new Float32Array(cn); this.vx = new Float32Array(cn); this.vy = new Float32Array(cn);
@@ -141,6 +156,7 @@ export class Sim {
   clearAll() {
     this.type.fill(0); this.life.fill(0); this.temp.fill(AMBIENT); this.pvx.fill(0); this.pvy.fill(0);
     this.en = 0; this.pres.fill(0); this.vx.fill(0); this.vy.fill(0); this.hv.fill(AMBIENT); this.block.fill(0); this.glow.fill(0);
+    this.pc.fill(0); this.pnext.fill(-1); this.pprev.fill(0); this.ew.fill(0); this.ewOpen.fill(0); this.ewList = [];
   }
 
   /** Bilinear interpolierter Wert eines Luftfelds an Pixelposition – weiche statt blockiger Übergänge */
@@ -188,6 +204,8 @@ export class Sim {
     this.life[i] = e.life ? Math.round(e.life * (0.6 + rnd() * 0.8)) : 0;
     this.ctype[i] = 0;
     this.pvx[i] = 0; this.pvy[i] = 0;
+    this.thr[i] = t === TSNS ? 100 : t === PSNS ? 2 : 0;
+    if (t !== PIPE) { this.pnext[i] = -1; this.pprev[i] = 0; this.pc[i] = 0; }
     // Neue Teilchen erhalten eine feste Musterung; bei Umwandlung (Bruch, Schmelzen) bleibt die Farbvariation erhalten
     if (fresh) this.shade[i] = pattern(e.key, i % this.w, (i / this.w) | 0);
   }
@@ -350,6 +368,7 @@ export class Sim {
 
   /** Darf Teilchen a in Zelle b? Konsistente Dichte-Regel: schwer sinkt, leicht steigt. */
   canMove(a: number, b: number, dir: number) {
+    if (this.ew[b] && !this.ewOpen[b]) return false;
     const tb = this.type[b];
     const sa = STATE[this.type[a]];
     let sb = S_GAS;
@@ -484,11 +503,13 @@ export class Sim {
         actNext[k] = 1;
         if (STATE[t] === S_SOLID) solidCnt[this.cell(x, y)]++;
         if (t === ID.WALL) { this.blockNext[this.cell(x, y)] = 1; continue; }
+        if (t === CLNE || t === PIPE) { this.blockNext[this.cell(x, y)] = 1; if (t === CLNE) this.cloneStep(i, x, y); else this.pipeStep(i, x, y); continue; }
         if (this.moved[i] === this.frame) continue;
         this.update(i, x, y, t);
       }
     }
     this.updateEnergy();
+    this.ewStep();
     this.count = count + this.en;
     // Feststoffe sind für Luft/Druck undurchlässig: überwiegend feste Luftzellen werden gesperrt
     const half = (CELL * CELL) >> 1;
@@ -598,10 +619,11 @@ export class Sim {
     const { type, temp, life } = this;
 
     if (t === SPRK) {
-      if (--life[i] <= 0) { type[i] = this.ctype[i] || ID.METL; this.ctype[i] = 0; life[i] = 6; }
+      if (--life[i] <= 0) { type[i] = this.ctype[i] || ID.METL; this.ctype[i] = type[i] === SWCH ? 1 : 0; life[i] = 6; this.volt[i] = 0; }
       else this.spark(i, x, y);
       return;
     }
+    if (t === INST || t === TSNS || t === PSNS || t === LSNS) { this.logicStep(i, x, y, t); return; }
     const e = E[t];
     const S = E[this.sub(i)];
     // Radioaktiver Zerfall: spontane Neutronenemission + Zerfallswärme
@@ -812,6 +834,10 @@ export class Sim {
       const nx = Math.floor(fx), ny = Math.floor(fy);
       if (nx < 0 || ny < 0 || nx >= w || ny >= h) return false;
       const j = ny * w + nx, tj = type[j];
+      if (this.ew[j] && !this.ewOpen[j]) return false;
+      if (tj === CLNE) { if (!this.ctype[j]) { this.ctype[j] = t; this.thr[j] = AMBIENT; } return false; }
+      if (tj === PIPE) return false;
+      if (tj === LSNS && t === PHOT) { this.ctype[j] = 1; return false; }
       if (!tj || STATE[tj] === S_GAS) {
         if (t === NEUT && tj === ID.HYDR && rnd() < 0.03) { this.change(j, 'DEUT'); return false; }
         if (t === PROT && tj) { vx *= 0.97; vy *= 0.97; temp[j] += 3; }
@@ -821,7 +847,7 @@ export class Sim {
       if (t === ELEC) {
         const ej = E[this.sub(j)];
         const semi = ej.semiconductor !== undefined && temp[j] > ej.semiconductor;
-        if (ej.conductor || semi) { if (tj !== SPRK && this.life[j] === 0 && rnd() < 0.3) this.sparkAt(j); continue; }
+        if (ej.conductor || semi) { if (tj !== SPRK && this.life[j] === 0 && rnd() < 0.3) this.sparkAt(j, 40); continue; }
         temp[j] += sp * 10; return false; // Isolator stoppt Elektron
       }
       if (t === PHOT) {
@@ -866,7 +892,7 @@ export class Sim {
         if (tn === ID.WATR && rnd() < 0.05) { this.change(n, 'SLTW'); type[i] = 0; return true; }
         return false;
       case ID.ACID:
-        if (tn !== ID.ACID && tn !== ID.WALL && tn !== ID.GLAS && STATE[tn] !== S_GAS && rnd() < 0.08) {
+        if (tn !== ID.ACID && tn !== ID.WALL && tn !== ID.GLAS && tn !== CLNE && tn !== PIPE && STATE[tn] !== S_GAS && rnd() < 0.08) {
           type[n] = 0; temp[i] += 15;
           if (rnd() < 0.3) { type[i] = 0; return true; }
         }
@@ -901,33 +927,163 @@ export class Sim {
         if ((tn === ID.WATR || tn === ID.SLTW) && rnd() < 0.02) { type[n] = 0; this.change(i, 'CNCR'); temp[i] += 15; return true; } // Hydratation
         return false;
       case ID.BTRY:
-        if (E[tn].conductor && this.life[n] === 0) this.sparkAt(n);
+        if (E[tn].conductor && this.life[n] === 0) this.sparkAt(n, V_BAT);
         return false;
     }
     return false;
   }
 
-  sparkAt(j: number) {
-    this.ctype[j] = this.type[j];
+  /** Funke mit Spannung v: Joule-Wärme I²R, schmale Leiter (wenige Nachbarn) heizen stärker */
+  sparkAt(j: number, v = V_BAT) {
+    const sid = this.type[j];
+    this.ctype[j] = sid;
     this.type[j] = SPRK;
     this.life[j] = 4;
-    this.temp[j] += 2 + (E[this.ctype[j]].heater ?? 0);
+    this.volt[j] = v;
+    const x = j % this.w, y = (j / this.w) | 0;
+    let nb = 0;
+    if (x > 0 && E[this.sub(j - 1)].conductor) nb++;
+    if (x < this.w - 1 && E[this.sub(j + 1)].conductor) nb++;
+    if (y > 0 && E[this.sub(j - this.w)].conductor) nb++;
+    if (y < this.h - 1 && E[this.sub(j + this.w)].conductor) nb++;
+    const I = v / V_BAT;
+    this.temp[j] += 0.5 * RES[sid] * I * I * (4 / (1 + nb)) + (E[sid].heater ?? 0) * 0.3;
     this.moved[j] = this.frame;
   }
 
   spark(i: number, x: number, y: number) {
+    const src = this.ctype[i], v = this.volt[i];
     for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) {
       const nx = x + dx, ny = y + dy;
       if (nx < 0 || ny < 0 || nx >= this.w || ny >= this.h) continue;
       const j = ny * this.w + nx;
+      if (this.ew[j]) this.ewOpen[j] = 60;
       const tj = this.type[j];
       if (!tj || tj === SPRK) continue;
+      if (tj === CLNE) { this.life[j] = 30; continue; }
+      if (tj === SWCH) {
+        if (src === PSCN) this.ctype[j] = 1;
+        else if (src === NSCN) this.ctype[j] = 0;
+        else if (this.ctype[j] === 1 && this.life[j] === 0) { const nv = v - RES[SWCH] * 0.05; if (nv > 1) this.sparkAt(j, nv); }
+        continue;
+      }
+      if (tj === INST) { if (src !== NSCN) this.life[j] = 10; continue; }
+      if (src === NSCN && tj === PSCN) continue; // Diode: kein Rückfluss N → P
       const ej = E[tj];
       if (tj === ID.NEON) { this.life[j] = 12; continue; }
       const semi = ej.semiconductor !== undefined && this.temp[j] > ej.semiconductor;
-      if ((ej.conductor || semi) && this.life[j] === 0) this.sparkAt(j);
-      else if (E[this.sub(j)].flammable) this.ignite(j, nx, ny);
+      if ((ej.conductor || semi) && this.life[j] === 0) {
+        const nv = v - RES[tj] * 0.05; // Spannungsabfall je Pixel nach Materialwiderstand
+        if (nv > 1) this.sparkAt(j, nv);
+      } else if (E[this.sub(j)].flammable) this.ignite(j, nx, ny);
     }
+  }
+
+  /** Funken in alle angrenzenden Leiter (optional nur ein bestimmter Typ) */
+  emitSpark(x: number, y: number, only = 0) {
+    for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) {
+      const nx = x + dx, ny = y + dy;
+      if ((!dx && !dy) || nx < 0 || ny < 0 || nx >= this.w || ny >= this.h) continue;
+      const j = ny * this.w + nx, tj = this.type[j];
+      if (only && tj !== only) continue;
+      if (tj && E[tj].conductor && this.life[j] === 0) this.sparkAt(j, V_BAT);
+    }
+  }
+
+  logicStep(i: number, x: number, y: number, t: number) {
+    const { life, temp, type } = this;
+    if (life[i] > 0) { life[i]--; if (t !== INST) return; }
+    if (t === INST) { if (life[i] === 0 && this.frame % 8 === 0) this.emitSpark(x, y, NSCN); return; }
+    let hit = false;
+    if (t === LSNS) { hit = this.ctype[i] === 1; this.ctype[i] = 0; }
+    if (t === PSNS) hit = this.pres[this.cell(x, y)] > this.thr[i];
+    for (let dy = -1; dy <= 1 && !hit; dy++) for (let dx = -1; dx <= 1 && !hit; dx++) {
+      const nx = x + dx, ny = y + dy;
+      if (nx < 0 || ny < 0 || nx >= this.w || ny >= this.h) continue;
+      const j = ny * this.w + nx, tj = type[j];
+      if (!tj || tj === t) continue;
+      if (t === TSNS && temp[j] > this.thr[i]) hit = true;
+      if (t === LSNS && (tj === ID.FIRE || ((tj === ID.LAVA || tj === MELT) && temp[j] > 900))) hit = true;
+    }
+    if (hit) { this.emitSpark(x, y); life[i] = 10; }
+  }
+
+  /** Klonblock: übernimmt den ersten berührenden Stoff und erzeugt ihn endlos */
+  cloneStep(i: number, x: number, y: number) {
+    if (this.life[i] > 0) { this.life[i]--; return; }
+    const j = this.randNeighbor(x, y);
+    if (j < 0) return;
+    const tj = this.type[j], ct = this.ctype[i];
+    if (!ct) {
+      if (tj && tj !== CLNE && tj !== PIPE && tj !== ID.WALL && tj !== SPRK && !E[tj].tool) {
+        const gen = tj === FRZN || tj === MELT || tj === VAPR || tj === PWDR || tj === DSTG;
+        this.ctype[i] = gen ? this.sub(j) : tj; this.thr[i] = this.temp[j];
+      }
+      return;
+    }
+    if (tj || (this.ew[j] && !this.ewOpen[j])) return;
+    if (STATE[ct] === S_ENERGY) { if (rnd() < 0.15) this.place(j, ct); return; }
+    this.place(j, ct, this.thr[i]);
+    this.moved[j] = this.frame;
+  }
+
+  /** Rohr: Inhalt wandert je Bild ein Pixel in Zeichenrichtung; Anfang saugt an, Ende gibt aus */
+  pipeStep(i: number, x: number, y: number) {
+    const { pc, pnext, type, w, h } = this;
+    if (pc[i]) {
+      const n = pnext[i];
+      if (n >= 0) {
+        if (type[n] === PIPE && !pc[n] && this.moved[n] !== this.frame) {
+          pc[n] = pc[i]; this.pcc[n] = this.pcc[i]; this.pct[n] = this.pct[i]; pc[i] = 0; this.moved[n] = this.frame;
+        }
+        return;
+      }
+      for (let k = 0; k < 8; k++) {
+        const j = this.randNeighbor(x, y);
+        if (j < 0 || type[j] || (this.ew[j] && !this.ewOpen[j])) continue;
+        this.place(j, pc[i], this.pct[i]); this.ctype[j] = this.pcc[i]; this.moved[j] = this.frame; pc[i] = 0;
+        return;
+      }
+      return;
+    }
+    if (this.pprev[i] || this.moved[i] === this.frame) return;
+    for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) {
+      const nx = x + dx, ny = y + dy;
+      if ((!dx && !dy) || nx < 0 || ny < 0 || nx >= w || ny >= h) continue;
+      const j = ny * w + nx, tj = type[j], st = STATE[tj];
+      if (!tj || (st !== S_POWDER && st !== S_LIQUID && st !== S_GAS) || this.moved[j] === this.frame) continue;
+      pc[i] = tj; this.pcc[i] = this.ctype[j]; this.pct[i] = this.temp[j]; type[j] = 0; this.moved[i] = this.frame;
+      return;
+    }
+  }
+
+  ewStep() {
+    let alive = 0;
+    for (let k = 0; k < this.ewList.length; k++) {
+      const i = this.ewList[k];
+      if (!this.ew[i]) continue;
+      this.ewList[alive++] = i;
+      if (this.ewOpen[i] > 0) this.ewOpen[i]--;
+      else this.blockNext[this.cell(i % this.w, (i / this.w) | 0)] = 1;
+    }
+    this.ewList.length = alive;
+  }
+
+  linkPipe(i: number) {
+    const x = i % this.w, y = (i / this.w) | 0, lp = this.lastPipe;
+    const adj = (a: number) => Math.abs(a % this.w - x) <= 1 && Math.abs(((a / this.w) | 0) - y) <= 1;
+    let from = -1;
+    if (lp >= 0 && lp !== i && this.type[lp] === PIPE && this.pnext[lp] < 0 && adj(lp)) from = lp;
+    else if (lp < 0) {
+      for (let dy = -1; dy <= 1 && from < 0; dy++) for (let dx = -1; dx <= 1; dx++) {
+        const nx = x + dx, ny = y + dy;
+        if ((!dx && !dy) || nx < 0 || ny < 0 || nx >= this.w || ny >= this.h) continue;
+        const j = ny * this.w + nx;
+        if (this.type[j] === PIPE && this.pnext[j] < 0) { from = j; break; }
+      }
+    }
+    if (from >= 0 && this.pnext[i] !== from) { this.pnext[from] = i; this.pprev[i] = 1; }
+    this.lastPipe = i;
   }
 
   move(i: number, x: number, y: number, st: number, t: number) {
@@ -974,6 +1130,7 @@ export class Sim {
 
   paint(cx: number, cy: number, r: number, key: string, wind?: { dx: number; dy: number }) {
     const t = ID[key];
+    if (key === 'PIPE') r = 0;
     for (let dy = -r; dy <= r; dy++) for (let dx = -r; dx <= r; dx++) {
       if (dx * dx + dy * dy > r * r + r * 0.6) continue;
       const x = cx + dx, y = cy + dy;
@@ -981,11 +1138,13 @@ export class Sim {
       const i = y * this.w + x;
       const cur = this.type[i];
       switch (key) {
-        case 'ERAS': this.type[i] = 0; break;
-        case 'HEAT': if (cur && cur !== ID.WALL) this.temp[i] = Math.min(9000, this.temp[i] + 25); else if (!cur) this.hv[this.cell(x, y)] += 2; break;
-        case 'COOL': if (cur && cur !== ID.WALL) this.temp[i] = Math.max(-273, this.temp[i] - 25); else if (!cur) this.hv[this.cell(x, y)] -= 2; break;
+        case 'ERAS': this.type[i] = 0; this.ew[i] = 0; this.pc[i] = 0; this.pnext[i] = -1; this.pprev[i] = 0; break;
+        case 'EWAL': if (!this.ew[i]) { this.ew[i] = 1; this.ewOpen[i] = 0; this.ewList.push(i); } break;
+        case 'PIPE': if (!cur) { this.place(i, PIPE); this.linkPipe(i); } else if (cur === PIPE && this.lastPipe !== i) { if (this.lastPipe >= 0) this.linkPipe(i); else this.lastPipe = i; } break;
+        case 'HEAT': if (cur === TSNS || cur === PSNS) this.thr[i] += cur === TSNS ? 2 : 0.05; else if (cur && cur !== ID.WALL) this.temp[i] = Math.min(9000, this.temp[i] + 25); else if (!cur) this.hv[this.cell(x, y)] += 2; break;
+        case 'COOL': if (cur === TSNS || cur === PSNS) this.thr[i] -= cur === TSNS ? 2 : 0.05; else if (cur && cur !== ID.WALL) this.temp[i] = Math.max(-273, this.temp[i] - 25); else if (!cur) this.hv[this.cell(x, y)] -= 2; break;
         case 'WIND': if (wind) { const f = 1 - Math.sqrt(dx * dx + dy * dy) / (r + 1); const c = this.cell(x, y); const k = 0.04 * f / (CELL * CELL) * 4; this.vx[c] = Math.max(-MAX_P, Math.min(MAX_P, this.vx[c] + wind.dx * k)); this.vy[c] = Math.max(-MAX_P, Math.min(MAX_P, this.vy[c] + wind.dy * k)); this.pres[c] += (Math.abs(wind.dx) + Math.abs(wind.dy)) * k * 0.05; } break;
-        case 'SPRK': if (cur && E[cur].conductor && this.life[i] === 0) this.sparkAt(i); break;
+        case 'SPRK': if (this.ew[i]) this.ewOpen[i] = 60; if (cur === CLNE) this.life[i] = 30; else if (cur && E[cur].conductor && this.life[i] === 0) this.sparkAt(i, V_BAT); break;
         default:
           if (!cur && (r < 2 || rnd() < 0.6 || STATE[t] === S_SOLID)) this.place(i, t);
       }
@@ -1121,6 +1280,10 @@ export class Sim {
         else if (st === S_ENERGY) { cr = base[0]; cg = base[1]; cb = base[2]; }
         else if (t === ID.NEON && life[i] > 0) { cr = 255; cg = 80; cb = 60; }
         else if (E[t].conductor && life[i] > 0) { cr += 40; cg += 40; }
+        else if (t === SWCH && this.ctype[i] === 1) { cr = 150; cg = 230; cb = 90; }
+        else if (t === PIPE && this.pc[i]) { const pt = this.pc[i], g2 = pt === FRZN || pt === MELT || pt === VAPR || pt === PWDR || pt === DSTG; const pcol = variant(g2 ? this.pcc[i] : pt, shade[i]); cr = pcol[0] * 0.8 + 15; cg = pcol[1] * 0.8 + 15; cb = pcol[2] * 0.8 + 15; }
+        else if (t === CLNE && this.ctype[i]) { const cc = E[this.ctype[i]].color; cr = cr * 0.75 + cc[0] * 0.25; cg = cg * 0.75 + cc[1] * 0.25; cb = cb * 0.75 + cc[2] * 0.25; }
+        else if ((t === TSNS || t === PSNS || t === LSNS) && life[i] > 0) { cr += 50; cg += 50; cb += 30; }
         const tt = temp[i];
         if (t === ID.LAVA || t === MELT) {
           // Lava: Farbe und Helligkeit folgen der Temperatur (Schwarzkörper), erkaltend dunkelrot mit Kruste
@@ -1156,6 +1319,10 @@ export class Sim {
         const k = Math.min(1, lp / 1.2); // kleiner Druck → dunkel
         r = r * 0.35 * (1 - k) + pc[0] * k; g = g * 0.35 * (1 - k) + pc[1] * k; b = b * 0.35 * (1 - k) + pc[2] * k;
       }
+      if (this.ew[i] && view !== 'heat') {
+        const a = this.ewOpen[i] > 0 ? 0.18 : ((x + y) % 4 === 0 ? 0.95 : 0.8);
+        r += (120 - r) * a; g += (130 - g) * a; b += (165 - b) * a;
+      }
       data[o] = r; data[o + 1] = g; data[o + 2] = b; data[o + 3] = 255;
     }
     // Strahlungsteilchen über allem zeichnen (fliegen sichtbar durch Materie)
@@ -1174,6 +1341,11 @@ export class Sim {
       const a = y * this.w + x, b = y * o.w + x;
       this.type[a] = o.type[b]; this.ctype[a] = o.ctype[b]; this.shade[a] = o.shade[b]; this.temp[a] = o.temp[b];
       this.life[a] = o.life[b]; this.pvx[a] = o.pvx[b]; this.pvy[a] = o.pvy[b];
+      this.volt[a] = o.volt[b]; this.thr[a] = o.thr[b]; this.pc[a] = o.pc[b]; this.pcc[a] = o.pcc[b]; this.pct[a] = o.pct[b];
+      this.pprev[a] = o.pprev[b]; this.ew[a] = o.ew[b]; this.ewOpen[a] = o.ewOpen[b];
+      if (o.ew[b]) this.ewList.push(a);
+      const pn = o.pnext[b];
+      if (pn >= 0) { const px = pn % o.w, py = (pn / o.w) | 0; this.pnext[a] = px < this.w && py < this.h ? py * this.w + px : -1; }
     }
     const cw = Math.min(this.cw, o.cw), ch = Math.min(this.ch, o.ch);
     for (let y = 0; y < ch; y++) for (let x = 0; x < cw; x++) {
@@ -1204,7 +1376,16 @@ export class Sim {
     if (t === PWDR) key = `${E[this.ctype[i]].key} (Pulver)`;
     else if (t === FRZN || t === MELT || t === VAPR) key = `${E[this.ctype[i]].key} (${PHASE_LABEL[PH[t]]})`;
     else if (t === SPRK) key = E[this.ctype[i]].key;
-    return { key, temp: t ? this.temp[i] : this.hv[c], pressure: this.sample(this.pres, x, y), density: this.dens(i) };
+    let info = '';
+    if (t === SPRK) info = `U ${this.volt[i].toFixed(0)} V · ρ ${RES[this.ctype[i]]}× Ag`;
+    else if (t && E[t].conductor) info = `ρ ${RES[t]}× Ag`;
+    else if (t === TSNS) info = `Schwelle ${this.thr[i].toFixed(0)} °C`;
+    else if (t === PSNS) info = `Schwelle ${this.thr[i].toFixed(2)} bar`;
+    else if (t === SWCH) info = this.ctype[i] ? 'an' : 'aus';
+    else if (t === CLNE) info = this.ctype[i] ? `klont ${E[this.ctype[i]].name}` : 'leer';
+    else if (t === PIPE && this.pc[i]) info = `enthält ${E[this.pc[i]].name}`;
+    if (this.ew[i]) info = (info ? info + ' · ' : '') + (this.ewOpen[i] ? 'E-Wand offen' : 'E-Wand zu');
+    return { key, temp: t ? this.temp[i] : this.hv[c], pressure: this.sample(this.pres, x, y), density: this.dens(i), info };
   }
 }
 
