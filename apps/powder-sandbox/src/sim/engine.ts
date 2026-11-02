@@ -8,8 +8,8 @@ const AIR_RHO = 1.204; // kg/m³ bei 20 °C
 const AIR_TSTEPP = 0.3;
 const AIR_TSTEPV = 0.4;
 const AIR_VADV = 0.3;
-const AIR_VLOSS = 0.9995;
-const AIR_PLOSS = 0.998; // Druck gleicht sich mit der Zeit aus
+const AIR_VLOSS = 0.996;
+const AIR_PLOSS = 0.985; // Druck gleicht sich schnell aus – kein langes Nachlaufen
 const MIN_P = -1;
 const MAX_P = 4096; // hoch skaliert: Kernreaktionen ≫ Chemie ≫ bewegte Materie
 const CHUNK = 16;
@@ -63,10 +63,10 @@ const OVERRIDE: Record<string, Partial<Phys>> = {
 };
 /** Luftwiderstand je Stoff (Multiplikator auf die dichteabhängige Kopplung): Form & Korngröße */
 const AIRDRAG: Record<string, number> = {
-  DUST: 3, ASH: 3, SNOW: 2.8, DSTG: 3, PWDR: 1.6, GYPS: 1.8, CMNT: 1.8, CLAY: 1.4, SAND: 1.1, SALT: 1, SULF: 1.3, PHOS: 1.3,
-  GUNP: 1.2, MGNS: 1.2, THRM: 0.9, GRVL: 0.35, BORN: 1, POLO: 0.6, NWAS: 0.6,
-  WATR: 1, SLTW: 1, HEVW: 1, ETHA: 1.1, BENZ: 1.2, ACET: 1.2, OIL: 0.8, ACID: 0.8, CAUS: 0.9, NITR: 0.7, NAPM: 0.4,
-  GLYC: 0.4, HONY: 0.25, HOIL: 0.3, TAR: 0.15, LAVA: 0.25, MELT: 0.3, MERC: 0.5, LN2: 1.2, LOXY: 1.2,
+  DUST: 4, ASH: 4, SNOW: 3.5, DSTG: 4, PWDR: 2, GYPS: 2.2, CMNT: 2.2, CLAY: 1.8, SAND: 1.4, SALT: 1.3, SULF: 1.6, PHOS: 1.6,
+  GUNP: 1.5, MGNS: 1.4, THRM: 1.1, GRVL: 0.6, BORN: 1.3, POLO: 0.8, NWAS: 0.8,
+  WATR: 1.3, SLTW: 1.3, HEVW: 1.2, ETHA: 1.4, BENZ: 1.5, ACET: 1.5, OIL: 1.1, ACID: 1.1, CAUS: 1.1, NITR: 1, NAPM: 0.7,
+  GLYC: 0.7, HONY: 0.5, HOIL: 0.6, TAR: 0.4, LAVA: 0.5, MELT: 0.6, MERC: 0.8, LN2: 1.5, LOXY: 1.5,
 };
 const PHYS: Phys[] = E.map((e, i) => ({ ...BASE[STATE[i]], ...OVERRIDE[e.key] }));
 
@@ -262,7 +262,7 @@ export class Sim {
     const gx = this.sample(this.pres, x0 - CELL, y0) - this.sample(this.pres, x0 + CELL, y0);
     const gy = this.sample(this.pres, x0, y0 - CELL) - this.sample(this.pres, x0, y0 + CELL);
     let n = 0;
-    while (stack.length && n < 4000) {
+    while (stack.length && n < 60000) {
       const j = stack.pop()!; n++;
       const T = this.temp[j];
       if (br && !pulverize) this.change(j, br.to);
@@ -435,7 +435,7 @@ export class Sim {
         dy = dy * (1 - AIR_VADV) + AIR_VADV * (wa * vy[a] + wb * vy[b] + wd * vy[d] + we * vy[e]);
         dh = dh * (1 - AIR_VADV) + AIR_VADV * (wa * hv[a] + wb * hv[b] + wd * hv[d] + we * hv[e]);
         // Druck wird mit der Strömung mitgetragen: starke Wellen laufen schneller (amplitudenabhängig)
-        dp = dp * (1 - AIR_VADV) + AIR_VADV * (wa * pv[a] + wb * pv[b] + wd * pv[d] + we * pv[e]);
+        dp = dp * (1 - AIR_VADV * 0.4) + AIR_VADV * 0.4 * (wa * pv[a] + wb * pv[b] + wd * pv[d] + we * pv[e]);
       }
       if (x > 1 && x < cw - 2 && y > 1 && y < ch - 2) {
         const dwx = (Math.abs(this.vort(c + 1)) - Math.abs(this.vort(c - 1))) * 0.5;
@@ -680,7 +680,7 @@ export class Sim {
     const ax = this.sample(this.vx, x, y), ay = this.sample(this.vy, x, y);
     // Luftwiderstand: jedes Teilchen wird zur Windrichtung seiner Luftzelle gezogen – leichte Stoffe stark, schwere kaum
     const dn = this.dens(i);
-    const couple = st === S_GAS ? 0.4 : Math.min(0.75, (ph.adv * 26 / Math.sqrt(dn)) * (AIRDRAG[E[t].key] ?? 1));
+    const couple = st === S_GAS ? 0.45 : Math.max(0.08, Math.min(0.8, (ph.adv * 30 / Math.sqrt(dn)) * (AIRDRAG[E[t].key] ?? 1)));
     let pvx = this.pvx[i] * ph.loss + (ax * 1.5 - this.pvx[i]) * couple;
     let pvy = this.pvy[i] * ph.loss + (ay * 1.5 - this.pvy[i]) * couple + ph.grav;
     if (st === S_POWDER || st === S_LIQUID) {
@@ -690,7 +690,16 @@ export class Sim {
       const k = 900 / dn;
       pvx += gx * k; pvy += gy * k;
     }
-    pvx = Math.max(-10, Math.min(10, pvx)); pvy = Math.max(-10, Math.min(10, pvy));
+    // Höchstgeschwindigkeit (Endgeschwindigkeit) je Zustand
+    const vmax = st === S_GAS ? 6 : 9, vm = Math.hypot(pvx, pvy);
+    if (vm > vmax) { pvx *= vmax / vm; pvy *= vmax / vm; }
+    // Wind bewegt immer: lokale Luftströmung versetzt das Teilchen, auch wenn sein Impuls klein ist
+    const wv = Math.hypot(ax, ay);
+    if (wv > 0.15 && rnd() < Math.min(0.9, wv * couple * 3)) {
+      const mx = Math.abs(ax) > Math.abs(ay) || rnd() < Math.abs(ax) / (wv + 1e-6) ? Math.sign(ax) : 0;
+      const my = mx === 0 ? Math.sign(ay) : 0;
+      if (this.tryMove(i, x, y, mx, my) >= 0) { this.pvx[i] = pvx; this.pvy[i] = pvy; return; }
+    }
     this.pvx[i] = pvx; this.pvy[i] = pvy;
     this.vx[c] = this.vx[c] * ph.airLoss + ph.drag * pvx;
     this.vy[c] = this.vy[c] * ph.airLoss + ph.drag * pvy;
@@ -737,10 +746,20 @@ export class Sim {
       // Bewegte Materie verdrängt Luft → Staudruck vorne, Sog hinten, Luft wird mitgerissen (Verwirbelung)
       if (len > 0.5) {
         const c = this.cell(nx, ny), m = this.dens(cur) * len;
-        if (this.pres[c] < 1) this.pres[c] += m * 0.00005; // Fallen erzeugt höchstens ~1 bar – Explosionen liegen weit darüber
+        if (this.pres[c] < 0.5) this.pres[c] += m * 0.00003; // Fallen erzeugt nur wenig Staudruck
         const cb = this.cell(Math.max(0, Math.min(this.w - 1, Math.round(nx - sx * CELL))), Math.max(0, Math.min(this.h - 1, Math.round(ny - sy * CELL))));
-        if (cb !== c) this.pres[cb] = Math.max(-0.3, this.pres[cb] - m * 0.00002);
-        this.vx[c] += sx * m * 0.00003; this.vy[c] += sy * m * 0.00003;
+        if (cb !== c) this.pres[cb] = Math.max(-0.2, this.pres[cb] - m * 0.00001);
+        // Mitreißen der Luft + Gegenströmung an den Flanken → Wirbelpaare neben der fallenden Säule
+        const e = m * 0.00006;
+        this.vx[c] += sx * e; this.vy[c] += sy * e;
+        const px = Math.round(nx - sy * CELL), py = Math.round(ny + sx * CELL), qx = Math.round(nx + sy * CELL), qy = Math.round(ny - sx * CELL);
+        const side = (xx: number, yy: number, k: number) => {
+          if (xx < 0 || yy < 0 || xx >= this.w || yy >= this.h) return;
+          const cs = this.cell(xx, yy); if (this.block[cs]) return;
+          this.vx[cs] -= sx * e * k; this.vy[cs] -= sy * e * k;
+          this.vx[cs] += (xx - nx) / CELL * e * 0.3 * (rnd() - 0.3); this.vy[cs] += (yy - ny) / CELL * e * 0.3 * (rnd() - 0.3);
+        };
+        side(px, py, 0.45); side(qx, qy, 0.45);
       }
     }
     return moved;
