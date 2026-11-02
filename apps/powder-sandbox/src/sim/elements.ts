@@ -56,14 +56,14 @@ export interface ElementDef {
 }
 
 export const CATEGORIES: { id: Category; label: string }[] = [
-  { id: 'powder', label: 'Pulver' },
-  { id: 'liquid', label: 'Flüssigkeiten' },
-  { id: 'gas', label: 'Gase' },
-  { id: 'solid', label: 'Feststoffe' },
-  { id: 'explosive', label: 'Explosiv' },
-  { id: 'electronic', label: 'Elektronik' },
-  { id: 'nuclear', label: 'Nuklear' },
-  { id: 'tools', label: 'Werkzeuge' },
+  { id: 'powder', label: 'Powder' },
+  { id: 'liquid', label: 'Liquid' },
+  { id: 'gas', label: 'Gas' },
+  { id: 'solid', label: 'Solid' },
+  { id: 'explosive', label: 'Explosive' },
+  { id: 'electronic', label: 'Electronic' },
+  { id: 'nuclear', label: 'Nuclear' },
+  { id: 'tools', label: 'Tools' },
 ];
 
 export const ELEMENTS: ElementDef[] = [
