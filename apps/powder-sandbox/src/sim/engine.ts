@@ -86,7 +86,7 @@ const KERNEL = (() => {
 })();
 
 export type View = 'normal' | 'heat' | 'pressure';
-const PHASE_LABEL = ['fest', 'flüssig', 'gas'];
+const PHASE_LABEL = ['solid', 'liquid', 'gas'];
 
 // Thermodynamik: Dampfdruckkurven (Clausius-Clapeyron), kritischer Punkt, Volumenfaktor flüssig→gas
 const R_GAS = 8.314e-3; // kJ/(mol·K)
@@ -1379,12 +1379,12 @@ export class Sim {
     let info = '';
     if (t === SPRK) info = `U ${this.volt[i].toFixed(0)} V · ρ ${RES[this.ctype[i]]}× Ag`;
     else if (t && E[t].conductor) info = `ρ ${RES[t]}× Ag`;
-    else if (t === TSNS) info = `Schwelle ${this.thr[i].toFixed(0)} °C`;
-    else if (t === PSNS) info = `Schwelle ${this.thr[i].toFixed(2)} bar`;
-    else if (t === SWCH) info = this.ctype[i] ? 'an' : 'aus';
-    else if (t === CLNE) info = this.ctype[i] ? `klont ${E[this.ctype[i]].name}` : 'leer';
-    else if (t === PIPE && this.pc[i]) info = `enthält ${E[this.pc[i]].name}`;
-    if (this.ew[i]) info = (info ? info + ' · ' : '') + (this.ewOpen[i] ? 'E-Wand offen' : 'E-Wand zu');
+    else if (t === TSNS) info = `Threshold ${this.thr[i].toFixed(0)} °C`;
+    else if (t === PSNS) info = `Threshold ${this.thr[i].toFixed(2)} bar`;
+    else if (t === SWCH) info = this.ctype[i] ? 'on' : 'off';
+    else if (t === CLNE) info = this.ctype[i] ? `clones ${E[this.ctype[i]].name}` : 'empty';
+    else if (t === PIPE && this.pc[i]) info = `contains ${E[this.pc[i]].name}`;
+    if (this.ew[i]) info = (info ? info + ' · ' : '') + (this.ewOpen[i] ? 'E-wall open' : 'E-wall closed');
     return { key, temp: t ? this.temp[i] : this.hv[c], pressure: this.sample(this.pres, x, y), density: this.dens(i), info };
   }
 }

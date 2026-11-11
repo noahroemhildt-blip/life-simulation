@@ -1,156 +1,36 @@
 {
   "tables": [
     {
-      "id": "taJww9aEhZR",
-      "sdkName": "saveGames",
-      "name": "Save Games",
-      "primaryFieldId": "fcGu7djEMX8",
+      "id": "tig2ANPbhCm",
+      "sdkName": "new",
+      "name": "New",
+      "primaryFieldId": "f8gUedD6dyf",
       "fields": [
         {
-          "id": "fcGu7djEMX8",
-          "sdkName": "saveName",
+          "id": "f8gUedD6dyf",
+          "sdkName": "name",
           "definition": {
-            "name": "Save Name",
+            "name": "Name",
             "type": "single_line_text",
             "template": {}
           }
         },
         {
-          "id": "fhiHPM2tuWi",
-          "sdkName": "player",
+          "id": "f7wbYNhUFih",
+          "sdkName": "notes",
           "definition": {
-            "name": "Player",
-            "type": "user",
-            "template": {
-              "internalOnly": false,
-              "allowMultiple": false,
-              "deleteRowWhenUserDeleted": true
-            }
-          }
-        },
-        {
-          "id": "fbH82uATNXq",
-          "sdkName": "biomass",
-          "definition": {
-            "name": "Biomass",
-            "type": "number",
-            "template": {
-              "defaultValue": 0,
-              "numberFormat": "local",
-              "decimalPlaces": 2
-            }
-          }
-        },
-        {
-          "id": "f8KJKzwfqes",
-          "sdkName": "dna",
-          "definition": {
-            "name": "DNA",
-            "type": "number",
-            "template": {
-              "defaultValue": 50,
-              "numberFormat": "local",
-              "decimalPlaces": 2
-            }
-          }
-        },
-        {
-          "id": "fg73WzPsafr",
-          "sdkName": "clickerLevel",
-          "definition": {
-            "name": "Clicker Level",
-            "type": "number",
-            "template": {
-              "defaultValue": 1,
-              "numberFormat": "local",
-              "decimalPlaces": 1
-            }
-          }
-        },
-        {
-          "id": "f5KGZtjs6YU",
-          "sdkName": "gridState",
-          "definition": {
-            "name": "Grid State",
+            "name": "Notes",
             "type": "long_text",
             "template": {}
           }
         },
         {
-          "id": "fkEEiywnc1V",
-          "sdkName": "researchedNodes",
+          "id": "fseSz8o1RXU",
+          "sdkName": "active",
           "definition": {
-            "name": "Researched Nodes",
-            "type": "long_text",
+            "name": "Active",
+            "type": "checkbox",
             "template": {}
-          }
-        },
-        {
-          "id": "fjsWurDuZzR",
-          "sdkName": "totalClicks",
-          "definition": {
-            "name": "Total Clicks",
-            "type": "number",
-            "template": {
-              "defaultValue": 0,
-              "numberFormat": "local",
-              "decimalPlaces": 1
-            }
-          }
-        },
-        {
-          "id": "f95tTM8Xt2C",
-          "sdkName": "peakPopulation",
-          "definition": {
-            "name": "Peak Population",
-            "type": "number",
-            "template": {
-              "defaultValue": 0,
-              "numberFormat": "local",
-              "decimalPlaces": 1
-            }
-          }
-        },
-        {
-          "id": "f7Y7awkf6A7",
-          "sdkName": "lastTickAt",
-          "definition": {
-            "name": "Last Tick At",
-            "type": "datetime",
-            "template": {
-              "timezone": "",
-              "dateFormat": "local",
-              "timeFormat": "12h",
-              "displayTimeZone": false
-            }
-          }
-        },
-        {
-          "id": "f2YTbcziZ29",
-          "sdkName": "startedAt",
-          "definition": {
-            "name": "Started At",
-            "type": "created_at",
-            "template": {
-              "timezone": "",
-              "dateFormat": "local",
-              "timeFormat": "12h",
-              "displayTimeZone": false
-            }
-          }
-        },
-        {
-          "id": "fn4SQJuSWmo",
-          "sdkName": "updatedAt",
-          "definition": {
-            "name": "Updated At",
-            "type": "updated_at",
-            "template": {
-              "timezone": "",
-              "dateFormat": "local",
-              "timeFormat": "12h",
-              "displayTimeZone": false
-            }
           }
         }
       ]

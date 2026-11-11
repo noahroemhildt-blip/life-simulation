@@ -5,8 +5,8 @@ import { View } from '../sim/engine';
 
 const VIEWS: { id: View; label: string }[] = [
   { id: 'normal', label: 'N' },
-  { id: 'heat', label: 'W' },
-  { id: 'pressure', label: 'D' },
+  { id: 'heat', label: 'H' },
+  { id: 'pressure', label: 'P' },
 ];
 
 interface Props {
@@ -33,16 +33,16 @@ export default function Toolbar(p: Props) {
           </button>
         ))}
         <div className="ml-auto flex shrink-0 items-center gap-1">
-          <Mini title="Pause (Leertaste)" onClick={p.togglePause} active={p.paused}>
+          <Mini title="Pause (Space)" onClick={p.togglePause} active={p.paused}>
             {p.paused ? <Play className="h-3.5 w-3.5" /> : <Pause className="h-3.5 w-3.5" />}
           </Mini>
-          <Mini title="Ein Schritt (F)" onClick={p.step}><SkipForward className="h-3.5 w-3.5" /></Mini>
-          <Mini title="Leeren (C)" onClick={p.clear}><Trash2 className="h-3.5 w-3.5" /></Mini>
-          <Mini title="Pinsel kleiner ([)" onClick={() => p.setSize(p.size - 1)}>−</Mini>
+          <Mini title="Single step (F)" onClick={p.step}><SkipForward className="h-3.5 w-3.5" /></Mini>
+          <Mini title="Clear (C)" onClick={p.clear}><Trash2 className="h-3.5 w-3.5" /></Mini>
+          <Mini title="Smaller brush ([)" onClick={() => p.setSize(p.size - 1)}>−</Mini>
           <span className="w-6 text-center font-mono text-[10px] text-muted-foreground">{p.size}</span>
-          <Mini title="Pinsel größer (])" onClick={() => p.setSize(p.size + 1)}>+</Mini>
+          <Mini title="Larger brush (])" onClick={() => p.setSize(p.size + 1)}>+</Mini>
           {VIEWS.map((v, i) => (
-            <Mini key={v.id} title={['Normal', 'Wärme', 'Druck'][i] + ` (${i + 1})`} onClick={() => p.setView(v.id)} active={p.view === v.id}>
+            <Mini key={v.id} title={['Normal', 'Heat', 'Pressure'][i] + ` (${i + 1})`} onClick={() => p.setView(v.id)} active={p.view === v.id}>
               <span className="font-mono text-[10px]">{v.label}</span>
             </Mini>
           ))}
@@ -58,7 +58,7 @@ export default function Toolbar(p: Props) {
           </button>
         ))}
         {p.tab === 'tools' && (
-          <button onClick={() => p.setSize(1)} title="1-Pixel-Pinsel"
+          <button onClick={() => p.setSize(1)} title="1-pixel brush"
             className={cn('rounded bg-foreground px-2 py-1 font-mono text-[11px] font-bold text-background', p.size === 1 && 'ring-2 ring-primary')}>
             1PX
           </button>

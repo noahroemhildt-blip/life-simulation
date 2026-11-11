@@ -83,44 +83,20 @@ export type ZiteAttachmentInput =
   | { url: string; filename?: string }
   | ZiteAttachment;
 
-/** A record in the "Save Games" table, as it is read back. */
-export type SaveGamesRecordType = {
+/** A record in the "New" table, as it is read back. */
+export type NewRecordType = {
   id: string;
-  /** Primary field. "Save Name" */
-  saveName?: string;
-  player?: string | string[];
-  /** "Biomass". 2 decimal places, format: local (e.g. 1,000,000.50) */
-  biomass?: number;
-  /** "DNA". 2 decimal places, format: local (e.g. 1,000,000.50) */
-  dna?: number;
-  /** "Clicker Level". 1 decimal places, format: local (e.g. 1,000,000.50) */
-  clickerLevel?: number;
-  gridState?: string;
-  researchedNodes?: string;
-  /** "Total Clicks". 1 decimal places, format: local (e.g. 1,000,000.50) */
-  totalClicks?: number;
-  /** "Peak Population". 1 decimal places, format: local (e.g. 1,000,000.50) */
-  peakPopulation?: number;
-  /** "Last Tick At". Date+time field (ISO 8601 timestamp), null when unset, date: "local" format, time: 12h */
-  lastTickAt?: string;
-  /** Read-only. "Started At". Auto-set when record was created (ISO 8601) */
-  startedAt?: string;
-  /** Read-only. "Updated At". Auto-set when record was last modified (ISO 8601) */
-  updatedAt?: string;
+  /** Primary field. "Name" */
+  name?: string;
+  notes?: string;
+  active?: boolean;
 };
 
-/** What you may write when creating or updating a record in the "Save Games" table. */
-export type SaveGamesRecordInput = {
-  saveName: string | null;
-  player: string | string[] | null;
-  biomass: string | number | null;
-  dna: string | number | null;
-  clickerLevel: string | number | null;
-  gridState: string | null;
-  researchedNodes: string | null;
-  totalClicks: string | number | null;
-  peakPopulation: string | number | null;
-  lastTickAt: string | Date | null;
+/** What you may write when creating or updating a record in the "New" table. */
+export type NewRecordInput = {
+  name: string | null;
+  notes: string | null;
+  active: string | boolean | null;
 };
 
 export interface ZiteAuthUser {
@@ -133,7 +109,7 @@ export interface ZiteAuthUser {
 }
 
 export const zite = {
-  saveGames: createTableClient<SaveGamesRecordType, SaveGamesRecordInput>('SaveGames'), // "Save Games"
+  new: createTableClient<NewRecordType, NewRecordInput>('New'), // "New"
   sql: createSqlClient(),
   auth: createAuthClient<ZiteAuthUser>(),
 };
