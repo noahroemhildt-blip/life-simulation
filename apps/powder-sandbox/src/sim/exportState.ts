@@ -87,29 +87,62 @@ export function buildSnapshot(sim: Sim) {
   };
 }
 
-const pad = (n: number) => String(n).padStart(2, '0');
+const pad = (n: number, len = 2) => String(n).padStart(len, '0');
 
-/** Builds the snapshot, compresses it (gzip, if supported) and triggers a file download */
-export async function downloadSnapshot(sim: Sim): Promise<{ filename: string; bytes: number }> {
-  const json = JSON.stringify(buildSnapshot(sim)); // synchronous: consistent state
-  const d = new Date();
-  const stamp = `${d.getFullYear()}${pad(d.getMonth() + 1)}${pad(d.getDate())}-${pad(d.getHours())}${pad(d.getMinutes())}${pad(d.getSeconds())}`;
-  let blob: Blob;
-  let filename: string;
-  if (typeof CompressionStream !== 'undefined') {
-    const stream = new Blob([json]).stream().pipeThrough(new CompressionStream('gzip'));
-    blob = await new Response(stream).blob();
-    filename = `powder-sandbox-${stamp}.json.gz`;
-  } else {
-    blob = new Blob([json], { type: 'application/json' });
-    filename = `powder-sandbox-${stamp}.json`;
+export type ExportResult =
+  | { status: 'saved'; filename: string; bytes: number }
+  | { status: 'busy' }       // another export is still running → this request is ignored
+  | { status: 'unchanged' }; // identical to the last successful export → no duplicate file
+
+let exporting = false;
+let lastExportKey: string | null = null;
+
+/** Forget the last export (e.g. after a different world was loaded) */
+export function resetExportMemory() { lastExportKey = null; }
+
+/** Short fingerprint of a (large) string: length + FNV-1a hash */
+function fingerprint(str: string): string {
+  let h = 0x811c9dc5;
+  for (let i = 0; i < str.length; i++) { h ^= str.charCodeAt(i); h = Math.imul(h, 0x01000193); }
+  return `${str.length}:${h >>> 0}`;
+}
+
+/**
+ * Builds the snapshot, compresses it (gzip, if supported) and triggers ONE file download.
+ * Safe against double presses: concurrent requests are ignored, and an unchanged state is not exported twice.
+ */
+export async function downloadSnapshot(sim: Sim): Promise<ExportResult> {
+  if (exporting) return { status: 'busy' };
+  exporting = true;
+  try {
+    const d = new Date();
+    // synchronous: consistent state. The timestamp is inserted afterwards so identical states have identical fingerprints
+    const body = JSON.stringify({ ...buildSnapshot(sim), exportedAt: '' });
+    const key = fingerprint(body);
+    if (key === lastExportKey) return { status: 'unchanged' };
+    const json = body.replace('"exportedAt":""', `"exportedAt":"${d.toISOString()}"`);
+
+    const stamp = `${d.getFullYear()}${pad(d.getMonth() + 1)}${pad(d.getDate())}-${pad(d.getHours())}${pad(d.getMinutes())}${pad(d.getSeconds())}-${pad(d.getMilliseconds(), 3)}`;
+    let blob: Blob;
+    let filename: string;
+    if (typeof CompressionStream !== 'undefined') {
+      const stream = new Blob([json]).stream().pipeThrough(new CompressionStream('gzip'));
+      blob = await new Response(stream).blob();
+      filename = `powder-sandbox-${stamp}.json.gz`;
+    } else {
+      blob = new Blob([json], { type: 'application/json' });
+      filename = `powder-sandbox-${stamp}.json`;
+    }
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url; a.download = filename;
+    document.body.appendChild(a); a.click(); a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 60000);
+    lastExportKey = key; // only remembered after a successful download
+    return { status: 'saved', filename, bytes: blob.size };
+  } finally {
+    exporting = false;
   }
-  const url = URL.createObjectURL(blob);
-  const a = document.createElement('a');
-  a.href = url; a.download = filename;
-  document.body.appendChild(a); a.click(); a.remove();
-  setTimeout(() => URL.revokeObjectURL(url), 10000);
-  return { filename, bytes: blob.size };
 }
 
 /* ───────────────────────────── Import ───────────────────────────── */

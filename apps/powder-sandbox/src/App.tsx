@@ -52,8 +52,8 @@ export default function App() {
       if (k === ' ') { e.preventDefault(); setPaused((p) => !p); }
       else if (k === 'f') step();
       else if (k === 'c') clear();
-      else if (k === 'e') exportSave();
-      else if (k === 'i') importSave();
+      else if (k === 'e') { if (!e.repeat) exportSave(); } // ignore key auto-repeat
+      else if (k === 'i') { if (!e.repeat) importSave(); }
       else if (k === '1') setView('normal');
       else if (k === '2') setView('heat');
       else if (k === '3') setView('pressure');

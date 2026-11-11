@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { Sim, View } from '../sim/engine';
-import { downloadSnapshot } from '../sim/exportState';
+import { downloadSnapshot, resetExportMemory } from '../sim/exportState';
 
 // Screen pixels per simulation pixel when the grid is created.
 // Multiplying by √2 halves the number of simulated pixels (50 % fewer).
@@ -81,6 +81,7 @@ export default function SimCanvas({ controls, onStatus, onSize, onNotice }: {
     /** Replaces the running simulation (used by import) */
     const adopt = (ns: Sim) => {
       sim = ns; simRef.current = ns;
+      resetExportMemory();
       pointer.down = false; pointer.x = -1; pointer.lx = -1; pointer.ly = -1;
       layout();
     };
@@ -128,7 +129,11 @@ export default function SimCanvas({ controls, onStatus, onSize, onNotice }: {
       if (c.exportReq) {
         c.exportReq = false;
         downloadSnapshot(sim)
-          .then((r) => onNotice(`Saved ${r.filename} (${(r.bytes / 1024).toFixed(0)} KB)`))
+          .then((r) => {
+            if (r.status === 'saved') onNotice(`Saved ${r.filename} (${(r.bytes / 1024).toFixed(0)} KB)`);
+            else if (r.status === 'unchanged') onNotice('Already exported – nothing changed since the last export');
+            // 'busy': an export is already running, ignore the extra request silently
+          })
           .catch(() => onNotice('Export failed'));
       }
       if (pointer.down) paintLine();
