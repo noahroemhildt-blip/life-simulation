@@ -1,5 +1,10 @@
 import { useEffect, useRef, useState } from 'react';
 import { Sim, View } from '../sim/engine';
+import { downloadSnapshot } from '../sim/exportState';
+
+// Screen pixels per simulation pixel. Multiplying by √2 halves the number of simulated pixels (50 %).
+const SCALE_BASE = 1.5 * Math.SQRT2;
+const SCALE_FAST = 2 * Math.SQRT2;
 
 export interface Controls {
   selected: string;
@@ -8,6 +13,7 @@ export interface Controls {
   view: View;
   stepOnce: boolean;
   clear: boolean;
+  exportReq: boolean;
 }
 
 export interface Status {
@@ -17,15 +23,16 @@ export interface Status {
 }
 
 
-export default function SimCanvas({ controls, onStatus, onSize }: {
+export default function SimCanvas({ controls, onStatus, onSize, onNotice }: {
   controls: React.MutableRefObject<Controls>;
   onStatus: (s: Status) => void;
   onSize: (delta: number) => void;
+  onNotice: (msg: string) => void;
 }) {
   const wrapRef = useRef<HTMLDivElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
-  // 1,5 Bildschirmpunkte pro Simulationspixel; fällt auf 2 zurück, wenn der Rechner zu langsam ist
-  const [scale, setScale] = useState(1.5);
+  // ≈2.12 screen pixels per simulation pixel (50 % fewer than before); falls back to ≈2.83 if the machine is too slow
+  const [scale, setScale] = useState(SCALE_BASE);
   const [box, setBox] = useState<{ w: number; h: number } | null>(null);
   const simRef = useRef<Sim | null>(null);
 
@@ -100,6 +107,12 @@ export default function SimCanvas({ controls, onStatus, onSize }: {
     const loop = () => {
       const c = controls.current;
       if (c.clear) { sim.clearAll(); c.clear = false; }
+      if (c.exportReq) {
+        c.exportReq = false;
+        downloadSnapshot(sim)
+          .then((r) => onNotice(`Saved ${r.filename} (${(r.bytes / 1024).toFixed(0)} KB)`))
+          .catch(() => onNotice('Export failed'));
+      }
       if (pointer.down) paintLine();
       if (!c.paused || c.stepOnce) { sim.step(); c.stepOnce = false; }
       sim.render(img.data, c.view);
@@ -108,7 +121,7 @@ export default function SimCanvas({ controls, onStatus, onSize }: {
       const now = performance.now();
       if (now - last > 400) {
         fps = Math.round((frames * 1000) / (now - last)); frames = 0; last = now;
-        if (scale < 2 && now - started > 3000) { slow = fps < 35 ? slow + 1 : 0; if (slow >= 4) setScale(2); }
+        if (scale < SCALE_FAST && now - started > 3000) { slow = fps < 35 ? slow + 1 : 0; if (slow >= 4) setScale(SCALE_FAST); }
         onStatus({ fps, count: sim.count, probe: pointer.x >= 0 ? sim.probe(pointer.x, pointer.y) : null });
       }
       raf = requestAnimationFrame(loop);
