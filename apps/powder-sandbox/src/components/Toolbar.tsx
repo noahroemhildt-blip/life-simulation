@@ -1,4 +1,4 @@
-import { Download, Pause, Play, SkipForward, Trash2 } from 'lucide-react';
+import { Download, Pause, Play, SkipForward, Trash2, Upload } from 'lucide-react';
 import { cn } from '@project/components/lib/utils';
 import { CATEGORIES, Category, ELEMENTS, COMMONNESS } from '../sim/elements';
 import { View } from '../sim/engine';
@@ -14,7 +14,7 @@ interface Props {
   selected: string; setSelected: (k: string) => void;
   size: number; setSize: (n: number) => void;
   paused: boolean; togglePause: () => void;
-  step: () => void; clear: () => void; exportSave: () => void;
+  step: () => void; clear: () => void; exportSave: () => void; importSave: () => void;
   view: View; setView: (v: View) => void;
 }
 
@@ -38,7 +38,8 @@ export default function Toolbar(p: Props) {
           </Mini>
           <Mini title="Single step (F)" onClick={p.step}><SkipForward className="h-3.5 w-3.5" /></Mini>
           <Mini title="Clear (C)" onClick={p.clear}><Trash2 className="h-3.5 w-3.5" /></Mini>
-          <Mini title="Export save (E)" onClick={p.exportSave}><Download className="h-3.5 w-3.5" /></Mini>
+          <Mini title="Export save (E) – pauses the simulation" onClick={p.exportSave}><Download className="h-3.5 w-3.5" /></Mini>
+          <Mini title="Import save (I)" onClick={p.importSave}><Upload className="h-3.5 w-3.5" /></Mini>
           <Mini title="Smaller brush ([)" onClick={() => p.setSize(p.size - 1)}>−</Mini>
           <span className="w-6 text-center font-mono text-[10px] text-muted-foreground">{p.size}</span>
           <Mini title="Larger brush (])" onClick={() => p.setSize(p.size + 1)}>+</Mini>

@@ -2,9 +2,9 @@ import { useEffect, useRef, useState } from 'react';
 import { Sim, View } from '../sim/engine';
 import { downloadSnapshot } from '../sim/exportState';
 
-// Screen pixels per simulation pixel. Multiplying by √2 halves the number of simulated pixels (50 %).
+// Screen pixels per simulation pixel when the grid is created.
+// Multiplying by √2 halves the number of simulated pixels (50 % fewer).
 const SCALE_BASE = 1.5 * Math.SQRT2;
-const SCALE_FAST = 2 * Math.SQRT2;
 
 export interface Controls {
   selected: string;
@@ -14,6 +14,8 @@ export interface Controls {
   stepOnce: boolean;
   clear: boolean;
   exportReq: boolean;
+  /** A simulation loaded from a save file; replaces the running one on the next frame */
+  importSim: Sim | null;
 }
 
 export interface Status {
@@ -31,12 +33,10 @@ export default function SimCanvas({ controls, onStatus, onSize, onNotice }: {
 }) {
   const wrapRef = useRef<HTMLDivElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
-  // ≈2.12 screen pixels per simulation pixel (50 % fewer than before); falls back to ≈2.83 if the machine is too slow
-  const [scale, setScale] = useState(SCALE_BASE);
   const [box, setBox] = useState<{ w: number; h: number } | null>(null);
   const simRef = useRef<Sim | null>(null);
 
-  // Containergröße beobachten → Raster passt sich bei Fenstergröße an (entprellt)
+  // Observe the container size (debounced)
   useEffect(() => {
     const wrap = wrapRef.current!;
     let t = 0;
@@ -53,23 +53,41 @@ export default function SimCanvas({ controls, onStatus, onSize, onNotice }: {
   useEffect(() => {
     if (!box) return;
     const canvas = canvasRef.current!;
-    const w = Math.max(80, Math.floor(box.w / scale));
-    const h = Math.max(60, Math.floor(box.h / scale));
-    canvas.width = w; canvas.height = h;
-    // Exakt quadratische Simulationspixel: CSS-Größe = Raster × Skalierung (kein Verzerren)
-    canvas.style.width = `${w * scale}px`;
-    canvas.style.height = `${h * scale}px`;
+
+    // The grid only ever GROWS (never shrinks), so changing the window size or format
+    // can no longer cut off or delete parts of the world. If the window is smaller than the grid,
+    // the view is scaled down to fit instead.
+    const needW = Math.max(80, Math.floor(box.w / SCALE_BASE));
+    const needH = Math.max(60, Math.floor(box.h / SCALE_BASE));
     const old = simRef.current;
-    const sim = old && old.w === w && old.h === h ? old : new Sim(w, h);
-    if (old && sim !== old) sim.copyFrom(old); // Inhalt bleibt bei Größenänderung erhalten
+    let sim = old && old.w >= needW && old.h >= needH ? old : new Sim(Math.max(old?.w ?? 0, needW), Math.max(old?.h ?? 0, needH));
+    if (old && sim !== old) sim.copyFrom(old); // new grid is >= old in both directions: nothing is lost
     simRef.current = sim;
+
     const ctx = canvas.getContext('2d')!;
-    const img = ctx.createImageData(w, h);
+    let img = ctx.createImageData(sim.w, sim.h);
     const pointer = { down: false, button: 0, x: -1, y: -1, lx: -1, ly: -1 };
+
+    /** Sizes the canvas to the current grid; square simulation pixels, uniformly scaled to fit the container */
+    const layout = () => {
+      canvas.width = sim.w; canvas.height = sim.h;
+      const s = Math.min(box.w / sim.w, box.h / sim.h);
+      canvas.style.width = `${sim.w * s}px`;
+      canvas.style.height = `${sim.h * s}px`;
+      img = ctx.createImageData(sim.w, sim.h);
+    };
+    layout();
+
+    /** Replaces the running simulation (used by import) */
+    const adopt = (ns: Sim) => {
+      sim = ns; simRef.current = ns;
+      pointer.down = false; pointer.x = -1; pointer.lx = -1; pointer.ly = -1;
+      layout();
+    };
 
     const toGrid = (e: PointerEvent | WheelEvent) => {
       const r = canvas.getBoundingClientRect();
-      return [Math.floor(((e.clientX - r.left) / r.width) * w), Math.floor(((e.clientY - r.top) / r.height) * h)];
+      return [Math.floor(((e.clientX - r.left) / r.width) * sim.w), Math.floor(((e.clientY - r.top) / r.height) * sim.h)];
     };
     const paintLine = () => {
       const c = controls.current;
@@ -102,10 +120,10 @@ export default function SimCanvas({ controls, onStatus, onSize, onNotice }: {
     canvas.addEventListener('wheel', onWheel, { passive: false });
     canvas.addEventListener('contextmenu', noMenu);
 
-    let raf = 0, frames = 0, last = performance.now(), fps = 0, slow = 0;
-    const started = performance.now();
+    let raf = 0, frames = 0, last = performance.now(), fps = 0;
     const loop = () => {
       const c = controls.current;
+      if (c.importSim) { adopt(c.importSim); c.importSim = null; }
       if (c.clear) { sim.clearAll(); c.clear = false; }
       if (c.exportReq) {
         c.exportReq = false;
@@ -121,7 +139,6 @@ export default function SimCanvas({ controls, onStatus, onSize, onNotice }: {
       const now = performance.now();
       if (now - last > 400) {
         fps = Math.round((frames * 1000) / (now - last)); frames = 0; last = now;
-        if (scale < SCALE_FAST && now - started > 3000) { slow = fps < 35 ? slow + 1 : 0; if (slow >= 4) setScale(SCALE_FAST); }
         onStatus({ fps, count: sim.count, probe: pointer.x >= 0 ? sim.probe(pointer.x, pointer.y) : null });
       }
       raf = requestAnimationFrame(loop);
@@ -137,7 +154,7 @@ export default function SimCanvas({ controls, onStatus, onSize, onNotice }: {
       canvas.removeEventListener('contextmenu', noMenu);
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [scale, box]);
+  }, [box]);
 
   return (
     <div ref={wrapRef} className="flex-1 min-h-0 min-w-0 flex items-center justify-center bg-black/40 overflow-hidden">

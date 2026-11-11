@@ -3,6 +3,7 @@ import SimCanvas, { Controls, Status } from './components/SimCanvas';
 import Toolbar from './components/Toolbar';
 import { Category } from './sim/elements';
 import { View } from './sim/engine';
+import { parseSnapshotFile, SaveError } from './sim/exportState';
 
 export default function App() {
   const [tab, setTab] = useState<Category>('powder');
@@ -13,7 +14,8 @@ export default function App() {
   const [status, setStatus] = useState<Status>({ fps: 0, count: 0, probe: null });
   const [notice, setNotice] = useState('');
   const noticeTimer = useRef(0);
-  const controls = useRef<Controls>({ selected, size, paused, view, stepOnce: false, clear: false, exportReq: false });
+  const controls = useRef<Controls>({ selected, size, paused, view, stepOnce: false, clear: false, exportReq: false, importSim: null });
+  const fileRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => { Object.assign(controls.current, { selected, size, paused, view }); }, [selected, size, paused, view]);
 
@@ -21,7 +23,22 @@ export default function App() {
   const bumpSize = useCallback((d: number) => setSizeState((s) => Math.max(1, Math.min(30, s + d))), []);
   const step = () => { setPaused(true); controls.current.paused = true; controls.current.stepOnce = true; };
   const clear = () => { controls.current.clear = true; };
-  const exportSave = () => { controls.current.exportReq = true; };
+  // Export pauses the simulation first, so the saved state is exactly what is on screen
+  const exportSave = () => { setPaused(true); controls.current.paused = true; controls.current.exportReq = true; };
+  const importSave = () => { fileRef.current?.click(); };
+  const onFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = ''; // allow picking the same file again
+    if (!file) return;
+    try {
+      const { sim, skipped } = await parseSnapshotFile(file);
+      setPaused(true); controls.current.paused = true; // loaded worlds start paused
+      controls.current.importSim = sim;
+      showNotice(`Imported ${file.name} (${sim.w}×${sim.h}) · paused${skipped ? ` · ${skipped} invalid pixels skipped` : ''}`);
+    } catch (err) {
+      showNotice(`Import failed: ${err instanceof SaveError ? err.message : 'file could not be read'}`);
+    }
+  };
   const showNotice = useCallback((msg: string) => {
     setNotice(msg);
     window.clearTimeout(noticeTimer.current);
@@ -36,6 +53,7 @@ export default function App() {
       else if (k === 'f') step();
       else if (k === 'c') clear();
       else if (k === 'e') exportSave();
+      else if (k === 'i') importSave();
       else if (k === '1') setView('normal');
       else if (k === '2') setView('heat');
       else if (k === '3') setView('pressure');
@@ -55,10 +73,11 @@ export default function App() {
         {paused && ' · PAUSE'}
         {notice && ` · ${notice}`}
       </div>
+      <input ref={fileRef} type="file" accept=".gz,.json,application/json,application/gzip" className="hidden" onChange={onFile} />
       <SimCanvas controls={controls} onStatus={setStatus} onSize={bumpSize} onNotice={showNotice} />
       <Toolbar tab={tab} setTab={setTab} selected={selected} setSelected={setSelected}
         size={size} setSize={setSize} paused={paused} togglePause={() => setPaused((p) => !p)}
-        step={step} clear={clear} exportSave={exportSave} view={view} setView={setView} />
+        step={step} clear={clear} exportSave={exportSave} importSave={importSave} view={view} setView={setView} />
     </div>
   );
 }
