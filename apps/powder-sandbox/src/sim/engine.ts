@@ -90,7 +90,7 @@ const QUIET = 20; // Schritte ohne Veränderung, bevor ein Chunk einschläft (Hy
 
 /** Luftwiderstand (Stellschrauben): gain = Rückwirkung der Teilchen auf die Luft (Schleppkraft), pull = Untergrenze/Obergrenze der Mitnahme
  *  der Teilchen durch den Wind. Die Schleppkraft wirkt relativ zur Luft und je Teilchen nacheinander → bleibt für jede Dichte stabil. */
-export const airCfg = { gain: 1, gasGain: 1, pullMin: 0.2, pullMax: 0.9 };
+export const airCfg = { gain: 1, gasGain: 1, pullMin: 0.2, pullMax: 0.9, /** false = ursprüngliche Schleppkraft mit absoluter Geschwindigkeit (starkes Verwirbeln, Haufen können weggeblasen werden); true = relative Geschwindigkeit (stabile Haufen) */ relative: false };
 interface Phys { adv: number; drag: number; airLoss: number; loss: number; grav: number; hotAir: number }
 const BASE: Record<number, Phys> = {
   [S_POWDER]: { adv: 0.4, drag: 0.027, airLoss: 0.94, loss: 0.95, grav: 0.1, hotAir: 0 },
@@ -172,6 +172,9 @@ export class Sim {
   volt: Float32Array; thr: Float32Array; pc: Uint8Array; pcc: Uint8Array; pct: Float32Array;
   pnext: Int32Array; pprev: Uint8Array; ew: Uint8Array; ewOpen: Int16Array; ewList: number[] = [];
   lastPipe = -1;
+  /** Rohr-Spuren (eine je Bahn der Pinselbreite), Zeichenrichtung */
+  pipeLanes: Int32Array = new Int32Array(64).fill(-1); pipeDx = 1; pipeDy = 0;
+  ewStamp: Int32Array = new Int32Array(0); ewStack: number[] = [];
 
   constructor(w: number, h: number) {
     this.w = w; this.h = h;
@@ -181,7 +184,7 @@ export class Sim {
     this.pvx = new Float32Array(n); this.pvy = new Float32Array(n);
     this.lat = new Float32Array(n); this.wet = new Uint8Array(n);
     this.volt = new Float32Array(n); this.thr = new Float32Array(n); this.pc = new Uint8Array(n); this.pcc = new Uint8Array(n); this.pct = new Float32Array(n);
-    this.pnext = new Int32Array(n).fill(-1); this.pprev = new Uint8Array(n); this.ew = new Uint8Array(n); this.ewOpen = new Int16Array(n);
+    this.pnext = new Int32Array(n).fill(-1); this.pprev = new Uint8Array(n); this.ew = new Uint8Array(n); this.ewOpen = new Int16Array(n); this.ewStamp = new Int32Array(n);
     this.cw = Math.ceil(w / CELL); this.ch = Math.ceil(h / CELL);
     const cn = this.cw * this.ch;
     this.pres = new Float32Array(cn); this.vx = new Float32Array(cn); this.vy = new Float32Array(cn);
@@ -922,13 +925,14 @@ export class Sim {
     // Ein aufliegendes Teilchen (darunter Pulver, Flüssigkeit oder Feststoff) fällt nicht: seine Gewichtsbeschleunigung
     // darf die Luft nicht dauerhaft nach unten schieben – sonst entsteht unter jedem Haufen ein seitlicher Wind,
     // der ihn auseinanderbläst (Schüttwinkel wäre unerreichbar).
-    const below = i + this.w < type.length ? type[i + this.w] : 0;
-    const rest = st !== S_GAS && below !== 0 && STATE[below] !== S_GAS && STATE[below] !== S_ENERGY;
+    const rel = airCfg.relative && st !== S_GAS;
+    const below = rel && i + this.w < type.length ? type[i + this.w] : 0;
+    const rest = rel && below !== 0 && STATE[below] !== S_GAS && STATE[below] !== S_ENERGY;
     // Schleppkraft auf die Luft hängt von der RELATIVEN Geschwindigkeit ab (Korn gegen Wind): ein Korn, das mit dem Wind
     // treibt, schiebt ihn nicht weiter an. Mit der absoluten Geschwindigkeit (früher) addierten bis zu 16 Körner pro
     // Luftzelle mehr, als der Wind abbaut → Rückkopplung, aus Rauschen wird ein Sturm. Gase bleiben wie bisher.
-    const relx = st === S_GAS ? pvx : pvx - ax * 3;
-    const rely = st === S_GAS ? pvy : (rest ? Math.min(pvy, 0) : pvy) - ay * 3;
+    const relx = rel ? pvx - ax * 3 : pvx;
+    const rely = rel ? (rest ? Math.min(pvy, 0) : pvy) - ay * 3 : pvy;
     const dg = ph.drag * (st === S_GAS ? airCfg.gasGain : airCfg.gain);
     this.vx[c] = this.vx[c] * ph.airLoss + dg * relx;
     this.vy[c] = this.vy[c] * ph.airLoss + dg * rely;
@@ -1171,7 +1175,7 @@ export class Sim {
       const nx = x + dx, ny = y + dy;
       if (nx < 0 || ny < 0 || nx >= this.w || ny >= this.h) continue;
       const j = ny * this.w + nx;
-      if (this.ew[j]) this.ewOpen[j] = 60;
+      if (this.ew[j]) this.ewOpenBlock(j);
       const tj = this.type[j];
       if (!tj || tj === SPRK) continue;
       if (tj === CLNE) { this.life[j] = 30; continue; }
@@ -1271,6 +1275,25 @@ export class Sim {
     }
   }
 
+  /** E-Wand: Der Zustand überträgt sich auf den gesamten zusammenhängenden Block (8er-Nachbarschaft) – ein Funke öffnet alles */
+  ewOpenBlock(start: number, stamp = this.frame * 2) {
+    const { ew, ewOpen, ewStamp, ewStack: st, w, h } = this;
+    ewOpen[start] = 60;
+    if (ewStamp[start] === stamp) return; // Block wurde in diesem Schritt schon geöffnet
+    st.length = 0; st.push(start); ewStamp[start] = stamp;
+    while (st.length) {
+      const i = st.pop()!;
+      ewOpen[i] = 60;
+      const x = i % w, y = (i / w) | 0;
+      for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) {
+        const nx = x + dx, ny = y + dy;
+        if (nx < 0 || ny < 0 || nx >= w || ny >= h) continue;
+        const j = ny * w + nx;
+        if (ew[j] && ewStamp[j] !== stamp) { ewStamp[j] = stamp; st.push(j); }
+      }
+    }
+  }
+
   ewStep() {
     let alive = 0;
     for (let k = 0; k < this.ewList.length; k++) {
@@ -1281,6 +1304,33 @@ export class Sim {
       else this.blockNext[this.cell(i % this.w, (i / this.w) | 0)] = 1;
     }
     this.ewList.length = alive;
+  }
+
+  /** Rücksetzen beim Absetzen des Pinsels: nächster Strich beginnt ein neues Rohr */
+  resetPipe() { this.lastPipe = -1; this.pipeLanes.fill(-1); }
+
+  /** Rohr in Pinselbreite: quer zur Zeichenrichtung liegen 2r+1 parallele Bahnen; jede Bahn ist eine eigene Pixelkette,
+   *  alle Bahnen saugen am Anfang an und geben am Ende aus → Durchsatz wächst mit der Breite */
+  paintPipe(cx: number, cy: number, r: number, wind?: { dx: number; dy: number }) {
+    r = Math.min(r, 31);
+    if (wind && (wind.dx || wind.dy)) { const l = Math.hypot(wind.dx, wind.dy); this.pipeDx = wind.dx / l; this.pipeDy = wind.dy / l; }
+    const px = -this.pipeDy, py = this.pipeDx; // Querrichtung
+    const lanes = this.pipeLanes, w = this.w;
+    for (let o = -r; o <= r; o++) {
+      const x = Math.round(cx + px * o), y = Math.round(cy + py * o);
+      if (x < 0 || y < 0 || x >= w || y >= this.h) continue;
+      const i = y * w + x, cur = this.type[i], ln = o + 32;
+      if (r === 0) {
+        // schmales Rohr: wie bisher (verlängert auch ein vorhandenes Rohrende)
+        if (!cur) { this.place(i, PIPE); this.linkPipe(i); } else if (cur === PIPE && this.lastPipe !== i) { if (this.lastPipe >= 0) this.linkPipe(i); else this.lastPipe = i; }
+        continue;
+      }
+      if (cur && cur !== PIPE) continue;
+      if (!cur) this.place(i, PIPE);
+      const from = lanes[ln];
+      if (from >= 0 && from !== i && this.type[from] === PIPE && this.pnext[from] < 0 && Math.abs(from % w - x) <= 1 && Math.abs(((from / w) | 0) - y) <= 1) { this.pnext[from] = i; this.pprev[i] = 1; }
+      lanes[ln] = i;
+    }
   }
 
   linkPipe(i: number) {
@@ -1353,8 +1403,8 @@ export class Sim {
 
   paint(cx: number, cy: number, r: number, key: string, wind?: { dx: number; dy: number }) {
     const t = ID[key];
-    if (key === 'PIPE') r = 0;
     this.wakeRect(cx - r - 1, cy - r - 1, cx + r + 1, cy + r + 1);
+    if (key === 'PIPE') { this.paintPipe(cx, cy, r, wind); return; }
     for (let dy = -r; dy <= r; dy++) for (let dx = -r; dx <= r; dx++) {
       if (dx * dx + dy * dy > r * r + r * 0.6) continue;
       const x = cx + dx, y = cy + dy;
@@ -1368,7 +1418,7 @@ export class Sim {
         case 'HEAT': if (cur === TSNS || cur === PSNS) this.thr[i] += cur === TSNS ? 2 : 0.05; else if (cur && cur !== ID.WALL) this.temp[i] = Math.min(9000, this.temp[i] + 25); else if (!cur) this.hv[this.cell(x, y)] += 2; break;
         case 'COOL': if (cur === TSNS || cur === PSNS) this.thr[i] -= cur === TSNS ? 2 : 0.05; else if (cur && cur !== ID.WALL) this.temp[i] = Math.max(-273, this.temp[i] - 25); else if (!cur) this.hv[this.cell(x, y)] -= 2; break;
         case 'WIND': if (wind) { const f = 1 - Math.sqrt(dx * dx + dy * dy) / (r + 1); const c = this.cell(x, y); const k = 0.04 * f / (CELL * CELL) * 4; this.vx[c] = Math.max(-MAX_P, Math.min(MAX_P, this.vx[c] + wind.dx * k)); this.vy[c] = Math.max(-MAX_P, Math.min(MAX_P, this.vy[c] + wind.dy * k)); this.pres[c] += (Math.abs(wind.dx) + Math.abs(wind.dy)) * k * 0.05; } break;
-        case 'SPRK': if (this.ew[i]) this.ewOpen[i] = 60; if (cur === CLNE) this.life[i] = 30; else if (cur && E[cur].conductor && this.life[i] === 0) this.sparkAt(i, V_BAT); break;
+        case 'SPRK': if (this.ew[i]) this.ewOpenBlock(i, this.frame * 2 + 1); if (cur === CLNE) this.life[i] = 30; else if (cur && E[cur].conductor && this.life[i] === 0) this.sparkAt(i, V_BAT); break;
         default:
           if (!cur && (r < 2 || rnd() < 0.6 || STATE[t] === S_SOLID)) this.place(i, t);
       }

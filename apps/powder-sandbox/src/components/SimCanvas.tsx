@@ -110,7 +110,7 @@ export default function SimCanvas({ controls, onStatus, onSize, onNotice }: {
       [pointer.x, pointer.y] = toGrid(e);
       pointer.lx = pointer.x; pointer.ly = pointer.y;
       pointer.down = true; pointer.button = e.button;
-      sim.lastPipe = -1;
+      sim.resetPipe();
     };
     const onMove = (e: PointerEvent) => { [pointer.x, pointer.y] = toGrid(e); };
     const onUp = () => { pointer.down = false; };
