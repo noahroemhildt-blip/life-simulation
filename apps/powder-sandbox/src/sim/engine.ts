@@ -1,4 +1,5 @@
 import { ELEMENTS as E, ID } from './elements';
+import { CV_REF, FUEL, GAS_CV_FLOOR, cpOf, reposeOf, toppleParams } from './thermo';
 
 // Luftsimulation nach dem Vorbild von The Powder Toy (src/simulation/Air.cpp):
 // grobes 4x4-Zellraster mit Druck (pv), Geschwindigkeit (vx/vy) und Lufttemperatur (hv).
@@ -54,6 +55,14 @@ E.forEach((e, i) => {
     KF[i * 3 + p] = k === undefined ? 0.1 : k / (k + 2);
   }
 });
+/** Wärmekapazität pro Pixel (Volumen) relativ zu CV_REF: Dichte × spezifische Wärmekapazität je (Stoff, Zustand). Typischer Feststoff ≈ 1, Gase ≈ 0,001 */
+const CV = new Float32Array(E.length * 3);
+E.forEach((e, i) => { for (let p = 0; p < 3; p++) { const c = (RHO[i * 3 + p] * cpOf(e.key, p)) / CV_REF; CV[i * 3 + p] = Math.max(1e-4, p === 2 ? Math.max(c, GAS_CV_FLOOR) : c); } });
+/** Feste Brennstoffe (Zündtemperatur unter dem Schmelzpunkt) verbrennen, statt zu schmelzen oder zu sieden */
+const PYRO = E.map((e) => !!e.flammable && e.burnTemp !== undefined && e.melt !== undefined && e.burnTemp < e.melt && (e.state === 'solid' || e.state === 'powder'));
+/** Schüttwinkel → Kipp-Parameter (k, D) je Stoff, siehe toppleParams */
+const TOPPLE = E.map((e) => toppleParams(reposeOf(e.key)));
+const FUEL_BY_ID = E.map((e) => FUEL[e.key]);
 
 interface Phys { adv: number; drag: number; airLoss: number; loss: number; grav: number; hotAir: number }
 const BASE: Record<number, Phys> = {
@@ -193,6 +202,8 @@ export class Sim {
   }
 
   kf(i: number) { return KF[this.sub(i) * 3 + PH[this.type[i]]]; }
+  /** Relative Wärmekapazität des Teilchens (Pixelvolumen) */
+  cv(i: number) { return CV[this.sub(i) * 3 + PH[this.type[i]]]; }
 
   place(i: number, t: number, temp?: number) {
     const e = E[t];
@@ -349,15 +360,33 @@ export class Sim {
     }
   }
 
+  /** Flamme erlischt: je nach Brennstoff bleiben Asche oder Rauch zurück, sonst verschwindet sie */
+  burnOut(i: number) {
+    const f = FUEL_BY_ID[this.ctype[i]];
+    const r = rnd();
+    const ash = f?.ash ?? 0, smoke = f ? f.smoke : 0.06;
+    if (r < ash) { this.change(i, 'ASH'); this.temp[i] = Math.min(this.temp[i], 700); }
+    else if (r < ash + smoke) this.change(i, 'SMKE');
+    else this.type[i] = 0;
+  }
+
   ignite(i: number, x: number, y: number) {
     const t = this.type[i];
     const S = E[this.sub(i)];
     if (t === ID.THRM) { this.setPhase(i, ID.METL, 1, 2700); return; }
     if (S.explosive) { this.detonate(i, x, y, S.explosive); return; }
     if (S.key === 'HYDR') { this.setPhase(i, ID.WATR, 2, 1200); this.addPressure(x, y, 0.6); return; }
-    if (t === ID.WOOD && rnd() < 0.15) { this.change(i, 'COAL'); return; }
+    const fuel = FUEL_BY_ID[t];
+    if (fuel?.char && rnd() < fuel.charP!) {
+      // Pyrolyse: Holzkohle bleibt zurück, flüchtige Bestandteile entweichen als Rauch
+      const j = this.randNeighbor(x, y);
+      this.change(i, fuel.char);
+      if (j >= 0 && !this.type[j]) this.place(j, ID.SMKE, Math.max(this.temp[i], 300));
+      return;
+    }
     const old = this.temp[i];
     this.place(i, ID.FIRE, Math.max(old, 900));
+    if (fuel) this.ctype[i] = t; // Flamme merkt sich ihren Brennstoff → Rückstände beim Erlöschen
     if (t === ID.COAL) { this.life[i] = 260; this.temp[i] = 1300; }
     if (t === ID.NAPM) { this.life[i] = 320; this.temp[i] = 1250; }
     if (t === ID.FUSE) { this.life[i] = 25; this.temp[i] = 700; }
@@ -389,6 +418,30 @@ export class Sim {
     // Schwere Flüssigkeit schiebt sich seitlich unter leichtere (Schichtbildung)
     if (sa === S_LIQUID && sb === S_LIQUID) return this.dens(a) > this.dens(b) * 1.01 && rnd() < 0.6;
     return sb === S_GAS && sa !== S_GAS;
+  }
+
+  /** Frei für ein rollendes Korn: Luft, Gas, Flüssigkeit oder Strahlung (kein Pulver/Feststoff, keine geschlossene E-Wand) */
+  rollFree(j: number) {
+    if (this.ew[j] && !this.ewOpen[j]) return false;
+    const tj = this.type[j];
+    if (!tj) return true;
+    const s = STATE[tj];
+    return s === S_GAS || s === S_LIQUID || s === S_ENERGY;
+  }
+
+  /**
+   * Schüttwinkel: das oberste Korn einer Säule kippt zur Nachbarsäule, wenn die Oberfläche in dieser Richtung über k Zellen
+   * um mehr als D Zellen abfällt (Säule bei x + k·d liegt ≥ D + 1 Zellen tiefer). Danach gilt die Böschung D/k ≈ tan(Winkel);
+   * das gekippte Korn prüft sich im nächsten Bild erneut und rollt so die Böschung hinunter.
+   */
+  topple(i: number, x: number, y: number, d: number, k: number, D: number) {
+    const w = this.w;
+    if (y < 1 || y + D + 1 >= this.h || x + d < 0 || x + d >= w) return false;
+    if (!this.rollFree(i - w)) return false; // nur das oberste Korn einer Säule
+    const cx = x + d * k;
+    if (cx < 0 || cx >= w) return false;
+    for (let r = 1; r <= D; r++) if (!this.rollFree((y + r) * w + cx)) return false;
+    return this.tryMove(i, x, y, d, 0) >= 0;
   }
 
   tryMove(i: number, x: number, y: number, dx: number, dy: number) {
@@ -560,6 +613,7 @@ export class Sim {
     const S = E[sid];
     if (S.melt === undefined && S.boil === undefined) return false;
     const T = this.temp[i], p = PH[t];
+    if (PYRO[sid] && p === 0) return false; // feste Brennstoffe verbrennen statt zu schmelzen oder zu sieden
     const x = i % this.w, y = (i / this.w) | 0, c = this.cell(x, y);
     if (S.boil !== undefined) {
       const P = Math.max(0.01, 1 + this.pres[c] * P_ATM);
@@ -638,7 +692,7 @@ export class Sim {
     if (t === ID.NEON && life[i] > 0) life[i]--;
     if (e.life) {
       if (--life[i] <= 0) {
-        if (t === ID.FIRE && rnd() < 0.06) this.change(i, 'SMKE');
+        if (t === ID.FIRE) this.burnOut(i);
         else if (t === DSTG && rnd() < 0.35) { const ct = this.ctype[i]; this.place(i, PWDR, temp[i]); this.ctype[i] = ct; }
         else type[i] = 0;
         return;
@@ -653,15 +707,20 @@ export class Sim {
     // Wärmeleitung zwischen Teilchen (Fourier, mit echten Leitwerten)
     const n = this.randNeighbor(x, y);
     if (n >= 0 && type[n] && type[n] !== ID.WALL && t !== ID.WALL) {
-      const d = (temp[n] - temp[i]) * Math.min(ki, this.kf(n)) * 0.5;
-      temp[i] += d; temp[n] -= d;
+      // Beide Teilchen nähern sich der Mischtemperatur (Energieerhaltung: Σ C·T bleibt konstant);
+      // Stoffe mit großer Wärmekapazität ändern ihre Temperatur langsamer
+      const ci = this.cv(i), cn = this.cv(n), f = Math.min(ki, this.kf(n));
+      const teq = (ci * temp[i] + cn * temp[n]) / (ci + cn);
+      temp[i] += (teq - temp[i]) * f; temp[n] += (teq - temp[n]) * f;
     }
     // Wärmeaustausch mit der Umgebungsluft
     // Nur Oberflächenteilchen (Nachbar ist Luft) geben Wärme an die Luft ab – das Innere bleibt lange heiß
     if (st === S_GAS || (n >= 0 && (!type[n] || STATE[type[n]] === S_GAS))) {
       const f = st === S_GAS ? 0.05 : ki * 0.06;
       const d = (temp[i] - this.hv[c]) * f;
-      temp[i] -= d * 0.5; this.hv[c] += d * 0.5;
+      // Große Wärmekapazität = träge Temperaturänderung des Teilchens (Gase und Luftseite unverändert)
+      const slow = st === S_GAS ? 1 : 1 / Math.min(4, Math.max(0.25, this.cv(i)));
+      temp[i] -= d * 0.5 * slow; this.hv[c] += d * 0.5;
     }
 
     if (this.phaseChange(i, t)) return;
@@ -1090,7 +1149,13 @@ export class Sim {
     if (st === S_POWDER) {
       if (this.tryMove(i, x, y, 0, 1) >= 0) return;
       const d = rnd() < 0.5 ? -1 : 1;
-      if (rnd() < 0.85) { if (this.tryMove(i, x, y, d, 1) >= 0) return; if (this.tryMove(i, x, y, -d, 1) >= 0) return; }
+      if (rnd() < 0.85) {
+        if (this.tryMove(i, x, y, d, 1) >= 0) return;
+        if (this.tryMove(i, x, y, -d, 1) >= 0) return;
+        const tp = TOPPLE[this.sub(i)]; // Schüttwinkel des Stoffs
+        if (this.topple(i, x, y, d, tp.k, tp.D)) return;
+        if (this.topple(i, x, y, -d, tp.k, tp.D)) return;
+      }
       // Auftrieb: leichtes Pulver (Schnee, Asche) schwimmt auf Flüssigkeit
       if (y > 0) {
         const up = i - this.w;

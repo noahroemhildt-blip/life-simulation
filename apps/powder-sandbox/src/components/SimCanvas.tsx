@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { Sim, View } from '../sim/engine';
 import { downloadSnapshot, resetExportMemory } from '../sim/exportState';
+import { createStepper } from '../sim/stepper';
 
 // Screen pixels per simulation pixel when the grid is created.
 // Multiplying by √2 halves the number of simulated pixels (50 % fewer).
@@ -20,6 +21,8 @@ export interface Controls {
 
 export interface Status {
   fps: number;
+  /** Simulationsschritte pro Sekunde (fest, unabhängig von der Bildrate) */
+  sps: number;
   count: number;
   probe: { key: string; temp: number; pressure: number; density: number; info: string } | null;
 }
@@ -121,9 +124,13 @@ export default function SimCanvas({ controls, onStatus, onSize, onNotice }: {
     canvas.addEventListener('wheel', onWheel, { passive: false });
     canvas.addEventListener('contextmenu', noMenu);
 
-    let raf = 0, frames = 0, last = performance.now(), fps = 0;
+    let raf = 0, frames = 0, simSteps = 0, last = performance.now(), fps = 0, sps = 0;
+    // Feste Simulationsrate (60 Hz): auf 144-Hz-Monitoren läuft die Simulation nicht schneller, auf langsamen Rechnern holt sie bis zu 4 Schritte pro Bild nach
+    const stepper = createStepper();
     const loop = () => {
       const c = controls.current;
+      const nowT = performance.now();
+      const dueSteps = stepper.advance(nowT, !c.paused);
       if (c.importSim) { adopt(c.importSim); c.importSim = null; }
       if (c.clear) { sim.clearAll(); c.clear = false; }
       if (c.exportReq) {
@@ -137,14 +144,15 @@ export default function SimCanvas({ controls, onStatus, onSize, onNotice }: {
           .catch(() => onNotice('Export failed'));
       }
       if (pointer.down) paintLine();
-      if (!c.paused || c.stepOnce) { sim.step(); c.stepOnce = false; }
+      if (c.stepOnce) { sim.step(); simSteps++; c.stepOnce = false; }
+      else for (let s = 0; s < dueSteps; s++) { sim.step(); simSteps++; }
       sim.render(img.data, c.view);
       ctx.putImageData(img, 0, 0);
       frames++;
       const now = performance.now();
       if (now - last > 400) {
-        fps = Math.round((frames * 1000) / (now - last)); frames = 0; last = now;
-        onStatus({ fps, count: sim.count, probe: pointer.x >= 0 ? sim.probe(pointer.x, pointer.y) : null });
+        fps = Math.round((frames * 1000) / (now - last)); sps = Math.round((simSteps * 1000) / (now - last)); frames = 0; simSteps = 0; last = now;
+        onStatus({ fps, sps, count: sim.count, probe: pointer.x >= 0 ? sim.probe(pointer.x, pointer.y) : null });
       }
       raf = requestAnimationFrame(loop);
     };

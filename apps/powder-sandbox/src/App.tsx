@@ -11,7 +11,7 @@ export default function App() {
   const [size, setSizeState] = useState(4);
   const [paused, setPaused] = useState(false);
   const [view, setView] = useState<View>('normal');
-  const [status, setStatus] = useState<Status>({ fps: 0, count: 0, probe: null });
+  const [status, setStatus] = useState<Status>({ fps: 0, sps: 0, count: 0, probe: null });
   const [notice, setNotice] = useState('');
   const noticeTimer = useRef(0);
   const controls = useRef<Controls>({ selected, size, paused, view, stepOnce: false, clear: false, exportReq: false, importSim: null });
@@ -68,7 +68,7 @@ export default function App() {
   return (
     <div className="flex h-full flex-col bg-background">
       <div className="pointer-events-none fixed left-2 top-1.5 z-10 font-mono text-[10px] text-white/50">
-        {status.fps} FPS · {status.count.toLocaleString('en-US')}
+        {status.fps} FPS · {status.sps} SPS · {status.count.toLocaleString('en-US')}
         {pr && ` · ${pr.key === 'NONE' ? 'Air' : pr.key} ${pr.temp.toFixed(0)} °C · ${pr.density < 10 ? pr.density.toFixed(2) : pr.density.toFixed(0)} kg/m³ · P ${pr.pressure.toFixed(1)}${pr.info ? ` · ${pr.info}` : ''}`}
         {paused && ' · PAUSE'}
         {notice && ` · ${notice}`}
