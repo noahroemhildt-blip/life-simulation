@@ -92,3 +92,36 @@ export const FUEL: Record<string, Fuel> = {
   MGNS: { ash: 0.3, smoke: 0.05 },
   PHOS: { ash: 0, smoke: 0.3 },
 };
+
+/**
+ * Skalierung der Schmelzwärme (1 = realistisch). Kleiner = Stoffe schmelzen/erstarren schneller.
+ */
+export const LATENT_SCALE = 1;
+
+/** Spezifische Schmelzenthalpie in kJ/kg (gerundete Literaturwerte; Stoffe ohne Eintrag: LF_DEFAULT, Näherung) */
+const LF: Record<string, number> = {
+  SAND: 156, SALT: 482, SNOW: 334, WATR: 334, SLTW: 300, OIL: 120, HOIL: 100, TAR: 80, STNE: 400, ACID: 100,
+  NITG: 26, OXYG: 14, HYDR: 58, CO2: 184, METL: 247, GLAS: 140, NITR: 25, WIRE: 205, GOLD: 64, ALUM: 397,
+  MERC: 11, ETHA: 108, BENZ: 130, WAX: 200, SILI: 1790, SLVR: 105, TUNG: 192, INSL: 100, LEAD: 23, CADM: 54,
+  URAN: 38, PLUT: 12, THOR: 60, POLO: 10, RADN: 13, DEUT: 49, HELI: 4, HEVW: 318, BORN: 2060, SODM: 113,
+  SULF: 54, CNCR: 150, TITN: 296, BRCK: 300, PLST: 100, AMMO: 332, CHLR: 188, LITH: 432, NEON: 17, NAPM: 100,
+  TNT: 98, CAUS: 160, GRVL: 400, CLAY: 300, CMNT: 200, GYPS: 200, GRNT: 400, MARB: 400, BASL: 400, OBSD: 300,
+  ASPH: 100, STEL: 270, BRNZ: 190, ZINC: 112, TIN: 59, GLYC: 200, HONY: 100, ACET: 98, PROP: 80, BUTN: 80, ARGN: 28,
+};
+export const LF_DEFAULT = 200;
+
+/**
+ * Schmelzenthalpie als Temperaturäquivalent (K) des Teilchens: so viele Kelvin "Überschuss" muss ein Teilchen am Schmelzpunkt
+ * aufnehmen (Schmelzen, phase 0 = fest) bzw. abgeben (Erstarren, phase 1 = flüssig), bevor der Phasenwechsel eintritt.
+ */
+export function fusionK(key: string, phase: number): number {
+  return Math.max(1, ((LF[key] ?? LF_DEFAULT) * 1000) / cpOf(key, phase) / LATENT_SCALE);
+}
+
+/**
+ * Haftung feuchter Pulver (0 = keine, 1 = voll): nasser Sand/Ton hält steile Wände.
+ * Nur Stoffe, die Wasser aufnehmen und dabei kohäsiv werden.
+ */
+export const COHESION: Record<string, number> = {
+  SAND: 1, CLAY: 1, GYPS: 0.8, DUST: 0.7, CMNT: 0.6, ASH: 0.5, GRVL: 0.2,
+};

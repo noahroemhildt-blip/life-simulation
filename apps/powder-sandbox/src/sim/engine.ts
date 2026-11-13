@@ -1,5 +1,5 @@
 import { ELEMENTS as E, ID } from './elements';
-import { CV_REF, FUEL, GAS_CV_FLOOR, cpOf, reposeOf, toppleParams } from './thermo';
+import { COHESION, CV_REF, FUEL, GAS_CV_FLOOR, cpOf, fusionK, reposeOf, toppleParams } from './thermo';
 
 // Luftsimulation nach dem Vorbild von The Powder Toy (src/simulation/Air.cpp):
 // grobes 4x4-Zellraster mit Druck (pv), Geschwindigkeit (vx/vy) und Lufttemperatur (hv).
@@ -63,6 +63,11 @@ const PYRO = E.map((e) => !!e.flammable && e.burnTemp !== undefined && e.melt !=
 /** Schüttwinkel → Kipp-Parameter (k, D) je Stoff, siehe toppleParams */
 const TOPPLE = E.map((e) => toppleParams(reposeOf(e.key)));
 const FUEL_BY_ID = E.map((e) => FUEL[e.key]);
+/** Schmelzenthalpie als Temperaturäquivalent (K): Schmelzen (fester Zustand) bzw. Erstarren (flüssiger Zustand) */
+const FUS_MELT = E.map((e) => fusionK(e.key, 0));
+const FUS_FREEZE = E.map((e) => fusionK(e.key, 1));
+/** Haftung feuchter Pulver je Stoff (0..1) */
+const COH = E.map((e) => COHESION[e.key] ?? 0);
 
 interface Phys { adv: number; drag: number; airLoss: number; loss: number; grav: number; hotAir: number }
 const BASE: Record<number, Phys> = {
@@ -119,6 +124,8 @@ export class Sim {
   type: Uint8Array; ctype: Uint8Array; shade: Uint8Array;
   temp: Float32Array; life: Int16Array; moved: Uint32Array;
   pvx: Float32Array; pvy: Float32Array;
+  /** Latente Energie (K): bisher aufgenommene/abgegebene Schmelzwärme; Feuchte (0..255) feuchter Pulver */
+  lat: Float32Array; wet: Uint8Array;
   cw: number; ch: number;
   pres: Float32Array; vx: Float32Array; vy: Float32Array; hv: Float32Array;
   opv: Float32Array; ovx: Float32Array; ovy: Float32Array; ohv: Float32Array;
@@ -145,6 +152,7 @@ export class Sim {
     this.type = new Uint8Array(n); this.ctype = new Uint8Array(n); this.shade = new Uint8Array(n);
     this.temp = new Float32Array(n).fill(AMBIENT); this.life = new Int16Array(n); this.moved = new Uint32Array(n);
     this.pvx = new Float32Array(n); this.pvy = new Float32Array(n);
+    this.lat = new Float32Array(n); this.wet = new Uint8Array(n);
     this.volt = new Float32Array(n); this.thr = new Float32Array(n); this.pc = new Uint8Array(n); this.pcc = new Uint8Array(n); this.pct = new Float32Array(n);
     this.pnext = new Int32Array(n).fill(-1); this.pprev = new Uint8Array(n); this.ew = new Uint8Array(n); this.ewOpen = new Int16Array(n);
     this.cw = Math.ceil(w / CELL); this.ch = Math.ceil(h / CELL);
@@ -163,6 +171,7 @@ export class Sim {
   }
 
   clearAll() {
+    this.lat.fill(0); this.wet.fill(0);
     this.type.fill(0); this.life.fill(0); this.temp.fill(AMBIENT); this.pvx.fill(0); this.pvy.fill(0);
     this.en = 0; this.pres.fill(0); this.vx.fill(0); this.vy.fill(0); this.hv.fill(AMBIENT); this.block.fill(0); this.glow.fill(0);
     this.pc.fill(0); this.pnext.fill(-1); this.pprev.fill(0); this.ew.fill(0); this.ewOpen.fill(0); this.ewList = [];
@@ -215,6 +224,7 @@ export class Sim {
     this.life[i] = e.life ? Math.round(e.life * (0.6 + rnd() * 0.8)) : 0;
     this.ctype[i] = 0;
     this.pvx[i] = 0; this.pvy[i] = 0;
+    this.lat[i] = 0; this.wet[i] = 0;
     this.thr[i] = t === TSNS ? 100 : t === PSNS ? 2 : 0;
     if (t !== PIPE) { this.pnext[i] = -1; this.pprev[i] = 0; this.pc[i] = 0; }
     // Neue Teilchen erhalten eine feste Musterung; bei Umwandlung (Bruch, Schmelzen) bleibt die Farbvariation erhalten
@@ -253,6 +263,11 @@ export class Sim {
     let f = temp[a]; temp[a] = temp[b]; temp[b] = f;
     f = pvx[a]; pvx[a] = pvx[b]; pvx[b] = f;
     f = pvy[a]; pvy[a] = pvy[b]; pvy[b] = f;
+    f = this.lat[a]; this.lat[a] = this.lat[b]; this.lat[b] = f;
+    s = this.wet[a]; this.wet[a] = this.wet[b]; this.wet[b] = s;
+    // Leere Zelle: keine Reste (latente Energie/Feuchte) des vorherigen Teilchens behalten
+    if (!type[a]) { this.lat[a] = 0; this.wet[a] = 0; }
+    if (!type[b]) { this.lat[b] = 0; this.wet[b] = 0; }
     this.moved[b] = this.frame;
     this.actNext[(((b / this.w) | 0) >> 4) * this.kw + ((b % this.w) >> 4)] = 1;
   }
@@ -418,6 +433,33 @@ export class Sim {
     // Schwere Flüssigkeit schiebt sich seitlich unter leichtere (Schichtbildung)
     if (sa === S_LIQUID && sb === S_LIQUID) return this.dens(a) > this.dens(b) * 1.01 && rnd() < 0.6;
     return sb === S_GAS && sa !== S_GAS;
+  }
+
+  /**
+   * Feuchte feuchteaufnehmender Pulver (Sand, Ton …): Berührt das Korn Wasser, wird es nass (und nimmt gelegentlich das
+   * Wasserteilchen auf). Kapillarwirkung gleicht die Feuchte zwischen Nachbarkörnern aus, nach oben nur langsam;
+   * ab 70 °C trocknet es. Nasse Körner haften aneinander (siehe move).
+   */
+  wetStep(i: number, n: number) {
+    const { type, wet } = this;
+    if (this.temp[i] > 70) { if (wet[i]) wet[i] = Math.max(0, wet[i] - 10); return; }
+    if (n < 0) return;
+    const tn = type[n];
+    if (tn === ID.WATR || tn === ID.SLTW) {
+      // Ein Wasserteilchen kann etwa fünf Körner vollständig durchfeuchten: es wird mit der Wahrscheinlichkeit aufgebraucht,
+      // die der aufgenommenen Feuchtemenge entspricht (Wasser wird nicht aus dem Nichts verbraucht oder erzeugt)
+      if (wet[i] < 255) { if (rnd() < (255 - wet[i]) / 1275) type[n] = 0; wet[i] = 255; }
+      return;
+    }
+    if (!tn || STATE[tn] !== S_POWDER || COH[this.sub(n)] <= 0) return;
+    const d = wet[n] - wet[i];
+    if (d === 0) return;
+    const up = d > 0 ? n - i > 1 : i - n > 1; // Feuchte wandert von unten nach oben
+    if (up && rnd() > 0.1) return;
+    const t = (Math.abs(d) / 2) | 0;
+    if (!t) return;
+    const sg = d > 0 ? 1 : -1;
+    wet[i] += sg * t; wet[n] -= sg * t;
   }
 
   /** Frei für ein rollendes Korn: Luft, Gas, Flüssigkeit oder Strahlung (kein Pulver/Feststoff, keine geschlossene E-Wand) */
@@ -622,8 +664,23 @@ export class Sim {
       if (p === 2) return T < tb && T < TCRIT[sid] - 273.15 ? this.condense(i, c, sid, T, tb) : false;
     }
     if (S.melt !== undefined) {
-      if (p === 0 && T > S.melt) { this.finishPhase(i, sid, 1, T); return true; }
-      if (p === 1 && T < S.melt - 1) { this.finishPhase(i, sid, 0, T); return true; }
+      // Schmelzwärme: am Schmelzpunkt bleibt die Temperatur stehen, bis die Schmelzenthalpie aufgenommen (Schmelzen) bzw.
+      // abgegeben (Erstarren) ist; erst dann wechselt der Zustand. `lat` zählt die bereits umgesetzte Energie (in K des Teilchens).
+      const lat = this.lat;
+      if (p === 0) {
+        if (T > S.melt || lat[i] > 0) {
+          const L = lat[i] + (T - S.melt);
+          // Überschuss über die Schmelzenthalpie hinaus bleibt als Temperatur erhalten (Energieerhaltung)
+          if (L >= FUS_MELT[sid]) { this.finishPhase(i, sid, 1, S.melt + Math.max(0.5, L - FUS_MELT[sid])); return true; }
+          if (L > 0) { lat[i] = L; this.temp[i] = S.melt; } else { lat[i] = 0; this.temp[i] = S.melt + L; }
+        }
+      } else if (p === 1) {
+        if (T < S.melt || lat[i] > 0) {
+          const L = lat[i] + (S.melt - T);
+          if (L >= FUS_FREEZE[sid]) { this.finishPhase(i, sid, 0, S.melt - Math.max(0.5, L - FUS_FREEZE[sid])); return true; }
+          if (L > 0) { lat[i] = L; this.temp[i] = S.melt; } else { lat[i] = 0; this.temp[i] = S.melt - L; }
+        }
+      }
     }
     return false;
   }
@@ -723,6 +780,8 @@ export class Sim {
       temp[i] -= d * 0.5 * slow; this.hv[c] += d * 0.5;
     }
 
+    if (st === S_POWDER && COH[this.sub(i)] > 0) this.wetStep(i, n);
+
     if (this.phaseChange(i, t)) return;
 
     const pr = st === S_SOLID ? this.load(x, y) : Math.abs(this.pres[c]);
@@ -775,8 +834,18 @@ export class Sim {
     const vmax = st === S_GAS ? 6 : 9, vm = Math.hypot(pvx, pvy);
     if (vm > vmax) { pvx *= vmax / vm; pvy *= vmax / vm; }
     this.pvx[i] = pvx; this.pvy[i] = pvy;
-    this.vx[c] = this.vx[c] * ph.airLoss + ph.drag * pvx;
-    this.vy[c] = this.vy[c] * ph.airLoss + ph.drag * pvy;
+    // Ein aufliegendes Teilchen (darunter Pulver, Flüssigkeit oder Feststoff) fällt nicht: seine Gewichtsbeschleunigung
+    // darf die Luft nicht dauerhaft nach unten schieben – sonst entsteht unter jedem Haufen ein seitlicher Wind,
+    // der ihn auseinanderbläst (Schüttwinkel wäre unerreichbar).
+    const below = i + this.w < type.length ? type[i + this.w] : 0;
+    const rest = st !== S_GAS && below !== 0 && STATE[below] !== S_GAS && STATE[below] !== S_ENERGY;
+    // Schleppkraft auf die Luft hängt von der RELATIVEN Geschwindigkeit ab (Korn gegen Wind): ein Korn, das mit dem Wind
+    // treibt, schiebt ihn nicht weiter an. Mit der absoluten Geschwindigkeit (früher) addierten bis zu 16 Körner pro
+    // Luftzelle mehr, als der Wind abbaut → Rückkopplung, aus Rauschen wird ein Sturm. Gase bleiben wie bisher.
+    const relx = st === S_GAS ? pvx : pvx - ax * 3;
+    const rely = st === S_GAS ? pvy : (rest ? Math.min(pvy, 0) : pvy) - ay * 3;
+    this.vx[c] = this.vx[c] * ph.airLoss + ph.drag * relx;
+    this.vy[c] = this.vy[c] * ph.airLoss + ph.drag * rely;
 
     if (this.moveVel(i, x, y)) return;
     this.move(i, x, y, st, t);
@@ -1149,7 +1218,10 @@ export class Sim {
     if (st === S_POWDER) {
       if (this.tryMove(i, x, y, 0, 1) >= 0) return;
       const d = rnd() < 0.5 ? -1 : 1;
-      if (rnd() < 0.85) {
+      // Feuchte Körner haften aneinander: sie rutschen seltener ab und halten so steile Wände
+      // Haftung sättigt früh: schon ~40 % Feuchte binden den Sand voll (Kapillarbrücken), darüber wird er nicht mehr fester
+      const coh = COH[this.sub(i)] * Math.min(1, this.wet[i] / 100);
+      if (rnd() < 0.85 * (1 - Math.min(1, coh * 1.25))) {
         if (this.tryMove(i, x, y, d, 1) >= 0) return;
         if (this.tryMove(i, x, y, -d, 1) >= 0) return;
         const tp = TOPPLE[this.sub(i)]; // Schüttwinkel des Stoffs
@@ -1349,6 +1421,7 @@ export class Sim {
         else if (t === PIPE && this.pc[i]) { const pt = this.pc[i], g2 = pt === FRZN || pt === MELT || pt === VAPR || pt === PWDR || pt === DSTG; const pcol = variant(g2 ? this.pcc[i] : pt, shade[i]); cr = pcol[0] * 0.8 + 15; cg = pcol[1] * 0.8 + 15; cb = pcol[2] * 0.8 + 15; }
         else if (t === CLNE && this.ctype[i]) { const cc = E[this.ctype[i]].color; cr = cr * 0.75 + cc[0] * 0.25; cg = cg * 0.75 + cc[1] * 0.25; cb = cb * 0.75 + cc[2] * 0.25; }
         else if ((t === TSNS || t === PSNS || t === LSNS) && life[i] > 0) { cr += 50; cg += 50; cb += 30; }
+        if (this.wet[i] && st === S_POWDER) { const k = 1 - 0.42 * (this.wet[i] / 255); cr *= k; cg *= k; cb *= k; } // nasses Pulver ist dunkler
         const tt = temp[i];
         if (t === ID.LAVA || t === MELT) {
           // Lava: Farbe und Helligkeit folgen der Temperatur (Schwarzkörper), erkaltend dunkelrot mit Kruste
@@ -1405,7 +1478,7 @@ export class Sim {
     for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
       const a = y * this.w + x, b = y * o.w + x;
       this.type[a] = o.type[b]; this.ctype[a] = o.ctype[b]; this.shade[a] = o.shade[b]; this.temp[a] = o.temp[b];
-      this.life[a] = o.life[b]; this.pvx[a] = o.pvx[b]; this.pvy[a] = o.pvy[b];
+      this.life[a] = o.life[b]; this.pvx[a] = o.pvx[b]; this.pvy[a] = o.pvy[b]; this.lat[a] = o.lat[b]; this.wet[a] = o.wet[b];
       this.volt[a] = o.volt[b]; this.thr[a] = o.thr[b]; this.pc[a] = o.pc[b]; this.pcc[a] = o.pcc[b]; this.pct[a] = o.pct[b];
       this.pprev[a] = o.pprev[b]; this.ew[a] = o.ew[b]; this.ewOpen[a] = o.ewOpen[b];
       if (o.ew[b]) this.ewList.push(a);
@@ -1438,7 +1511,7 @@ export class Sim {
     const t = this.type[i];
     const c = this.cell(x, y);
     let key = E[t].key;
-    if (t === PWDR) key = `${E[this.ctype[i]].key} (Pulver)`;
+    if (t === PWDR) key = `${E[this.ctype[i]].key} (powder)`;
     else if (t === FRZN || t === MELT || t === VAPR) key = `${E[this.ctype[i]].key} (${PHASE_LABEL[PH[t]]})`;
     else if (t === SPRK) key = E[this.ctype[i]].key;
     let info = '';
@@ -1449,6 +1522,11 @@ export class Sim {
     else if (t === SWCH) info = this.ctype[i] ? 'on' : 'off';
     else if (t === CLNE) info = this.ctype[i] ? `clones ${E[this.ctype[i]].name}` : 'empty';
     else if (t === PIPE && this.pc[i]) info = `contains ${E[this.pc[i]].name}`;
+    if (t && this.wet[i] > 0 && STATE[t] === S_POWDER) info = (info ? info + ' · ' : '') + `wet ${Math.round((this.wet[i] / 255) * 100)}%`;
+    if (t && this.lat[i] > 0.5) {
+      const sid = this.sub(i), solid = PH[t] === 0, need = solid ? FUS_MELT[sid] : FUS_FREEZE[sid];
+      info = (info ? info + ' · ' : '') + `${solid ? 'melting' : 'freezing'} ${Math.min(99, Math.round((100 * this.lat[i]) / need))}%`;
+    }
     if (this.ew[i]) info = (info ? info + ' · ' : '') + (this.ewOpen[i] ? 'E-wall open' : 'E-wall closed');
     return { key, temp: t ? this.temp[i] : this.hv[c], pressure: this.sample(this.pres, x, y), density: this.dens(i), info };
   }
