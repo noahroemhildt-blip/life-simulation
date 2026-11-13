@@ -265,7 +265,7 @@ export function loadSnapshot(snap: unknown): { sim: Sim; skipped: number } {
   for (let i = 0; i < n; i++) { if (sim.type[i]) count++; if (sim.ew[i]) sim.ewList.push(i); }
   sim.count = count + rc;
   sim.frame = Number.isInteger(g.frame) && g.frame >= 0 ? g.frame : 0;
-  sim.act.fill(1); sim.actNext.fill(1);
+  sim.wakeAll();
   return { sim, skipped };
 }
 

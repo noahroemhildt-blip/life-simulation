@@ -81,7 +81,16 @@ const FUS_MELT = E.map((e) => fusionK(e.key, 0));
 const FUS_FREEZE = E.map((e) => fusionK(e.key, 1));
 /** Haftung feuchter Pulver je Stoff (0..1) */
 const COH = E.map((e) => COHESION[e.key] ?? 0);
+/** Wach-Chunks: Stoffe, die sich auch ohne Bewegung ständig verändern oder mit Nachbarn reagieren, lassen ihren Chunk nie einschlafen.
+ *  Ruhende Feststoffe und Pulver (Haufen, Gestein) schlafen ein und kosten dann nichts, bis etwas sie weckt. */
+const ALIVE = new Uint8Array(E.length);
+E.forEach((e, i) => { const st = STATE[i]; if (st === S_GAS || st === S_LIQUID || st === S_ENERGY || e.decay || e.selfHeat || e.heater) ALIVE[i] = 1; });
+for (const k of ['FIRE', 'SPRK', 'CLNE', 'PIPE', 'INST', 'TSNS', 'PSNS', 'LSNS', 'BTRY', 'SALT', 'ACID', 'PLNT', 'LAVA', 'MELT', 'SODM', 'LITH', 'DEUT', 'CAUS', 'CMNT', 'PSCN', 'NSCN', 'SWCH', 'VAPR', 'DSTG'] as const) if (ID[k] !== undefined) ALIVE[ID[k]] = 1;
+const QUIET = 20; // Schritte ohne Veränderung, bevor ein Chunk einschläft (Hysterese gegen zufällig ausbleibende Bewegung)
 
+/** Luftwiderstand (Stellschrauben): gain = Rückwirkung der Teilchen auf die Luft (Schleppkraft), pull = Untergrenze/Obergrenze der Mitnahme
+ *  der Teilchen durch den Wind. Die Schleppkraft wirkt relativ zur Luft und je Teilchen nacheinander → bleibt für jede Dichte stabil. */
+export const airCfg = { gain: 1, gasGain: 1, pullMin: 0.2, pullMax: 0.9 };
 interface Phys { adv: number; drag: number; airLoss: number; loss: number; grav: number; hotAir: number }
 const BASE: Record<number, Phys> = {
   [S_POWDER]: { adv: 0.4, drag: 0.027, airLoss: 0.94, loss: 0.95, grav: 0.1, hotAir: 0 },
@@ -151,7 +160,9 @@ export class Sim {
   gas: Float32Array; gasTmp: Float32Array;
   frame = 0;
   /** Aktive 16×16-Blöcke (leere Blöcke werden nicht simuliert) */
-  kw = 0; act: Uint8Array = new Uint8Array(0); actNext: Uint8Array = new Uint8Array(0);
+  kw = 0; kh = 0; act: Uint8Array = new Uint8Array(0); actNext: Uint8Array = new Uint8Array(0);
+  /** Chunk-Verwaltung: chg = in diesem Schritt verändert/lebendig, quiet = ruhige Schritte in Folge, ccnt = Teilchen je Chunk */
+  chg: Uint8Array = new Uint8Array(0); quiet: Uint8Array = new Uint8Array(0); ccnt: Uint16Array = new Uint16Array(0);
   solidCnt: Uint16Array = new Uint16Array(0);
   fissions = 0;
   en = 0; et = new Uint8Array(EMAX); ex = new Float32Array(EMAX); ey = new Float32Array(EMAX);
@@ -179,8 +190,10 @@ export class Sim {
     this.ohv = new Float32Array(cn);
     this.block = new Uint8Array(cn); this.blockNext = new Uint8Array(cn);
     this.solidCnt = new Uint16Array(cn);
-    this.kw = Math.ceil(w / CHUNK);
-    this.act = new Uint8Array(this.kw * Math.ceil(h / CHUNK)); this.actNext = new Uint8Array(this.act.length);
+    this.kw = Math.ceil(w / CHUNK); this.kh = Math.ceil(h / CHUNK);
+    this.act = new Uint8Array(this.kw * this.kh); this.actNext = new Uint8Array(this.act.length);
+    this.chg = new Uint8Array(this.act.length); this.quiet = new Uint8Array(this.act.length); this.ccnt = new Uint16Array(this.act.length);
+    this.act.fill(1); this.actNext.fill(1);
     this.gw = Math.ceil(w / GLOW); this.gh = Math.ceil(h / GLOW);
     this.glow = new Float32Array(this.gw * this.gh * 3); this.glowTmp = new Float32Array(this.gw * this.gh * 3);
     this.gas = new Float32Array(this.gw * this.gh * 4); this.gasTmp = new Float32Array(this.gw * this.gh * 4);
@@ -195,6 +208,7 @@ export class Sim {
     this.type.fill(0); this.life.fill(0); this.temp.fill(AMBIENT); this.pvx.fill(0); this.pvy.fill(0);
     this.en = 0; this.pres.fill(0); this.vx.fill(0); this.vy.fill(0); this.hv.fill(AMBIENT); this.block.fill(0); this.glow.fill(0);
     this.pc.fill(0); this.pnext.fill(-1); this.pprev.fill(0); this.ew.fill(0); this.ewOpen.fill(0); this.ewList = [];
+    this.ccnt.fill(0); this.wakeAll();
   }
 
   /** Bilinear interpolierter Wert eines Luftfelds an Pixelposition – weiche statt blockiger Übergänge */
@@ -239,7 +253,7 @@ export class Sim {
     if (STATE[t] === S_ENERGY) { const a = rnd() * Math.PI * 2, v = t === PHOT ? 6 : t === NEUT ? 3.5 : t === ELEC ? 2 : 3; this.spawnE(t, i % this.w, (i / this.w) | 0, Math.cos(a) * v, Math.sin(a) * v); return; }
     const fresh = !this.type[i] || STATE[this.type[i]] === S_GAS || STATE[t] === S_GAS;
     this.type[i] = t;
-    this.actNext[(((i / this.w) | 0) >> 4) * this.kw + ((i % this.w) >> 4)] = 1;
+    this.chg[this.chk(i)] = 1;
     this.temp[i] = temp ?? e.temp;
     this.life[i] = e.life ? Math.round(e.life * (0.6 + rnd() * 0.8)) : 0;
     this.ctype[i] = 0;
@@ -289,7 +303,33 @@ export class Sim {
     if (!type[a]) { this.lat[a] = 0; this.wet[a] = 0; }
     if (!type[b]) { this.lat[b] = 0; this.wet[b] = 0; }
     this.moved[b] = this.frame;
-    this.actNext[(((b / this.w) | 0) >> 4) * this.kw + ((b % this.w) >> 4)] = 1;
+    this.chg[this.chk(b)] = 1;
+  }
+
+  /** Chunk-Index eines Pixels */
+  chk(i: number) { return (((i / this.w) | 0) >> 4) * this.kw + ((i % this.w) >> 4); }
+
+  /** Weckt alle Chunks (nach Import, Löschen, Größenänderung) */
+  wakeAll() { this.act.fill(1); this.actNext.fill(1); this.quiet.fill(0); }
+
+  /** Weckt die Chunks im Rechteck samt Nachbarn (Zeichnen, Werkzeuge) */
+  wakeRect(x0: number, y0: number, x1: number, y1: number) {
+    const kx0 = Math.max(0, (x0 >> 4) - 1), kx1 = Math.min(this.kw - 1, (x1 >> 4) + 1), ky0 = Math.max(0, (y0 >> 4) - 1), ky1 = Math.min(this.kh - 1, (y1 >> 4) + 1);
+    for (let ky = ky0; ky <= ky1; ky++) for (let kx = kx0; kx <= kx1; kx++) { this.actNext[ky * this.kw + kx] = 1; this.quiet[ky * this.kw + kx] = 0; }
+  }
+
+  /** Schlafende Chunks mit bewegter/erhitzter Luft (Wind, Druck, Wärme) aufwecken */
+  wakeByAir() {
+    const { act, kw, kh, cw, ch, pres, vx, vy, hv, quiet } = this;
+    for (let ky = 0; ky < kh; ky++) for (let kx = 0; kx < kw; kx++) {
+      const k = ky * kw + kx;
+      if (act[k]) continue;
+      const cy1 = Math.min(ch, (ky << 2) + 4), cx1 = Math.min(cw, (kx << 2) + 4);
+      wake: for (let cy = ky << 2; cy < cy1; cy++) for (let cx = kx << 2; cx < cx1; cx++) {
+        const c = cy * cw + cx;
+        if (Math.abs(pres[c]) > 0.05 || Math.abs(vx[c]) > 0.05 || Math.abs(vy[c]) > 0.05 || Math.abs(hv[c] - AMBIENT) > 1.5) { act[k] = 1; quiet[k] = 0; break wake; }
+      }
+    }
   }
 
   addPressure(x: number, y: number, amount: number) {
@@ -601,9 +641,11 @@ export class Sim {
     const { w, h, type } = this;
     const l2r = this.frame % 2 === 0;
     let count = 0;
-    const { act, actNext, kw, solidCnt } = this;
+    this.wakeByAir();
+    const { act, actNext, kw, kh, solidCnt, chg, quiet, ccnt, life, wet, lat, temp, hv, ctype, cw } = this;
+    for (let k = 0; k < act.length; k++) if (act[k]) ccnt[k] = 0;
     for (let y = h - 1; y >= 0; y--) {
-      const krow = (y >> 4) * kw;
+      const krow = (y >> 4) * kw, crow = (y >> 2) * cw;
       for (let xi = 0; xi < w; xi++) {
         const x = l2r ? xi : w - 1 - xi;
         const k = krow + (x >> 4);
@@ -614,17 +656,40 @@ export class Sim {
         const i = y * w + x;
         const t = type[i];
         if (!t) continue;
-        count++;
-        actNext[k] = 1;
-        if (STATE[t] === S_SOLID) solidCnt[this.cell(x, y)]++;
-        if (t === ID.WALL) { this.blockNext[this.cell(x, y)] = 1; continue; }
-        if (t === CLNE || t === PIPE) { this.blockNext[this.cell(x, y)] = 1; if (t === CLNE) this.cloneStep(i, x, y); else this.pipeStep(i, x, y); continue; }
+        ccnt[k]++;
+        const ci = crow + (x >> 2);
+        if (STATE[t] === S_SOLID) solidCnt[ci]++;
+        // lebendig = verändert sich auch ohne Bewegung (Gas, Flüssigkeit, Reaktionen, Zähler, Temperaturgefälle) → Chunk bleibt wach
+        if (!chg[k]) {
+          let alive = ALIVE[t] === 1 || life[i] > 0 || wet[i] > 0 || lat[i] > 0;
+          if (!alive && (t === PWDR || t === FRZN)) alive = ALIVE[ctype[i]] === 1;
+          if (!alive) { const dT = temp[i] - hv[ci]; alive = dT > 1.5 || dT < -1.5; }
+          if (alive) chg[k] = 1;
+        }
+        if (t === ID.WALL) { this.blockNext[ci] = 1; continue; }
+        if (t === CLNE || t === PIPE) { this.blockNext[ci] = 1; if (t === CLNE) this.cloneStep(i, x, y); else this.pipeStep(i, x, y); continue; }
         if (this.moved[i] === this.frame) continue;
         this.update(i, x, y, t);
+        if (type[i] !== t) chg[k] = 1;
       }
     }
     this.updateEnergy();
     this.ewStep();
+    // Chunk-Aktivität auswerten: veränderte Chunks wecken ihre Nachbarn, ruhige schlafen nach QUIET Schritten ein
+    for (let ky = 0; ky < kh; ky++) for (let kx = 0; kx < kw; kx++) {
+      const k = ky * kw + kx;
+      if (chg[k]) {
+        quiet[k] = 0;
+        for (let yy = Math.max(0, ky - 1); yy <= Math.min(kh - 1, ky + 1); yy++) for (let xx = Math.max(0, kx - 1); xx <= Math.min(kw - 1, kx + 1); xx++) { actNext[yy * kw + xx] = 1; quiet[yy * kw + xx] = 0; }
+      } else if (act[k]) { if (++quiet[k] < QUIET) actNext[k] = 1; }
+      count += ccnt[k];
+      if (!act[k]) { // schlafender Chunk: Luft-Sperrkarte der letzten Berechnung übernehmen
+        const { block, blockNext, ch } = this;
+        const cy1 = Math.min(ch, (ky << 2) + 4), cx1 = Math.min(cw, (kx << 2) + 4);
+        for (let cy = ky << 2; cy < cy1; cy++) for (let cx = kx << 2; cx < cx1; cx++) blockNext[cy * cw + cx] = block[cy * cw + cx];
+      }
+    }
+    chg.fill(0);
     this.count = count + this.en;
     // Feststoffe sind für Luft/Druck undurchlässig: überwiegend feste Luftzellen werden gesperrt
     const half = (CELL * CELL) >> 1;
@@ -840,7 +905,7 @@ export class Sim {
     const ax = this.sample(this.vx, x, y), ay = this.sample(this.vy, x, y);
     // Luftwiderstand: jedes Teilchen wird zur Windrichtung seiner Luftzelle gezogen – leichte Stoffe stark, schwere kaum
     const dn = this.dens(i);
-    const couple = st === S_GAS ? 0.6 : Math.max(0.2, Math.min(0.9, (ph.adv * 60 / Math.sqrt(dn)) * (AIRDRAG[E[t].key] ?? 1)));
+    const couple = st === S_GAS ? 0.6 : Math.max(airCfg.pullMin, Math.min(airCfg.pullMax, (ph.adv * 60 / Math.sqrt(dn)) * (AIRDRAG[E[t].key] ?? 1)));
     let pvx = this.pvx[i] * ph.loss + (ax * 3 - this.pvx[i]) * couple;
     let pvy = this.pvy[i] * ph.loss + (ay * 3 - this.pvy[i]) * couple + ph.grav;
     if (st === S_POWDER || st === S_LIQUID) {
@@ -864,8 +929,9 @@ export class Sim {
     // Luftzelle mehr, als der Wind abbaut → Rückkopplung, aus Rauschen wird ein Sturm. Gase bleiben wie bisher.
     const relx = st === S_GAS ? pvx : pvx - ax * 3;
     const rely = st === S_GAS ? pvy : (rest ? Math.min(pvy, 0) : pvy) - ay * 3;
-    this.vx[c] = this.vx[c] * ph.airLoss + ph.drag * relx;
-    this.vy[c] = this.vy[c] * ph.airLoss + ph.drag * rely;
+    const dg = ph.drag * (st === S_GAS ? airCfg.gasGain : airCfg.gain);
+    this.vx[c] = this.vx[c] * ph.airLoss + dg * relx;
+    this.vy[c] = this.vy[c] * ph.airLoss + dg * rely;
 
     if (this.moveVel(i, x, y)) return;
     this.move(i, x, y, st, t);
@@ -961,7 +1027,7 @@ export class Sim {
   updateEnergy() {
     let k = 0;
     while (k < this.en) {
-      if (this.stepE(k)) k++;
+      if (this.stepE(k)) { const ex = this.ex[k] | 0, ey = this.ey[k] | 0; if (ex >= 0 && ey >= 0 && ex < this.w && ey < this.h) this.chg[(ey >> 4) * this.kw + (ex >> 4)] = 1; k++; }
       else { const l = --this.en; this.et[k] = this.et[l]; this.ex[k] = this.ex[l]; this.ey[k] = this.ey[l]; this.evx[k] = this.evx[l]; this.evy[k] = this.evy[l]; this.elife[k] = this.elife[l]; }
     }
   }
@@ -1288,6 +1354,7 @@ export class Sim {
   paint(cx: number, cy: number, r: number, key: string, wind?: { dx: number; dy: number }) {
     const t = ID[key];
     if (key === 'PIPE') r = 0;
+    this.wakeRect(cx - r - 1, cy - r - 1, cx + r + 1, cy + r + 1);
     for (let dy = -r; dy <= r; dy++) for (let dx = -r; dx <= r; dx++) {
       if (dx * dx + dy * dy > r * r + r * 0.6) continue;
       const x = cx + dx, y = cy + dy;
@@ -1624,7 +1691,7 @@ export class Sim {
       this.pres[a] = o.pres[b]; this.vx[a] = o.vx[b]; this.vy[a] = o.vy[b]; this.hv[a] = o.hv[b];
     }
     for (let k = 0; k < o.en; k++) if (o.ex[k] < this.w && o.ey[k] < this.h) this.spawnE(o.et[k], o.ex[k] | 0, o.ey[k] | 0, o.evx[k], o.evy[k]);
-    this.actNext.fill(1); this.act.fill(1);
+    this.wakeAll();
   }
 
   /** Lokale Gaskonzentration (0..1) in der 5x5-Umgebung – verdünntes Gas wird durchsichtig */
