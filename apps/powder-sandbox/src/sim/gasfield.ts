@@ -180,7 +180,7 @@ export class GasField {
   }
 
   /** Farbe und Deckkraft der Gaswolke an Pixel (x, y): out = [r, g, b, alpha] (bilinear, alle Gasarten gemischt) */
-  shadeAt(x: number, y: number, out: number[]) {
+  shadeAt(x: number, y: number, out: number[], frame = 0) {
     out[3] = 0;
     if (!this.active || !this.tile[(y >> 4) * this.tw + (x >> 4)]) return;
     const { gw, gh } = this;
@@ -188,11 +188,14 @@ export class GasField {
     const ix = fx | 0, iy = fy | 0, tx = fx - ix, ty = fy - iy;
     const a = iy * gw + ix, b = ix + 1 < gw ? a + 1 : a, d = iy + 1 < gh ? a + gw : a, e = d + (b - a);
     let keep = 1, rr = 0, gg = 0, bb = 0, ws = 0;
+    // sanft wabernde Wolkenstruktur (Sandspiel-Look): langsames Rauschen moduliert Dichte und Deckkraft
+    const t = frame, nz = Math.sin(x * 0.31 + t * 0.045 + Math.sin(y * 0.23 - t * 0.03) * 1.7) * 0.5 + Math.sin(y * 0.29 - t * 0.05 + Math.sin(x * 0.19 + t * 0.02) * 1.9) * 0.5;
     for (let s = 0; s < NS; s++) {
       const arr = this.conc[s], v = (arr[a] * (1 - tx) + arr[b] * tx) * (1 - ty) + (arr[d] * (1 - tx) + arr[e] * tx) * ty;
       if (v < 0.004) continue;
-      const sp = GAS_SPECIES[s], kv = sp.k * v, al = Math.min(0.88, kv / (1 + kv)), dn = Math.min(1, v / 2.5);
-      rr += (sp.thin[0] + (sp.dense[0] - sp.thin[0]) * dn) * al; gg += (sp.thin[1] + (sp.dense[1] - sp.thin[1]) * dn) * al; bb += (sp.thin[2] + (sp.dense[2] - sp.thin[2]) * dn) * al;
+      // verdichtetes Gas wirkt dichter, satter und etwas heller (Kompression ist sichtbar)
+      const sp = GAS_SPECIES[s], vn = v * (1 + 0.28 * nz), kv = sp.k * (vn > 0 ? vn : 0), al = Math.min(0.9, 1 - Math.exp(-kv)), dn = Math.min(1, vn / 5), gl = 1 + 0.25 * Math.min(1, v / 12);
+      rr += Math.min(255, (sp.thin[0] + (sp.dense[0] - sp.thin[0]) * dn) * gl) * al; gg += Math.min(255, (sp.thin[1] + (sp.dense[1] - sp.thin[1]) * dn) * gl) * al; bb += Math.min(255, (sp.thin[2] + (sp.dense[2] - sp.thin[2]) * dn) * gl) * al;
       ws += al; keep *= 1 - al;
     }
     if (ws > 0) { out[0] = rr / ws; out[1] = gg / ws; out[2] = bb / ws; out[3] = 1 - keep; }
@@ -249,8 +252,8 @@ export class GasField {
         for (let s = 0; s < NS; s++) if ((mask >> s) & 1) tot += conc[s][c];
         if (occ[c] || tot < 0.0005) { ux[c] = 0; uy[c] = 0; fc[c] = 0; continue; }
         const ax = sim.sample(sim.vx, px + 1, py + 1), ay = sim.sample(sim.vy, px + 1, py + 1);
-        let vx = (ax * 3) / GAS_CELL + Math.sin(cy * 0.21 + tt * 1.55 + 2 * Math.sin(cx * 0.17 - tt * 1.15)) * 0.05 + (rnd() - 0.5) * 0.24;
-        let vy = (ay * 3) / GAS_CELL + Math.sin(cx * 0.19 - tt * 1.35 + 2 * Math.sin(cy * 0.15 + tt * 0.95)) * 0.05 + (rnd() - 0.5) * 0.24;
+        let vx = (ax * 3) / GAS_CELL + Math.sin(cy * 0.21 + tt * 1.55 + 2 * Math.sin(cx * 0.17 - tt * 1.15)) * 0.085 + (rnd() - 0.5) * 0.24;
+        let vy = (ay * 3) / GAS_CELL + Math.sin(cx * 0.19 - tt * 1.35 + 2 * Math.sin(cy * 0.15 + tt * 0.95)) * 0.085 + (rnd() - 0.5) * 0.24;
         // Ausdehnung: überfüllte Zellen (Menge · T/T_Luft > 1) drücken das Gas in Gebiete mit weniger Druck – verdampfte Flüssigkeit verdrängt so die Umgebung
         if (pe[c] > 0 || (cx > 0 && pe[c - 1] > 0) || (cx < gw - 1 && pe[c + 1] > 0) || (cy > 0 && pe[c - gw] > 0) || (cy < gh - 1 && pe[c + gw] > 0)) {
           const pc = pe[c], pl = cx > 0 && !occ[c - 1] ? pe[c - 1] : pc, pr = cx < gw - 1 && !occ[c + 1] ? pe[c + 1] : pc;
@@ -357,7 +360,7 @@ export class GasField {
         this.materialize(sim, cx, cy, c, Tc, mask);
         let left = 0;
         for (let s = 0; s < NS; s++) if (((mask >> s) & 1) && nxt[s][c] > 0) { bits |= 1 << s; left += nxt[s][c]; }
-        pe[c] = Math.max(0, left * ((Tc + 273.15) / (air + 273.15)) - 1.5);
+        pe[c] = Math.max(0, left * ((Tc + 273.15) / (air + 273.15)) - 4); // bis ≈ 4 Einheiten je Zelle lässt sich Gas zusammenpressen, darüber dehnt es sich aus
       }
       if (bits) { any = true; this.mark(kx * TILE, ky * TILE, bits, tileNext, tmaskNext); }
     }

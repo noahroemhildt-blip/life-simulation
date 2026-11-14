@@ -1485,7 +1485,11 @@ export class Sim {
         case 'WIND': if (wind) { const f = 1 - Math.sqrt(dx * dx + dy * dy) / (r + 1); const c = this.cell(x, y); const k = 0.04 * f / (CELL * CELL) * 4; this.vx[c] = Math.max(-MAX_P, Math.min(MAX_P, this.vx[c] + wind.dx * k)); this.vy[c] = Math.max(-MAX_P, Math.min(MAX_P, this.vy[c] + wind.dy * k)); this.pres[c] += (Math.abs(wind.dx) + Math.abs(wind.dy)) * k * 0.05; } break;
         case 'SPRK': if (this.ew[i]) this.ewOpenBlock(i, this.frame * 2 + 1); if (cur === CLNE) this.life[i] = 30; else if (cur && E[cur].conductor && this.life[i] === 0) this.sparkAt(i, V_BAT); break;
         default:
-          if (!cur && (r < 2 || rnd() < 0.6 || STATE[t] === S_SOLID)) this.place(i, t);
+          if (!cur && (r < 2 || rnd() < 0.6 || STATE[t] === S_SOLID)) {
+            // Gas wird direkt ins Feld gemalt: in vorhandenes Gas gemalt verdichtet es sich (Menge addiert sich)
+            if (GAS_OF[t] >= 0 && !(this.ew[i] && !this.ewOpen[i])) this.gf.add(x, y, GAS_OF[t], 1.6, E[t].temp);
+            else this.place(i, t);
+          }
       }
     }
   }
@@ -1745,7 +1749,7 @@ export class Sim {
             r += (gs[0] / gs[3] - r) * a; g += (gs[1] / gs[3] - g) * a; b += (gs[2] / gs[3] - b) * a;
           }
           // Konzentrationsfeld: Rauch (verschiedene Dichten) und CO₂
-          this.gf.shadeAt(x, y, fs);
+          this.gf.shadeAt(x, y, fs, this.frame);
           if (fs[3] > 0.004) { r += (fs[0] - r) * fs[3]; g += (fs[1] - g) * fs[3]; b += (fs[2] - b) * fs[3]; }
         }
         if (lit) {
