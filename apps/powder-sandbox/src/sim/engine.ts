@@ -1,4 +1,5 @@
 import { ELEMENTS as E, ID } from './elements';
+import { GasField } from './gasfield';
 import { COHESION, CV_REF, FUEL, GAS_CV_FLOOR, cpOf, fusionK, reposeOf, toppleParams } from './thermo';
 
 // Luftsimulation nach dem Vorbild von The Powder Toy (src/simulation/Air.cpp):
@@ -36,6 +37,10 @@ const RES_KEY: Record<string, number> = {
 const RES = new Float32Array(E.length).fill(8);
 E.forEach((e, i) => { if (RES_KEY[e.key] !== undefined) RES[i] = RES_KEY[e.key]; });
 const NEUT = ID.NEUT, PROT = ID.PROT, ELEC = ID.ELEC, PHOT = ID.PHOT;
+/** Gas-Konzentrationsfeld: diese Stoffe sperren Zellen; Rauch und CO₂ leben als Menge je Zelle statt als Pixel (s. gasfield.ts) */
+const GBLOCK = new Uint8Array(E.length);
+E.forEach((e, i) => { const st = STATE[i]; GBLOCK[i] = st === S_SOLID || st === S_POWDER || st === S_LIQUID ? 1 : 0; });
+const GAS_SMKE = 0, GAS_CO2 = 1;
 const TRANSPARENT = new Set([ID.GLAS, ID.WATR, ID.ICE, ID.SLTW, ID.HEVW]);
 /** Lichtsystem: Lichtdurchlässigkeit je Stoff (Opazität je Pixel) und Wasser (färbt/dämpft Licht nach Tiefe) */
 export const lightOpts = { on: true };
@@ -175,6 +180,8 @@ export class Sim {
   /** Rohr-Spuren (eine je Bahn der Pinselbreite), Zeichenrichtung */
   pipeLanes: Int32Array = new Int32Array(64).fill(-1); pipeDx = 1; pipeDy = 0;
   ewStamp: Int32Array = new Int32Array(0); ewStack: number[] = [];
+  /** Gas als Konzentrationsfeld (Rauch, CO₂) */
+  gf: GasField;
 
   constructor(w: number, h: number) {
     this.w = w; this.h = h;
@@ -197,6 +204,7 @@ export class Sim {
     this.act = new Uint8Array(this.kw * this.kh); this.actNext = new Uint8Array(this.act.length);
     this.chg = new Uint8Array(this.act.length); this.quiet = new Uint8Array(this.act.length); this.ccnt = new Uint16Array(this.act.length);
     this.act.fill(1); this.actNext.fill(1);
+    this.gf = new GasField(w, h, GBLOCK);
     this.gw = Math.ceil(w / GLOW); this.gh = Math.ceil(h / GLOW);
     this.glow = new Float32Array(this.gw * this.gh * 3); this.glowTmp = new Float32Array(this.gw * this.gh * 3);
     this.gas = new Float32Array(this.gw * this.gh * 4); this.gasTmp = new Float32Array(this.gw * this.gh * 4);
@@ -211,7 +219,7 @@ export class Sim {
     this.type.fill(0); this.life.fill(0); this.temp.fill(AMBIENT); this.pvx.fill(0); this.pvy.fill(0);
     this.en = 0; this.pres.fill(0); this.vx.fill(0); this.vy.fill(0); this.hv.fill(AMBIENT); this.block.fill(0); this.glow.fill(0);
     this.pc.fill(0); this.pnext.fill(-1); this.pprev.fill(0); this.ew.fill(0); this.ewOpen.fill(0); this.ewList = [];
-    this.ccnt.fill(0); this.wakeAll();
+    this.ccnt.fill(0); this.wakeAll(); this.gf.clear();
   }
 
   /** Bilinear interpolierter Wert eines Luftfelds an Pixelposition – weiche statt blockiger Übergänge */
@@ -641,6 +649,7 @@ export class Sim {
     this.solidCnt.fill(0);
     this.updateAir();
     this.updateAir();
+    this.gf.step(this);
     const { w, h, type } = this;
     const l2r = this.frame % 2 === 0;
     let count = 0;
@@ -817,6 +826,9 @@ export class Sim {
   update(i: number, x: number, y: number, t: number) {
     const { type, temp, life } = this;
 
+    // Rauch und CO₂ leben im Konzentrationsfeld: jedes entstehende Gaspixel geht als Menge 1 in seine Zelle über
+    if (t === ID.SMKE || t === ID.CO2) { this.gf.add(x, y, t === ID.SMKE ? GAS_SMKE : GAS_CO2, 1, temp[i]); type[i] = 0; return; }
+
     if (t === SPRK) {
       if (--life[i] <= 0) { type[i] = this.ctype[i] || ID.METL; this.ctype[i] = type[i] === SWCH ? 1 : 0; life[i] = 6; this.volt[i] = 0; }
       else this.spark(i, x, y);
@@ -885,6 +897,12 @@ export class Sim {
     }
 
     if (S.flammable && temp[i] > (S.burnTemp ?? 400)) { this.ignite(i, x, y); return; }
+    if (t === ID.FIRE && this.gf.active && this.gf.at(GAS_CO2, x, y) > 0.4 && rnd() < 0.2) { this.gf.take(GAS_CO2, x, y, 0.1); type[i] = 0; return; } // CO₂ erstickt Flammen
+    if (t === ID.PLNT && this.gf.active && rnd() < 0.01 && this.gf.at(GAS_CO2, x, y) > 0.3) { // Photosynthese
+      this.gf.take(GAS_CO2, x, y, 0.5);
+      const m = this.randNeighbor(x, y);
+      if (m >= 0 && !type[m]) this.place(m, ID.OXYG, temp[i]);
+    }
     if (t === ID.FIRE) {
       // Flammen breiten sich aus: heißes Feuer erzeugt neue Flammen in freien Nachbarzellen
       // Flamme = heißes, reagierendes Gas: gibt Wärme an Nachbarn ab, Brennstoff entzündet sich erst an seiner Zündtemperatur
@@ -1528,10 +1546,11 @@ export class Sim {
       }
       for (let x = 0; x < w; x++) {
         const l = x > 0 ? x - 1 : x, r = x < w - 1 ? x + 1 : x, i3 = (y * w + x) * 3, t = type[y * w + x];
+        const smk = !t && this.gf.active ? Math.exp(-this.gf.opacityAt(x, y)) : 1; // Rauch wirft Schatten
         for (let k = 0; k < 3; k++) {
           const v = smp[x * 3 + k] * 0.9 + (x > 0 ? smp[l * 3 + k] : 1) * 0.05 + (x < w - 1 ? smp[r * 3 + k] : 1) * 0.05;
           sun[i3 + k] = v;
-          cur[x * 3 + k] = t ? v * OPT[t] * (WATER[t] ? WATER_T[k] : 1) : v;
+          cur[x * 3 + k] = t ? v * OPT[t] * (WATER[t] ? WATER_T[k] : 1) : v * smk;
         }
       }
       const tmp = prev; prev = cur; cur = tmp;
@@ -1614,7 +1633,7 @@ export class Sim {
     const n = type.length;
     const lit = view === 'normal' && lightOpts.on;
     if (view === 'normal') { this.updateGlow(); this.updateGas(); if (lit) this.updateLight(); }
-    const gc = [0, 0, 0], gs = [0, 0, 0, 0], lp = [0, 0, 0], sun = this.sun, colW = this.colW;
+    const gc = [0, 0, 0], gs = [0, 0, 0, 0], fs = [0, 0, 0, 0], lp = [0, 0, 0], sun = this.sun, colW = this.colW;
     if (lit) colW.fill(0);
     const PL = Math.log1p(MAX_P);
     for (let i = 0; i < n; i++) {
@@ -1678,6 +1697,9 @@ export class Sim {
             const a = Math.min(0.85, (gs[3] / (GLOW * GLOW)) * 1.4);
             r += (gs[0] / gs[3] - r) * a; g += (gs[1] / gs[3] - g) * a; b += (gs[2] / gs[3] - b) * a;
           }
+          // Konzentrationsfeld: Rauch (verschiedene Dichten) und CO₂
+          this.gf.shadeAt(x, y, fs);
+          if (fs[3] > 0.004) { r += (fs[0] - r) * fs[3]; g += (fs[1] - g) * fs[3]; b += (fs[2] - b) * fs[3]; }
         }
         if (lit) {
           this.gridAt(this.lamp, x, y, lp);
@@ -1741,6 +1763,7 @@ export class Sim {
       this.pres[a] = o.pres[b]; this.vx[a] = o.vx[b]; this.vy[a] = o.vy[b]; this.hv[a] = o.hv[b];
     }
     for (let k = 0; k < o.en; k++) if (o.ex[k] < this.w && o.ey[k] < this.h) this.spawnE(o.et[k], o.ex[k] | 0, o.ey[k] | 0, o.evx[k], o.evy[k]);
+    this.gf.copyFrom(o.gf);
     this.wakeAll();
   }
 
@@ -1778,6 +1801,7 @@ export class Sim {
       info = (info ? info + ' · ' : '') + `${solid ? 'melting' : 'freezing'} ${Math.min(99, Math.round((100 * this.lat[i]) / need))}%`;
     }
     if (this.ew[i]) info = (info ? info + ' · ' : '') + (this.ewOpen[i] ? 'E-wall open' : 'E-wall closed');
+    { const sm = this.gf.at(GAS_SMKE, x, y), cd = this.gf.at(GAS_CO2, x, y); if (sm > 0.05) info += (info ? ' · ' : '') + `smoke ${sm.toFixed(1)}`; if (cd > 0.05) info += (info ? ' · ' : '') + `CO₂ ${cd.toFixed(1)}`; }
     return { key, temp: t ? this.temp[i] : this.hv[c], pressure: this.sample(this.pres, x, y), density: this.dens(i), info };
   }
 }

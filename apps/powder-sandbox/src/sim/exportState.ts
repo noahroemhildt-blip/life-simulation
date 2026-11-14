@@ -1,4 +1,5 @@
 import { ELEMENTS } from './elements';
+import { GAS_SPECIES } from './gasfield';
 import { CELL, Sim } from './engine';
 
 export const SAVE_FORMAT = 'powder-sandbox-save';
@@ -79,6 +80,11 @@ export function buildSnapshot(sim: Sim) {
       temperatureC: f('float32', sim.hv),
       /** Air-blocking cells (walls, solids) that the next simulation step will use */
       blockNext: f('uint8', sim.blockNext),
+    },
+    /** Gas als Konzentrationsfeld (Rauch, CO₂): Menge je Zelle und Gasart plus Temperatur; fehlt in älteren Speicherständen */
+    gas: {
+      cellSize: 2, width: sim.gf.gw, height: sim.gf.gh, species: GAS_SPECIES.map((sp) => sp.key),
+      conc: sim.gf.conc.map((a) => f('float32', a)), temperatureC: f('float32', sim.gf.temp),
     },
     /** Free-flying radiation particles (neutrons, protons, electrons, photons) */
     radiation: {
@@ -258,6 +264,20 @@ export function loadSnapshot(snap: unknown): { sim: Sim; skipped: number } {
     sim.elife.set(decode(rad.life, 'int16', rc, 'radiation.life'));
   }
   sim.en = rc;
+
+  // Gas-Konzentrationsfeld (optional)
+  const gs = s.gas;
+  if (gs && gs.cellSize === 2 && gs.width === sim.gf.gw && gs.height === sim.gf.gh && Array.isArray(gs.species) && Array.isArray(gs.conc)) {
+    const gn = sim.gf.gw * sim.gf.gh;
+    GAS_SPECIES.forEach((sp, k) => {
+      const at = (gs.species as unknown[]).indexOf(sp.key);
+      if (at < 0 || !gs.conc[at]) return;
+      const a = decode(gs.conc[at], 'float32', gn, 'gas.conc');
+      for (let i = 0; i < gn; i++) { const v = a[i]; sim.gf.conc[k][i] = Number.isFinite(v) && v > 0 ? Math.min(v, 1000) : 0; }
+    });
+    if (gs.temperatureC) { const t = decode(gs.temperatureC, 'float32', gn, 'gas.temperatureC'); for (let i = 0; i < gn; i++) sim.gf.temp[i] = Number.isFinite(t[i]) ? t[i] : 22; }
+    sim.gf.rebuild();
+  }
 
   // Derived state
   let count = 0;
