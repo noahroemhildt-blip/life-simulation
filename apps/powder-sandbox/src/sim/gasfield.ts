@@ -105,7 +105,7 @@ export class GasField {
   private occ: Uint8Array;
   tile: Uint8Array; private tileNext: Uint8Array;
   /** Bitmaske der je Kachel (inkl. Nachbarn) vorkommenden Gasarten – nur diese werden gerechnet */
-  private tmask: Uint16Array; private tmaskNext: Uint16Array; private fc: Float32Array; private tr: Float32Array; private pe: Float32Array; private od: Float32Array; private lit: Float32Array;
+  private tmask: Uint16Array; private tmaskNext: Uint16Array; private fc: Float32Array; private tr: Float32Array; private pe: Float32Array;
   active = false;
   private blocks: Uint8Array;
 
@@ -120,7 +120,7 @@ export class GasField {
     this.ux = new Float32Array(n); this.uy = new Float32Array(n); this.occ = new Uint8Array(n);
     this.tile = new Uint8Array(this.tw * this.th); this.tileNext = new Uint8Array(this.tw * this.th);
     this.tmask = new Uint16Array(this.tw * this.th); this.tmaskNext = new Uint16Array(this.tw * this.th);
-    this.fc = new Float32Array(n); this.tr = new Float32Array(n); this.pe = new Float32Array(n); this.od = new Float32Array(n); this.lit = new Float32Array(n).fill(1);
+    this.fc = new Float32Array(n); this.tr = new Float32Array(n); this.pe = new Float32Array(n);
   }
 
   clear() {
@@ -199,33 +199,6 @@ export class GasField {
     return o;
   }
 
-  /**
-   * Beleuchtung der Wolken vor dem Zeichnen: optische Tiefe je Zelle, dann von oben nach unten die Sonnendurchlässigkeit
-   * (Selbstschatten – die Oberseite einer dichten Wolke ist hell, die Unterseite dunkel und bläulich).
-   */
-  prepareLight() {
-    const { gw, gh, tw, th, conc, od, lit, tile, tmask } = this;
-    od.fill(0);
-    for (let ky = 0; ky < th; ky++) for (let kx = 0; kx < tw; kx++) {
-      const ti = ky * tw + kx;
-      if (!tile[ti]) continue;
-      const mask = tmask[ti], cy1 = Math.min(gh, (ky + 1) * TILE), cx1 = Math.min(gw, (kx + 1) * TILE);
-      for (let cy = ky * TILE; cy < cy1; cy++) for (let cx = kx * TILE; cx < cx1; cx++) {
-        const c = cy * gw + cx; let o = 0;
-        for (let s = 0; s < NS; s++) if ((mask >> s) & 1) { const v = conc[s][c]; if (v > 0) o += v * GAS_SPECIES[s].k; }
-        od[c] = o;
-      }
-    }
-    for (let cx = 0; cx < gw; cx++) {
-      let t = 1;
-      for (let cy = 0; cy < gh; cy++) {
-        const c = cy * gw + cx, o = od[c];
-        lit[c] = t;
-        t = t * Math.exp(-0.32 * o) + (1 - t) * (o > 0.02 ? 0.0 : 0.15); // frei von Gas: Licht kehrt zurück
-      }
-    }
-  }
-
   /** Farbe und Deckkraft der Gaswolke an Pixel (x, y): out = [r, g, b, alpha] (bilinear, alle Gasarten gemischt) */
   shadeAt(x: number, y: number, out: number[], frame = 0) {
     out[3] = 0;
@@ -235,8 +208,7 @@ export class GasField {
     const ix = fx | 0, iy = fy | 0;
     let tx = fx - ix, ty = fy - iy; tx = tx * tx * (3 - 2 * tx); ty = ty * ty * (3 - 2 * ty); // weiche Interpolation: keine sichtbaren Zellkanten
     const a = iy * gw + ix, b = ix + 1 < gw ? a + 1 : a, d = iy + 1 < gh ? a + gw : a, e = d + (b - a);
-    const L = (this.lit[a] * (1 - tx) + this.lit[b] * tx) * (1 - ty) + (this.lit[d] * (1 - tx) + this.lit[e] * tx) * ty;
-    let keep = 1, rr = 0, gg = 0, bb = 0, ws = 0, tv = 0;
+    let keep = 1, rr = 0, gg = 0, bb = 0, ws = 0;
     // sanft wabernde Wolkenstruktur (Sandspiel-Look): langsames Rauschen moduliert Dichte und Deckkraft
     // zwei Rauschlagen, die langsam in verschiedene Richtungen driften
     const o1 = (frame * 0.12) | 0, o2 = (frame * 0.07) | 0;
@@ -244,13 +216,9 @@ export class GasField {
     for (let s = 0; s < NS; s++) {
       const arr = this.conc[s], v = (arr[a] * (1 - tx) + arr[b] * tx) * (1 - ty) + (arr[d] * (1 - tx) + arr[e] * tx) * ty;
       if (v < 0.004) continue;
-      // Struktur: an dünnen Rändern reißt die Wolke in Schleier auf, im Kern ist sie gleichmäßiger
-      const sp = GAS_SPECIES[s], wisp = 0.22 + 0.55 * Math.exp(-v * 0.9), vn = v * (1 + wisp * nz), kv = sp.k * (vn > 0 ? vn : 0), al = Math.min(0.92, 1 - Math.exp(-kv)), dn = Math.min(1, vn / 6);
-      // Licht: sonnenbeschienene Seiten warm und hell, Schatten kühl und dunkler; dünnes Gas streut Licht nach vorn (heller)
-      const lc = 0.58 + 0.5 * L, scat = 1 + 0.22 * Math.exp(-v * 0.6), cr = Math.min(1.12, lc * scat), tr = 0.9 + 0.12 * L, tb = 1.08 - 0.12 * L;
-      const c0 = sp.thin[0] + (sp.dense[0] - sp.thin[0]) * dn, c1 = sp.thin[1] + (sp.dense[1] - sp.thin[1]) * dn, c2 = sp.thin[2] + (sp.dense[2] - sp.thin[2]) * dn;
-      rr += Math.min(255, c0 * cr * tr) * al; gg += Math.min(255, c1 * cr * (0.96 + 0.05 * L)) * al; bb += Math.min(255, c2 * cr * tb) * al;
-      tv += v;
+      // verdichtetes Gas wirkt dichter, satter und etwas heller (Kompression ist sichtbar)
+      const sp = GAS_SPECIES[s], vn = v * (1 + 0.28 * nz), kv = sp.k * (vn > 0 ? vn : 0), al = Math.min(0.9, 1 - Math.exp(-kv)), dn = Math.min(1, vn / 5), gl = 1 + 0.25 * Math.min(1, v / 12);
+      rr += Math.min(255, (sp.thin[0] + (sp.dense[0] - sp.thin[0]) * dn) * gl) * al; gg += Math.min(255, (sp.thin[1] + (sp.dense[1] - sp.thin[1]) * dn) * gl) * al; bb += Math.min(255, (sp.thin[2] + (sp.dense[2] - sp.thin[2]) * dn) * gl) * al;
       ws += al; keep *= 1 - al;
     }
     if (ws > 0) { out[0] = rr / ws; out[1] = gg / ws; out[2] = bb / ws; out[3] = 1 - keep; }

@@ -1682,7 +1682,7 @@ export class Sim {
     const { type, temp, shade, life, w } = this;
     const n = type.length;
     const lit = view === 'normal' && lightOpts.on;
-    if (view === 'normal') { this.updateGlow(); this.updateGas(); if (this.gf.active) this.gf.prepareLight(); if (lit) this.updateLight(); }
+    if (view === 'normal') { this.updateGlow(); this.updateGas(); if (lit) this.updateLight(); }
     const gc = [0, 0, 0], gs = [0, 0, 0, 0], fs = [0, 0, 0, 0], lp = [0, 0, 0], sun = this.sun, colW = this.colW;
     if (lit) colW.fill(0);
     const PL = Math.log1p(MAX_P);
