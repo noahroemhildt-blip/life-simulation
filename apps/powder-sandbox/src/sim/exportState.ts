@@ -83,8 +83,8 @@ export function buildSnapshot(sim: Sim) {
     },
     /** Gas als Konzentrationsfeld (Rauch, CO₂): Menge je Zelle und Gasart plus Temperatur; fehlt in älteren Speicherständen */
     gas: {
-      cellSize: 2, width: sim.gf.gw, height: sim.gf.gh, species: GAS_SPECIES.map((sp) => sp.key),
-      conc: sim.gf.conc.map((a) => f('float32', a)), temperatureC: f('float32', sim.gf.temp),
+      cellSize: 2, width: sim.gf.gw, height: sim.gf.gh, species: GAS_SPECIES.filter((_, k) => sim.gf.conc[k].some((v) => v > 0)).map((sp) => sp.key),
+      conc: sim.gf.conc.filter((a) => a.some((v) => v > 0)).map((a) => f('float32', a)), temperatureC: f('float32', sim.gf.temp),
     },
     /** Free-flying radiation particles (neutrons, protons, electrons, photons) */
     radiation: {

@@ -1,4 +1,5 @@
 import type { Sim } from './engine';
+import { ELEMENTS, ID } from './elements';
 
 /**
  * Gas als Konzentrationsfeld statt als einzelne Teilchen.
@@ -23,6 +24,14 @@ export interface GasSpecies {
   decay: number;
   /** Anteil, der je Schritt in jede der vier Nachbarzellen diffundiert */
   diff: number;
+  /** Element-ID des Gaspixels (Rauch, CO₂, Dampf, Methan …) */
+  eid: number;
+  /** reaktives Gas: wird in der Nähe von Flammen, Funken, Lava usw. wieder zu Pixeln, damit Zündung, Explosion und Reaktionen greifen */
+  rx: boolean;
+  /** Zündtemperatur (°C) brennbarer Gase */
+  burn: number;
+  /** hat einen Siedepunkt: kondensiert zur Flüssigkeit/zum Feststoff, sobald die Zelle kälter als der (druckabhängige) Siedepunkt ist */
+  cond: boolean;
   thin: [number, number, number];
   dense: [number, number, number];
   /** Deckkraft je Mengeneinheit (Darstellung) und Lichtabsorption je Pixel (Schatten) */
@@ -30,10 +39,40 @@ export interface GasSpecies {
   opa: number;
 }
 
-export const GAS_SPECIES: GasSpecies[] = [
-  { key: 'SMKE', rel: 1.0, decay: 0.0012, diff: 0.05, thin: [158, 158, 166], dense: [30, 30, 36], k: 0.85, opa: 0.09 },
-  { key: 'CO2', rel: 1.52, decay: 0, diff: 0.035, thin: [200, 212, 224], dense: [170, 190, 210], k: 0.14, opa: 0.012 },
+/**
+ * Alle Gase als Feld. rel = molare Masse / 28,96 (Dichte relativ zu Luft bei gleicher Temperatur):
+ * H₂ 0,07 · He 0,14 · CH₄ 0,55 · NH₃ 0,59 · Dampf 0,62 · Ne 0,70 · N₂ 0,97 · O₂ 1,10 · Ar 1,38 · CO₂/Propan 1,52 · Butan 2,0 · Cl₂ 2,45.
+ * Siedepunkte stehen in elements.ts (boil) und werden vom Feld zur Kondensation genutzt.
+ * Radon, Deuterium, Flammen und Staubwolken bleiben Teilchen (Zerfall bzw. Fusion bzw. eigene Lebensdauer).
+ */
+type Def = [key: string, rel: number, decay: number, diff: number, thin: [number, number, number], dense: [number, number, number], k: number, opa: number];
+const DEFS: Def[] = [
+  ['SMKE', 1.0, 0.0012, 0.05, [158, 158, 166], [30, 30, 36], 0.85, 0.09],
+  ['CO2', 1.52, 0, 0.035, [200, 212, 224], [170, 190, 210], 0.14, 0.012],
+  ['STEM', 0.62, 0, 0.05, [236, 238, 246], [200, 206, 222], 0.3, 0.05],
+  ['GAS', 0.554, 0, 0.06, [232, 232, 172], [200, 200, 120], 0.07, 0.004],
+  ['OXYG', 1.105, 0, 0.05, [170, 200, 255], [130, 170, 255], 0.05, 0.003],
+  ['HYDR', 0.07, 0, 0.09, [240, 244, 255], [220, 230, 255], 0.03, 0.002],
+  ['NITG', 0.967, 0, 0.05, [165, 175, 210], [140, 150, 200], 0.04, 0.003],
+  ['HELI', 0.138, 0, 0.09, [255, 230, 210], [255, 210, 190], 0.03, 0.002],
+  ['AMMO', 0.587, 0, 0.06, [215, 232, 255], [180, 215, 255], 0.09, 0.005],
+  ['CHLR', 2.45, 0, 0.035, [200, 235, 110], [150, 205, 50], 0.22, 0.03],
+  ['NEON', 0.70, 0, 0.07, [255, 160, 140], [255, 90, 70], 0.05, 0.002],
+  ['PROP', 1.52, 0, 0.04, [205, 215, 180], [170, 185, 130], 0.08, 0.005],
+  ['BUTN', 2.0, 0, 0.035, [215, 205, 170], [185, 170, 120], 0.09, 0.006],
+  ['ARGN', 1.38, 0, 0.04, [200, 175, 235], [170, 135, 225], 0.05, 0.003],
 ];
+const NORX = new Set(['SMKE', 'CO2', 'STEM', 'NITG', 'HELI', 'ARGN']);
+export const GAS_SPECIES: GasSpecies[] = DEFS.map(([key, rel, decay, diff, thin, dense, k, opa]) => {
+  const el = ELEMENTS.find((e) => e.key === key)!, sub = ELEMENTS.find((e) => e.key === (el.sub ?? key))!;
+  return { key, rel, decay, diff, thin, dense, k, opa, eid: ID[key], rx: !NORX.has(key), burn: el.flammable ? el.burnTemp ?? 400 : Infinity, cond: sub.boil !== undefined };
+});
+/** Element-ID → Gasart-Index (−1 = kein Feldgas) */
+export const GAS_OF = new Int8Array(ELEMENTS.length).fill(-1);
+GAS_SPECIES.forEach((sp, k) => { GAS_OF[sp.eid] = k; });
+/** Typen, die Gase entzünden oder mit ihnen reagieren (Flamme, Lava, Schmelze, Funke, Natrium/Lithium) */
+const RXT = new Uint8Array(ELEMENTS.length);
+for (const k of ['FIRE', 'LAVA', 'MELT', 'SPRK', 'SODM', 'LITH']) if (ID[k] !== undefined) RXT[ID[k]] = 1;
 const NS = GAS_SPECIES.length;
 const rnd = Math.random;
 
@@ -44,6 +83,8 @@ export class GasField {
   private ux: Float32Array; private uy: Float32Array;
   private occ: Uint8Array;
   tile: Uint8Array; private tileNext: Uint8Array;
+  /** Bitmaske der je Kachel (inkl. Nachbarn) vorkommenden Gasarten – nur diese werden gerechnet */
+  private tmask: Uint16Array; private tmaskNext: Uint16Array; private fc: Float32Array; private tr: Float32Array;
   active = false;
   private blocks: Uint8Array;
 
@@ -57,18 +98,20 @@ export class GasField {
     this.temp = new Float32Array(n).fill(22); this.tacc = new Float32Array(n);
     this.ux = new Float32Array(n); this.uy = new Float32Array(n); this.occ = new Uint8Array(n);
     this.tile = new Uint8Array(this.tw * this.th); this.tileNext = new Uint8Array(this.tw * this.th);
+    this.tmask = new Uint16Array(this.tw * this.th); this.tmaskNext = new Uint16Array(this.tw * this.th);
+    this.fc = new Float32Array(n); this.tr = new Float32Array(n);
   }
 
   clear() {
     for (let s = 0; s < NS; s++) { this.conc[s].fill(0); this.nxt[s].fill(0); }
-    this.temp.fill(22); this.tile.fill(0); this.tileNext.fill(0); this.active = false;
+    this.temp.fill(22); this.tile.fill(0); this.tileNext.fill(0); this.tmask.fill(0); this.tmaskNext.fill(0); this.active = false;
   }
 
-  private mark(cx: number, cy: number, tile = this.tile) {
+  private mark(cx: number, cy: number, bits: number, tile = this.tile, mask = this.tmask) {
     const tx = cx >> 3, ty = cy >> 3;
     for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) {
       const x = tx + dx, y = ty + dy;
-      if (x >= 0 && y >= 0 && x < this.tw && y < this.th) tile[y * this.tw + x] = 1;
+      if (x >= 0 && y >= 0 && x < this.tw && y < this.th) { tile[y * this.tw + x] = 1; mask[y * this.tw + x] |= bits; }
     }
   }
 
@@ -80,7 +123,7 @@ export class GasField {
     const cx = x >> 1, cy = y >> 1, c = cy * this.gw + cx, tot = this.total(c);
     this.temp[c] = tot > 0 ? (this.temp[c] * tot + temp * amount) / (tot + amount) : temp;
     this.conc[s][c] += amount;
-    this.mark(cx, cy); this.active = true;
+    this.mark(cx, cy, 1 << s); this.active = true;
   }
 
   /** Menge der Art s an Pixel (x, y) */
@@ -95,6 +138,35 @@ export class GasField {
     const c = (y >> 1) * this.gw + (x >> 1), v = Math.min(this.conc[s][c], amount);
     this.conc[s][c] -= v;
     return v;
+  }
+
+  /** Reaktionspartner (Flamme, Lava, Funke …) im 3×3-Umfeld von Pixel (x, y)? */
+  reactorAt(sim: Sim, x: number, y: number) {
+    const { w, h, type } = sim;
+    for (let dy = -1; dy <= 1; dy++) {
+      const yy = y + dy; if (yy < 0 || yy >= h) continue;
+      for (let dx = -1; dx <= 1; dx++) { const xx = x + dx; if (xx >= 0 && xx < w && RXT[type[yy * w + xx]]) return true; }
+    }
+    return false;
+  }
+
+  /** Reaktive Gase an Flammen & Co. wieder zu echten Pixeln machen (maximal ein Pixel je freiem Zellpixel und Schritt) */
+  private materialize(sim: Sim, cx: number, cy: number, c: number, T: number, mask: number) {
+    const { w, h, type } = sim, nxt = this.nxt;
+    for (let q = 0; q < 4; q++) {
+      const x = cx * 2 + (q & 1), y = cy * 2 + (q >> 1);
+      if (x >= w || y >= h || type[y * w + x] || (sim.ew[y * w + x] && !sim.ewOpen[y * w + x])) continue;
+      const hot = this.reactorAt(sim, x, y);
+      let tot = 0;
+      for (let s = 0; s < NS; s++) { const sp = GAS_SPECIES[s]; if (((mask >> s) & 1) && sp.rx && (hot || T > sp.burn)) tot += nxt[s][c]; }
+      if (tot < 0.5) continue;
+      let r = rnd() * tot;
+      for (let s = 0; s < NS; s++) {
+        const sp = GAS_SPECIES[s]; if (!((mask >> s) & 1) || !sp.rx || !(hot || T > sp.burn)) continue;
+        r -= nxt[s][c];
+        if (r <= 0) { nxt[s][c] = Math.max(0, nxt[s][c] - 1); sim.place(y * w + x, sp.eid, T); break; }
+      }
+    }
   }
 
   /** Lichtabsorption je Pixel an (x, y) – Rauch wirft Schatten */
@@ -127,11 +199,13 @@ export class GasField {
 
   /** Nach dem Laden / Größenänderung: Kacheln mit Gas markieren */
   rebuild() {
-    this.tile.fill(0); this.active = false;
+    this.tile.fill(0); this.tmask.fill(0); this.active = false;
     for (let cy = 0; cy < this.gh; cy++) for (let cx = 0; cx < this.gw; cx++) {
       const c = cy * this.gw + cx;
       for (let s = 0; s < NS; s++) { const v = this.conc[s][c]; if (!(v >= 0)) this.conc[s][c] = 0; }
-      if (this.total(c) > 0) { this.mark(cx, cy); this.active = true; }
+      let bits = 0;
+      for (let s = 0; s < NS; s++) if (this.conc[s][c] > 0) bits |= 1 << s;
+      if (bits) { this.mark(cx, cy, bits); this.active = true; }
     }
   }
 
@@ -147,17 +221,18 @@ export class GasField {
 
   step(sim: Sim) {
     if (!this.active) return;
-    const { gw, gh, tw, th, conc, nxt, temp, tacc, ux, uy, occ, tile, tileNext, blocks } = this;
+    const { gw, gh, tw, th, conc, nxt, temp, tacc, ux, uy, occ, tile, tileNext, blocks, tmask, tmaskNext, fc, tr } = this;
     const { type, w, h } = sim;
     const tt = sim.frame * 0.02;
 
-    // Durchgang A: Zellen der aktiven Kacheln vorbereiten (Puffer leeren, Belegung, Geschwindigkeit)
+    // Durchgang A: Zellen der aktiven Kacheln vorbereiten (Belegung, Strömung ohne Auftrieb, Mischungsgrößen)
     for (let ky = 0; ky < th; ky++) for (let kx = 0; kx < tw; kx++) {
-      if (!tile[ky * tw + kx]) continue;
+      const ti = ky * tw + kx;
+      if (!tile[ti]) continue;
+      const mask = tmask[ti];
       const cy1 = Math.min(gh, (ky + 1) * TILE), cx1 = Math.min(gw, (kx + 1) * TILE);
       for (let cy = ky * TILE; cy < cy1; cy++) for (let cx = kx * TILE; cx < cx1; cx++) {
         const c = cy * gw + cx;
-        for (let s = 0; s < NS; s++) nxt[s][c] = 0;
         tacc[c] = 0;
         const px = cx * 2, py = cy * 2;
         let cnt = 0;
@@ -169,48 +244,56 @@ export class GasField {
           else if (sim.ew[i] && !sim.ewOpen[i]) cnt += 2;
         }
         occ[c] = cnt >= 2 ? 1 : 0;
-        let tot = 0, wsum = 0;
-        for (let s = 0; s < NS; s++) { const v = conc[s][c]; tot += v; wsum += v * GAS_SPECIES[s].rel; }
-        if (occ[c] || tot < 0.0005) { ux[c] = 0; uy[c] = 0; continue; }
+        let tot = 0;
+        for (let s = 0; s < NS; s++) if ((mask >> s) & 1) tot += conc[s][c];
+        if (occ[c] || tot < 0.0005) { ux[c] = 0; uy[c] = 0; fc[c] = 0; continue; }
         const ax = sim.sample(sim.vx, px + 1, py + 1), ay = sim.sample(sim.vy, px + 1, py + 1);
-        // Auftrieb: Mischungsdichte relativ zur Luft; heißes Gas ist leicht, schwere Gase (CO₂) sinken
-        const f = Math.min(1, tot / 2), dens = (wsum / tot) * (293.15 / (temp[c] + 273.15)), buoy = f * (1 - dens);
         let vx = (ax * 3) / GAS_CELL + Math.sin(cy * 0.21 + tt * 1.55 + 2 * Math.sin(cx * 0.17 - tt * 1.15)) * 0.05 + (rnd() - 0.5) * 0.24;
-        let vy = (ay * 3 - BUOY * buoy) / GAS_CELL + Math.sin(cx * 0.19 - tt * 1.35 + 2 * Math.sin(cy * 0.15 + tt * 0.95)) * 0.05 + (rnd() - 0.5) * 0.24;
+        let vy = (ay * 3) / GAS_CELL + Math.sin(cx * 0.19 - tt * 1.35 + 2 * Math.sin(cy * 0.15 + tt * 0.95)) * 0.05 + (rnd() - 0.5) * 0.24;
         if (vx > MAX_U) vx = MAX_U; else if (vx < -MAX_U) vx = -MAX_U;
-        if (vy > MAX_U) vy = MAX_U; else if (vy < -MAX_U) vy = -MAX_U;
+        if (vy > MAX_U - 1) vy = MAX_U - 1; else if (vy < -(MAX_U - 1)) vy = -(MAX_U - 1);
         ux[c] = vx; uy[c] = vy;
+        // Auftrieb je Gasart: Dichte relativ zur Umgebungsluft (ideales Gasgesetz: heiß = leicht, H₂/He steigen, Cl₂/CO₂ sinken)
+        fc[c] = Math.min(1, tot / 2);
+        tr[c] = (sim.hv[sim.cell(px + 1, py + 1)] + 273.15) / (temp[c] + 273.15);
       }
     }
 
     // Durchgang B: Mengen verteilen (konservativ: gesperrte Ziele geben die Menge an die Quellzelle zurück)
     for (let ky = 0; ky < th; ky++) for (let kx = 0; kx < tw; kx++) {
-      if (!tile[ky * tw + kx]) continue;
+      const ti = ky * tw + kx;
+      if (!tile[ti]) continue;
+      const mask = tmask[ti];
       const cy1 = Math.min(gh, (ky + 1) * TILE), cx1 = Math.min(gw, (kx + 1) * TILE);
       for (let cy = ky * TILE; cy < cy1; cy++) for (let cx = kx * TILE; cx < cx1; cx++) {
         const c = cy * gw + cx;
-        let tot = 0;
-        for (let s = 0; s < NS; s++) tot += conc[s][c];
-        if (tot <= 0) continue;
         const T = temp[c];
         if (occ[c]) {
-          // Zelle wurde zugebaut: Gas weicht in freie Nachbarzellen aus
+          // Zelle wurde zugebaut: Gas weicht in freie Nachbarzellen aus (ohne freie Nachbarn bleibt es liegen)
           let free = 0;
           for (let q = 0; q < 4; q++) { const nx = cx + (q === 0 ? -1 : q === 1 ? 1 : 0), ny = cy + (q === 2 ? -1 : q === 3 ? 1 : 0); if (nx >= 0 && ny >= 0 && nx < gw && ny < gh && !occ[ny * gw + nx]) free++; }
-          if (!free) continue;
-          for (let q = 0; q < 4; q++) {
-            const nx = cx + (q === 0 ? -1 : q === 1 ? 1 : 0), ny = cy + (q === 2 ? -1 : q === 3 ? 1 : 0);
-            if (nx < 0 || ny < 0 || nx >= gw || ny >= gh) continue;
-            const d = ny * gw + nx; if (occ[d]) continue;
-            for (let s = 0; s < NS; s++) { const part = conc[s][c] / free; nxt[s][d] += part; tacc[d] += part * T; }
+          for (let s = 0; s < NS; s++) {
+            if (!((mask >> s) & 1)) continue;
+            const m = conc[s][c]; if (m <= 0) continue;
+            if (!free) { nxt[s][c] += m; tacc[c] += m * T; continue; }
+            for (let q = 0; q < 4; q++) {
+              const nx = cx + (q === 0 ? -1 : q === 1 ? 1 : 0), ny = cy + (q === 2 ? -1 : q === 3 ? 1 : 0);
+              if (nx < 0 || ny < 0 || nx >= gw || ny >= gh) continue;
+              const d = ny * gw + nx; if (occ[d]) continue;
+              nxt[s][d] += m / free; tacc[d] += (m / free) * T;
+            }
           }
           continue;
         }
-        const fx = cx + ux[c], fy = cy + uy[c], ix = Math.floor(fx), iy = Math.floor(fy), tx = fx - ix, ty = fy - iy;
+        const f = fc[c], r = tr[c], bx = cx + ux[c];
         for (let s = 0; s < NS; s++) {
+          if (!((mask >> s) & 1)) continue;
           const m = conc[s][c];
           if (m <= 0) continue;
           const sp = GAS_SPECIES[s], n4 = nxt[s], move = m * (1 - 4 * sp.diff);
+          let vy = uy[c] - (BUOY * f * (1 - sp.rel * r)) / GAS_CELL;
+          if (vy > MAX_U) vy = MAX_U; else if (vy < -MAX_U) vy = -MAX_U;
+          const fx = bx, fy = cy + vy, ix = Math.floor(fx), iy = Math.floor(fy), tx = fx - ix, ty = fy - iy;
           // Strömung: bilineare Verteilung auf die vier Zielzellen
           for (let q = 0; q < 4; q++) {
             const dx = ix + (q & 1), dy = iy + (q >> 1), wgt = ((q & 1) ? tx : 1 - tx) * ((q >> 1) ? ty : 1 - ty), part = move * wgt;
@@ -231,33 +314,46 @@ export class GasField {
       }
     }
 
-    // Durchgang C: Zerfall, Abkühlung zur Lufttemperatur, Kacheln neu bestimmen
-    tileNext.fill(0);
+    // Durchgang C: Zerfall, Abkühlung zur Lufttemperatur, Kondensation, Reaktionen, Kacheln neu bestimmen
+    tileNext.fill(0); tmaskNext.fill(0);
     let any = false;
     for (let ky = 0; ky < th; ky++) for (let kx = 0; kx < tw; kx++) {
-      if (!tile[ky * tw + kx]) continue;
+      const ti = ky * tw + kx;
+      if (!tile[ti]) continue;
+      const mask = tmask[ti];
       const cy1 = Math.min(gh, (ky + 1) * TILE), cx1 = Math.min(gw, (kx + 1) * TILE);
-      let has = false;
+      let bits = 0;
       for (let cy = ky * TILE; cy < cy1; cy++) for (let cx = kx * TILE; cx < cx1; cx++) {
         const c = cy * gw + cx;
         let tot = 0;
-        for (let s = 0; s < NS; s++) tot += nxt[s][c];
+        for (let s = 0; s < NS; s++) if ((mask >> s) & 1) { tot += nxt[s][c]; conc[s][c] = 0; }
         const air = sim.hv[sim.cell(cx * 2, cy * 2)];
         if (tot <= 0) { temp[c] = air; continue; }
         const T = tacc[c] / tot;
         let alive = 0;
         for (let s = 0; s < NS; s++) {
+          if (!((mask >> s) & 1)) continue;
           let v = nxt[s][c] * (1 - GAS_SPECIES[s].decay);
-          if (v < 0.003) v = 0; // dünne Reste lösen sich auf
+          if (v < 0.0008) v = 0; // dünne Reste lösen sich auf
           nxt[s][c] = v; alive += v;
         }
-        temp[c] = alive > 0 ? T + (air - T) * 0.04 : air;
-        if (alive > 0) has = true;
+        if (alive <= 0) { temp[c] = air; continue; }
+        temp[c] = T + (air - T) * 0.03;
+        const Tc = temp[c];
+        // Siedepunkte: unterhalb der (druckabhängigen) Siedetemperatur kondensiert das Gas zu Flüssigkeit bzw. Feststoff
+        for (let s = 0; s < NS; s++) {
+          const sp = GAS_SPECIES[s], v = nxt[s][c];
+          if (!sp.cond || v < 0.2) continue;
+          const used = sim.gasPhase(sp.eid, cx * 2, cy * 2, Tc, v);
+          if (used > 0) nxt[s][c] = v - used < 0.003 ? 0 : v - used;
+        }
+        this.materialize(sim, cx, cy, c, Tc, mask);
+        for (let s = 0; s < NS; s++) if (((mask >> s) & 1) && nxt[s][c] > 0) bits |= 1 << s;
       }
-      if (has) { any = true; this.mark(kx * TILE, ky * TILE, tileNext); }
+      if (bits) { any = true; this.mark(kx * TILE, ky * TILE, bits, tileNext, tmaskNext); }
     }
     for (let s = 0; s < NS; s++) { const a = conc[s]; conc[s] = nxt[s]; nxt[s] = a; }
-    this.tile = tileNext; this.tileNext = tile;
+    this.tile = tileNext; this.tileNext = tile; this.tmask = tmaskNext; this.tmaskNext = tmask;
     this.active = any;
   }
 }

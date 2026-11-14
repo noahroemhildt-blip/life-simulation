@@ -1,5 +1,5 @@
 import { ELEMENTS as E, ID } from './elements';
-import { GasField } from './gasfield';
+import { GasField, GAS_OF, GAS_SPECIES } from './gasfield';
 import { COHESION, CV_REF, FUEL, GAS_CV_FLOOR, cpOf, fusionK, reposeOf, toppleParams } from './thermo';
 
 // Luftsimulation nach dem Vorbild von The Powder Toy (src/simulation/Air.cpp):
@@ -810,6 +810,39 @@ export class Sim {
     return true;
   }
 
+  /**
+   * Kondensation von Feldgas: Gasart `eid` (Menge m, Temperatur T) in der Zelle bei Pixel (px, py).
+   * Unterhalb des druckabhängigen Siedepunkts entstehen Flüssigkeits- bzw. Feststoffpixel (Wärmeabgabe, Unterdruck);
+   * ein Flüssigkeitspixel verbraucht 1 + EXTRA Gaseinheiten (Volumenfaktor wie beim Verdampfen). Liefert die verbrauchte Menge.
+   */
+  gasPhase(eid: number, px: number, py: number, T: number, m: number): number {
+    const sid = SUBID[eid], S = E[sid];
+    if (S.boil === undefined) return 0;
+    const c = this.cell(px, py), P = Math.max(0.01, 1 + this.pres[c] * P_ATM), tb = this.boilAt(sid, P);
+    if (!(T < tb && T < TCRIT[sid] - 273.15)) return 0;
+    const ext = EXTRA[sid], per = 1 + ext;
+    let nLiq = (m * Math.min(1, (tb - T) / 10 + 0.02) * 0.5) / per;
+    let k = Math.floor(nLiq); if (rnd() < nLiq - k) k++;
+    let used = 0;
+    const lat = HVAP[sid] * 0.4;
+    for (let a = 0; a < k && used + per <= m + 0.5; a++) {
+      const free: number[] = [];
+      for (let q = 0; q < 4; q++) {
+        const x = px + (q & 1), y = py + (q >> 1);
+        if (x >= this.w || y >= this.h) continue;
+        const j = y * this.w + x;
+        if (!this.type[j] && !(this.ew[j] && !this.ewOpen[j])) free.push(j);
+      }
+      if (!free.length) break;
+      const j = free[(rnd() * free.length) | 0];
+      this.pres[c] = Math.max(-MAX_P, this.pres[c] - (VF[sid] * EXPAND) / per);
+      this.hv[c] += lat * 0.2;
+      this.setPhase(j, sid, S.melt !== undefined && T < S.melt - 1 ? 0 : 1, Math.min(tb - 0.5, T + lat * 0.5));
+      used += per;
+    }
+    return Math.min(used, m);
+  }
+
   condense(i: number, c: number, sid: number, T: number, tb: number) {
     if (rnd() > Math.min(1, (tb - T) / 10 + 0.02) * 0.5) return false;
     const lat = HVAP[sid] * 0.4, ext = EXTRA[sid];
@@ -827,7 +860,9 @@ export class Sim {
     const { type, temp, life } = this;
 
     // Rauch und CO₂ leben im Konzentrationsfeld: jedes entstehende Gaspixel geht als Menge 1 in seine Zelle über
-    if (t === ID.SMKE || t === ID.CO2) { this.gf.add(x, y, t === ID.SMKE ? GAS_SMKE : GAS_CO2, 1, temp[i]); type[i] = 0; return; }
+    // (reaktive Gase bleiben Pixel, solange Flamme, Funke, Lava … daneben ist oder sie selbst zündheiß sind)
+    const gsp = GAS_OF[t];
+    if (gsp >= 0 && !(GAS_SPECIES[gsp].rx && (temp[i] > GAS_SPECIES[gsp].burn || this.gf.reactorAt(this, x, y)))) { this.gf.add(x, y, gsp, 1, temp[i]); type[i] = 0; return; }
 
     if (t === SPRK) {
       if (--life[i] <= 0) { type[i] = this.ctype[i] || ID.METL; this.ctype[i] = type[i] === SWCH ? 1 : 0; life[i] = 6; this.volt[i] = 0; }
@@ -1801,7 +1836,7 @@ export class Sim {
       info = (info ? info + ' · ' : '') + `${solid ? 'melting' : 'freezing'} ${Math.min(99, Math.round((100 * this.lat[i]) / need))}%`;
     }
     if (this.ew[i]) info = (info ? info + ' · ' : '') + (this.ewOpen[i] ? 'E-wall open' : 'E-wall closed');
-    { const sm = this.gf.at(GAS_SMKE, x, y), cd = this.gf.at(GAS_CO2, x, y); if (sm > 0.05) info += (info ? ' · ' : '') + `smoke ${sm.toFixed(1)}`; if (cd > 0.05) info += (info ? ' · ' : '') + `CO₂ ${cd.toFixed(1)}`; }
+    if (this.gf.active) GAS_SPECIES.forEach((sp, k) => { const v = this.gf.at(k, x, y); if (v > 0.05) info += (info ? ' · ' : '') + `${E[sp.eid].name.toLowerCase()} ${v.toFixed(1)}`; });
     return { key, temp: t ? this.temp[i] : this.hv[c], pressure: this.sample(this.pres, x, y), density: this.dens(i), info };
   }
 }
