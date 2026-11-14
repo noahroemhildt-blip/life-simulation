@@ -75,6 +75,26 @@ GAS_SPECIES.forEach((sp, k) => { GAS_OF[sp.eid] = k; });
 const RXT = new Uint8Array(ELEMENTS.length);
 for (const k of ['FIRE', 'LAVA', 'MELT', 'SPRK', 'SODM', 'LITH']) if (ID[k] !== undefined) RXT[ID[k]] = 1;
 const NS = GAS_SPECIES.length;
+
+/** Glatte, kachelbare Rauschtextur (128², Werte −1..1) für die wabernde Wolkenstruktur – kein Gittermuster wie bei Sinuswellen */
+const NT = 128;
+const NOISE = (() => {
+  const out = new Float32Array(NT * NT);
+  let seed = 1234567;
+  const rand = () => { seed = (seed * 1664525 + 1013904223) >>> 0; return seed / 4294967296; };
+  for (const [cell, amp] of [[32, 0.55], [16, 0.3], [8, 0.15]] as const) {
+    const n = NT / cell, lat = new Float32Array(n * n);
+    for (let i = 0; i < lat.length; i++) lat[i] = rand() * 2 - 1;
+    for (let y = 0; y < NT; y++) for (let x = 0; x < NT; x++) {
+      const fx = x / cell, fy = y / cell, ix = Math.floor(fx), iy = Math.floor(fy);
+      let tx = fx - ix, ty = fy - iy; tx = tx * tx * (3 - 2 * tx); ty = ty * ty * (3 - 2 * ty);
+      const x0 = ix % n, x1 = (ix + 1) % n, y0 = iy % n, y1 = (iy + 1) % n;
+      const a = lat[y0 * n + x0], b = lat[y0 * n + x1], c = lat[y1 * n + x0], d = lat[y1 * n + x1];
+      out[y * NT + x] += amp * ((a * (1 - tx) + b * tx) * (1 - ty) + (c * (1 - tx) + d * tx) * ty);
+    }
+  }
+  return out;
+})();
 const rnd = Math.random;
 
 export class GasField {
@@ -185,11 +205,14 @@ export class GasField {
     if (!this.active || !this.tile[(y >> 4) * this.tw + (x >> 4)]) return;
     const { gw, gh } = this;
     const fx = Math.min(gw - 1.001, Math.max(0, (x + 0.5) / GAS_CELL - 0.5)), fy = Math.min(gh - 1.001, Math.max(0, (y + 0.5) / GAS_CELL - 0.5));
-    const ix = fx | 0, iy = fy | 0, tx = fx - ix, ty = fy - iy;
+    const ix = fx | 0, iy = fy | 0;
+    let tx = fx - ix, ty = fy - iy; tx = tx * tx * (3 - 2 * tx); ty = ty * ty * (3 - 2 * ty); // weiche Interpolation: keine sichtbaren Zellkanten
     const a = iy * gw + ix, b = ix + 1 < gw ? a + 1 : a, d = iy + 1 < gh ? a + gw : a, e = d + (b - a);
     let keep = 1, rr = 0, gg = 0, bb = 0, ws = 0;
     // sanft wabernde Wolkenstruktur (Sandspiel-Look): langsames Rauschen moduliert Dichte und Deckkraft
-    const t = frame, nz = Math.sin(x * 0.31 + t * 0.045 + Math.sin(y * 0.23 - t * 0.03) * 1.7) * 0.5 + Math.sin(y * 0.29 - t * 0.05 + Math.sin(x * 0.19 + t * 0.02) * 1.9) * 0.5;
+    // zwei Rauschlagen, die langsam in verschiedene Richtungen driften
+    const o1 = (frame * 0.12) | 0, o2 = (frame * 0.07) | 0;
+    const nz = NOISE[(((y + o1) & (NT - 1)) * NT) + ((x + o2) & (NT - 1))] * 0.6 + NOISE[(((y * 2 - o2) & (NT - 1)) * NT) + ((x * 2 + o1) & (NT - 1))] * 0.4;
     for (let s = 0; s < NS; s++) {
       const arr = this.conc[s], v = (arr[a] * (1 - tx) + arr[b] * tx) * (1 - ty) + (arr[d] * (1 - tx) + arr[e] * tx) * ty;
       if (v < 0.004) continue;
@@ -252,8 +275,8 @@ export class GasField {
         for (let s = 0; s < NS; s++) if ((mask >> s) & 1) tot += conc[s][c];
         if (occ[c] || tot < 0.0005) { ux[c] = 0; uy[c] = 0; fc[c] = 0; continue; }
         const ax = sim.sample(sim.vx, px + 1, py + 1), ay = sim.sample(sim.vy, px + 1, py + 1);
-        let vx = (ax * 3) / GAS_CELL + Math.sin(cy * 0.21 + tt * 1.55 + 2 * Math.sin(cx * 0.17 - tt * 1.15)) * 0.085 + (rnd() - 0.5) * 0.24;
-        let vy = (ay * 3) / GAS_CELL + Math.sin(cx * 0.19 - tt * 1.35 + 2 * Math.sin(cy * 0.15 + tt * 0.95)) * 0.085 + (rnd() - 0.5) * 0.24;
+        let vx = (ax * 3) / GAS_CELL + Math.sin(cy * 0.21 + tt * 1.55 + 2 * Math.sin(cx * 0.17 - tt * 1.15)) * 0.085 + (rnd() - 0.5) * 0.08;
+        let vy = (ay * 3) / GAS_CELL + Math.sin(cx * 0.19 - tt * 1.35 + 2 * Math.sin(cy * 0.15 + tt * 0.95)) * 0.085 + (rnd() - 0.5) * 0.08;
         // Ausdehnung: überfüllte Zellen (Menge · T/T_Luft > 1) drücken das Gas in Gebiete mit weniger Druck – verdampfte Flüssigkeit verdrängt so die Umgebung
         if (pe[c] > 0 || (cx > 0 && pe[c - 1] > 0) || (cx < gw - 1 && pe[c + 1] > 0) || (cy > 0 && pe[c - gw] > 0) || (cy < gh - 1 && pe[c + gw] > 0)) {
           const pc = pe[c], pl = cx > 0 && !occ[c - 1] ? pe[c - 1] : pc, pr = cx < gw - 1 && !occ[c + 1] ? pe[c + 1] : pc;
@@ -300,7 +323,9 @@ export class GasField {
           if (!((mask >> s) & 1)) continue;
           const m = conc[s][c];
           if (m <= 0) continue;
-          const sp = GAS_SPECIES[s], n4 = nxt[s], move = m * (1 - 4 * sp.diff);
+          const sp = GAS_SPECIES[s], n4 = nxt[s];
+          // dichtes Gas diffundiert stärker (verteilt sich glatt, keine harten Pixelkanten); 8 Nachbarn, diagonal halb so stark
+          const df = Math.min(0.1, sp.diff * (1 + 0.12 * Math.min(m, 10))), move = m * (1 - 4.2 * df);
           let vy = uy[c] - (BUOY * f * (1 - sp.rel * r)) / GAS_CELL;
           if (vy > MAX_U) vy = MAX_U; else if (vy < -MAX_U) vy = -MAX_U;
           const fx = bx, fy = cy + vy, ix = Math.floor(fx), iy = Math.floor(fy), tx = fx - ix, ty = fy - iy;
@@ -312,10 +337,11 @@ export class GasField {
             const d = dy * gw + dx;
             if (occ[d]) { n4[c] += part; tacc[c] += part * T; } else { n4[d] += part; tacc[d] += part * T; }
           }
-          // Diffusion in die vier Nachbarn
-          const dm = m * sp.diff;
-          for (let q = 0; q < 4; q++) {
-            const nx = cx + (q === 0 ? -1 : q === 1 ? 1 : 0), ny = cy + (q === 2 ? -1 : q === 3 ? 1 : 0);
+          // Diffusion in die acht Nachbarn
+          const dc = m * df * 0.7, dd = m * df * 0.35;
+          for (let q = 0; q < 8; q++) {
+            const sx = q < 4 ? (q === 0 ? -1 : q === 1 ? 1 : 0) : (q & 1 ? 1 : -1), sy = q < 4 ? (q === 2 ? -1 : q === 3 ? 1 : 0) : (q & 2 ? 1 : -1);
+            const nx = cx + sx, ny = cy + sy, dm = q < 4 ? dc : dd;
             if (nx < 0 || ny < 0 || nx >= gw || ny >= gh) continue;
             const d = ny * gw + nx;
             if (occ[d]) { n4[c] += dm; tacc[c] += dm * T; } else { n4[d] += dm; tacc[d] += dm * T; }
