@@ -14,7 +14,7 @@ import { ELEMENTS, ID } from './elements';
 export const GAS_CELL = 2;
 const TILE = 8; // Zellen je Kachel-Kante
 const BUOY = 0.7; // Pixel/Schritt Steiggeschwindigkeit bei voller Dichtedifferenz
-const EXPAND = 0.12; // Ausdehnungsgeschwindigkeit je Druckdifferenz (Zellen/Schritt)
+const EXPAND = 0.12; // Anteil der Druckdifferenz, der je Schritt zwischen Nachbarzellen ausgeglichen wird
 const MAX_U = 2.5; // maximale Verschiebung in Zellen je Schritt (muss < TILE bleiben)
 
 export interface GasSpecies {
@@ -277,12 +277,6 @@ export class GasField {
         const ax = sim.sample(sim.vx, px + 1, py + 1), ay = sim.sample(sim.vy, px + 1, py + 1);
         let vx = (ax * 3) / GAS_CELL + Math.sin(cy * 0.21 + tt * 1.55 + 2 * Math.sin(cx * 0.17 - tt * 1.15)) * 0.085 + (rnd() - 0.5) * 0.08;
         let vy = (ay * 3) / GAS_CELL + Math.sin(cx * 0.19 - tt * 1.35 + 2 * Math.sin(cy * 0.15 + tt * 0.95)) * 0.085 + (rnd() - 0.5) * 0.08;
-        // Ausdehnung: überfüllte Zellen (Menge · T/T_Luft > 1) drücken das Gas in Gebiete mit weniger Druck – verdampfte Flüssigkeit verdrängt so die Umgebung
-        if (pe[c] > 0 || (cx > 0 && pe[c - 1] > 0) || (cx < gw - 1 && pe[c + 1] > 0) || (cy > 0 && pe[c - gw] > 0) || (cy < gh - 1 && pe[c + gw] > 0)) {
-          const pc = pe[c], pl = cx > 0 && !occ[c - 1] ? pe[c - 1] : pc, pr = cx < gw - 1 && !occ[c + 1] ? pe[c + 1] : pc;
-          const pu = cy > 0 && !occ[c - gw] ? pe[c - gw] : pc, pd = cy < gh - 1 && !occ[c + gw] ? pe[c + gw] : pc;
-          vx -= EXPAND * (pr - pl) * 0.5; vy -= EXPAND * (pd - pu) * 0.5;
-        }
         if (vx > MAX_U) vx = MAX_U; else if (vx < -MAX_U) vx = -MAX_U;
         if (vy > MAX_U - 1) vy = MAX_U - 1; else if (vy < -(MAX_U - 1)) vy = -(MAX_U - 1);
         ux[c] = vx; uy[c] = vy;
@@ -319,13 +313,25 @@ export class GasField {
           continue;
         }
         const f = fc[c], r = tr[c], bx = cx + ux[c];
+        // Druckausgleich: überfüllte Zellen geben Menge an Nachbarn mit geringerem Druck ab (Fluss ∝ Druckdifferenz – stabil, ohne Schachbrettmuster)
+        let totc = 0;
+        for (let s = 0; s < NS; s++) if ((mask >> s) & 1) totc += conc[s][c];
+        let e0 = 0, e1 = 0, e2 = 0, e3 = 0;
+        if (pe[c] > 0 && totc > 0) {
+          const k = EXPAND / Math.max(totc, 1), p0 = pe[c];
+          if (cx > 0 && !occ[c - 1] && p0 > pe[c - 1]) e0 = Math.min(0.15, k * (p0 - pe[c - 1]));
+          if (cx < gw - 1 && !occ[c + 1] && p0 > pe[c + 1]) e1 = Math.min(0.15, k * (p0 - pe[c + 1]));
+          if (cy > 0 && !occ[c - gw] && p0 > pe[c - gw]) e2 = Math.min(0.15, k * (p0 - pe[c - gw]));
+          if (cy < gh - 1 && !occ[c + gw] && p0 > pe[c + gw]) e3 = Math.min(0.15, k * (p0 - pe[c + gw]));
+        }
+        const eAll = e0 + e1 + e2 + e3;
         for (let s = 0; s < NS; s++) {
           if (!((mask >> s) & 1)) continue;
           const m = conc[s][c];
           if (m <= 0) continue;
           const sp = GAS_SPECIES[s], n4 = nxt[s];
           // dichtes Gas diffundiert stärker (verteilt sich glatt, keine harten Pixelkanten); 8 Nachbarn, diagonal halb so stark
-          const df = Math.min(0.1, sp.diff * (1 + 0.12 * Math.min(m, 10))), move = m * (1 - 4.2 * df);
+          const df = Math.min(0.1, sp.diff * (1 + 0.12 * Math.min(m, 10))), move = m * (1 - 4.2 * df) * (1 - eAll);
           let vy = uy[c] - (BUOY * f * (1 - sp.rel * r)) / GAS_CELL;
           if (vy > MAX_U) vy = MAX_U; else if (vy < -MAX_U) vy = -MAX_U;
           const fx = bx, fy = cy + vy, ix = Math.floor(fx), iy = Math.floor(fy), tx = fx - ix, ty = fy - iy;
@@ -337,8 +343,14 @@ export class GasField {
             const d = dy * gw + dx;
             if (occ[d]) { n4[c] += part; tacc[c] += part * T; } else { n4[d] += part; tacc[d] += part * T; }
           }
+          if (eAll > 0) {
+            if (e0 > 0) { n4[c - 1] += m * e0; tacc[c - 1] += m * e0 * T; }
+            if (e1 > 0) { n4[c + 1] += m * e1; tacc[c + 1] += m * e1 * T; }
+            if (e2 > 0) { n4[c - gw] += m * e2; tacc[c - gw] += m * e2 * T; }
+            if (e3 > 0) { n4[c + gw] += m * e3; tacc[c + gw] += m * e3 * T; }
+          }
           // Diffusion in die acht Nachbarn
-          const dc = m * df * 0.7, dd = m * df * 0.35;
+          const dc = m * df * 0.7 * (1 - eAll), dd = m * df * 0.35 * (1 - eAll);
           for (let q = 0; q < 8; q++) {
             const sx = q < 4 ? (q === 0 ? -1 : q === 1 ? 1 : 0) : (q & 1 ? 1 : -1), sy = q < 4 ? (q === 2 ? -1 : q === 3 ? 1 : 0) : (q & 2 ? 1 : -1);
             const nx = cx + sx, ny = cy + sy, dm = q < 4 ? dc : dd;
