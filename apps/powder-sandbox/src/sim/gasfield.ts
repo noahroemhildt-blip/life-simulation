@@ -14,6 +14,7 @@ import { ELEMENTS, ID } from './elements';
 export const GAS_CELL = 2;
 const TILE = 8; // Zellen je Kachel-Kante
 const BUOY = 0.7; // Pixel/Schritt Steiggeschwindigkeit bei voller Dichtedifferenz
+const EXPAND = 0.12; // Ausdehnungsgeschwindigkeit je Druckdifferenz (Zellen/Schritt)
 const MAX_U = 2.5; // maximale Verschiebung in Zellen je Schritt (muss < TILE bleiben)
 
 export interface GasSpecies {
@@ -84,7 +85,7 @@ export class GasField {
   private occ: Uint8Array;
   tile: Uint8Array; private tileNext: Uint8Array;
   /** Bitmaske der je Kachel (inkl. Nachbarn) vorkommenden Gasarten – nur diese werden gerechnet */
-  private tmask: Uint16Array; private tmaskNext: Uint16Array; private fc: Float32Array; private tr: Float32Array;
+  private tmask: Uint16Array; private tmaskNext: Uint16Array; private fc: Float32Array; private tr: Float32Array; private pe: Float32Array;
   active = false;
   private blocks: Uint8Array;
 
@@ -99,7 +100,7 @@ export class GasField {
     this.ux = new Float32Array(n); this.uy = new Float32Array(n); this.occ = new Uint8Array(n);
     this.tile = new Uint8Array(this.tw * this.th); this.tileNext = new Uint8Array(this.tw * this.th);
     this.tmask = new Uint16Array(this.tw * this.th); this.tmaskNext = new Uint16Array(this.tw * this.th);
-    this.fc = new Float32Array(n); this.tr = new Float32Array(n);
+    this.fc = new Float32Array(n); this.tr = new Float32Array(n); this.pe = new Float32Array(n);
   }
 
   clear() {
@@ -221,7 +222,7 @@ export class GasField {
 
   step(sim: Sim) {
     if (!this.active) return;
-    const { gw, gh, tw, th, conc, nxt, temp, tacc, ux, uy, occ, tile, tileNext, blocks, tmask, tmaskNext, fc, tr } = this;
+    const { gw, gh, tw, th, conc, nxt, temp, tacc, ux, uy, occ, tile, tileNext, blocks, tmask, tmaskNext, fc, tr, pe } = this;
     const { type, w, h } = sim;
     const tt = sim.frame * 0.02;
 
@@ -250,6 +251,12 @@ export class GasField {
         const ax = sim.sample(sim.vx, px + 1, py + 1), ay = sim.sample(sim.vy, px + 1, py + 1);
         let vx = (ax * 3) / GAS_CELL + Math.sin(cy * 0.21 + tt * 1.55 + 2 * Math.sin(cx * 0.17 - tt * 1.15)) * 0.05 + (rnd() - 0.5) * 0.24;
         let vy = (ay * 3) / GAS_CELL + Math.sin(cx * 0.19 - tt * 1.35 + 2 * Math.sin(cy * 0.15 + tt * 0.95)) * 0.05 + (rnd() - 0.5) * 0.24;
+        // Ausdehnung: überfüllte Zellen (Menge · T/T_Luft > 1) drücken das Gas in Gebiete mit weniger Druck – verdampfte Flüssigkeit verdrängt so die Umgebung
+        if (pe[c] > 0 || (cx > 0 && pe[c - 1] > 0) || (cx < gw - 1 && pe[c + 1] > 0) || (cy > 0 && pe[c - gw] > 0) || (cy < gh - 1 && pe[c + gw] > 0)) {
+          const pc = pe[c], pl = cx > 0 && !occ[c - 1] ? pe[c - 1] : pc, pr = cx < gw - 1 && !occ[c + 1] ? pe[c + 1] : pc;
+          const pu = cy > 0 && !occ[c - gw] ? pe[c - gw] : pc, pd = cy < gh - 1 && !occ[c + gw] ? pe[c + gw] : pc;
+          vx -= EXPAND * (pr - pl) * 0.5; vy -= EXPAND * (pd - pu) * 0.5;
+        }
         if (vx > MAX_U) vx = MAX_U; else if (vx < -MAX_U) vx = -MAX_U;
         if (vy > MAX_U - 1) vy = MAX_U - 1; else if (vy < -(MAX_U - 1)) vy = -(MAX_U - 1);
         ux[c] = vx; uy[c] = vy;
@@ -328,7 +335,7 @@ export class GasField {
         let tot = 0;
         for (let s = 0; s < NS; s++) if ((mask >> s) & 1) { tot += nxt[s][c]; conc[s][c] = 0; }
         const air = sim.hv[sim.cell(cx * 2, cy * 2)];
-        if (tot <= 0) { temp[c] = air; continue; }
+        if (tot <= 0) { temp[c] = air; pe[c] = 0; continue; }
         const T = tacc[c] / tot;
         let alive = 0;
         for (let s = 0; s < NS; s++) {
@@ -337,18 +344,20 @@ export class GasField {
           if (v < 0.0008) v = 0; // dünne Reste lösen sich auf
           nxt[s][c] = v; alive += v;
         }
-        if (alive <= 0) { temp[c] = air; continue; }
+        if (alive <= 0) { temp[c] = air; pe[c] = 0; continue; }
         temp[c] = T + (air - T) * 0.03;
         const Tc = temp[c];
         // Siedepunkte: unterhalb der (druckabhängigen) Siedetemperatur kondensiert das Gas zu Flüssigkeit bzw. Feststoff
         for (let s = 0; s < NS; s++) {
           const sp = GAS_SPECIES[s], v = nxt[s][c];
-          if (!sp.cond || v < 0.2) continue;
+          if (!sp.cond || v < 0.02) continue;
           const used = sim.gasPhase(sp.eid, cx * 2, cy * 2, Tc, v);
           if (used > 0) nxt[s][c] = v - used < 0.003 ? 0 : v - used;
         }
         this.materialize(sim, cx, cy, c, Tc, mask);
-        for (let s = 0; s < NS; s++) if (((mask >> s) & 1) && nxt[s][c] > 0) bits |= 1 << s;
+        let left = 0;
+        for (let s = 0; s < NS; s++) if (((mask >> s) & 1) && nxt[s][c] > 0) { bits |= 1 << s; left += nxt[s][c]; }
+        pe[c] = Math.max(0, left * ((Tc + 273.15) / (air + 273.15)) - 1.5);
       }
       if (bits) { any = true; this.mark(kx * TILE, ky * TILE, bits, tileNext, tmaskNext); }
     }

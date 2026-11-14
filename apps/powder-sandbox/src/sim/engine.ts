@@ -146,6 +146,18 @@ E.forEach((e, i) => {
   EXTRA[i] = Math.min(3, Math.floor(Math.log10(VF[i])));
 });
 
+/**
+ * Volumenverhältnis Flüssigkeit → Gas: 1 Flüssigkeitspixel wird zu ρ_fl/ρ_gas Gasvolumen (Wasser → Dampf ≈ 1:1700, N₂ 1:700 …).
+ * Im Gasfeld entspricht eine Menge von 1 einem Gaspixel bei Normaldichte; die echten Verhältnisse (hunderte bis über tausend)
+ * würden die Welt sprengen, darum wird mit `exponent` gestaucht (0,5 = Wurzel: Wasser ≈ 41, N₂ ≈ 26) und bei `cap` gedeckelt.
+ * Der Überdruck beim Verdampfen nutzt weiterhin das echte Verhältnis; Kondensation erzeugt keinen Unterdruck.
+ */
+export const volCfg = { exponent: 0.5, cap: 80 };
+const volGas = (sid: number) => Math.min(volCfg.cap, Math.max(1, Math.pow(VF[sid], volCfg.exponent)));
+/** Gasart im Feld, in die ein Stoff beim Verdampfen übergeht (−1: bleibt Teilchen) */
+const FIELDG = new Int8Array(E.length).fill(-1);
+E.forEach((e, i) => { const s = i === ID.SLTW ? ID.WATR : i, f = E[s].forms?.[2]; const g = f ? ID[f] : STATE[s] === S_GAS ? s : -1; if (g >= 0) FIELDG[i] = GAS_OF[g]; });
+
 export class Sim {
   w: number; h: number;
   type: Uint8Array; ctype: Uint8Array; shade: Uint8Array;
@@ -784,8 +796,9 @@ export class Sim {
 
   evaporate(i: number, x: number, y: number, c: number, sid: number, T: number, tb: number) {
     const vf = VF[sid];
-    const free = this.freeAround(x, y);
-    // Dampf braucht Platz: je größer der Volumenfaktor, desto mehr freie Nachbarn nötig
+    const fg = FIELDG[sid];
+    // Feldgas braucht keinen freien Nachbarpixel (es verdrängt Luft über den Druck); Teilchengas braucht Platz
+    const free = fg >= 0 ? 8 : this.freeAround(x, y);
     const need = Math.min(8, Math.max(1, Math.round(Math.log2(vf) / 2)));
     const rate = Math.min(1, (T - tb) / 15 + 0.03) * Math.min(1, free / need);
     if (free === 0 || rnd() > rate) return false;
@@ -798,6 +811,8 @@ export class Sim {
     // Volumenzunahme → Druckanstieg (in geschlossenen Räumen bis zur Dampfexplosion)
     this.pres[c] = Math.min(MAX_P, this.pres[c] + vf * EXPAND);
     if (target < 0) return true;
+    // Gasfeld: das Flüssigkeitspixel wird zu viel Gasvolumen in der Zelle (Verdrängung über Druck und Ausdehnung des Felds)
+    if (fg >= 0 && GAS_OF[this.type[i]] === fg) { this.type[i] = 0; this.gf.add(x, y, fg, volGas(sid), Tg); return true; }
     // zusätzliche Dampfteilchen verdrängen die Umgebung
     const extra = Math.min(free - 1, EXTRA[sid]);
     for (let k = 0; k < extra; k++) {
@@ -820,35 +835,32 @@ export class Sim {
     if (S.boil === undefined) return 0;
     const c = this.cell(px, py), P = Math.max(0.01, 1 + this.pres[c] * P_ATM), tb = this.boilAt(sid, P);
     if (!(T < tb && T < TCRIT[sid] - 273.15)) return 0;
-    const ext = EXTRA[sid], per = 1 + ext;
-    let nLiq = (m * Math.min(1, (tb - T) / 10 + 0.02) * 0.5) / per;
+    const per = volGas(sid);
+    // Gas wird stetig entnommen; das Flüssigkeitspixel entsteht zufällig mit passender Häufigkeit (im Mittel masseerhaltend)
+    const dm = Math.min(m, m * Math.min(1, (tb - T) / 10 + 0.02) * 0.5), nLiq = dm / per;
     let k = Math.floor(nLiq); if (rnd() < nLiq - k) k++;
-    let used = 0;
-    const lat = HVAP[sid] * 0.4;
-    for (let a = 0; a < k && used + per <= m + 0.5; a++) {
-      const free: number[] = [];
-      for (let q = 0; q < 4; q++) {
-        const x = px + (q & 1), y = py + (q >> 1);
-        if (x >= this.w || y >= this.h) continue;
-        const j = y * this.w + x;
-        if (!this.type[j] && !(this.ew[j] && !this.ewOpen[j])) free.push(j);
-      }
-      if (!free.length) break;
-      const j = free[(rnd() * free.length) | 0];
-      this.pres[c] = Math.max(-MAX_P, this.pres[c] - (VF[sid] * EXPAND) / per);
-      this.hv[c] += lat * 0.2;
-      this.setPhase(j, sid, S.melt !== undefined && T < S.melt - 1 ? 0 : 1, Math.min(tb - 0.5, T + lat * 0.5));
-      used += per;
+    const free: number[] = [];
+    for (let q = 0; q < 4; q++) {
+      const x = px + (q & 1), y = py + (q >> 1);
+      if (x >= this.w || y >= this.h) continue;
+      const j = y * this.w + x;
+      if (!this.type[j] && !(this.ew[j] && !this.ewOpen[j])) free.push(j);
     }
-    return Math.min(used, m);
+    if (!free.length) return 0;
+    const lat = HVAP[sid] * 0.4;
+    for (let a = 0; a < k && free.length; a++) {
+      const j = free.splice((rnd() * free.length) | 0, 1)[0];
+      this.hv[c] += lat * 0.2; // Kondensationswärme geht an die Luft – kein Unterdruck
+      this.setPhase(j, sid, S.melt !== undefined && T < S.melt - 1 ? 0 : 1, Math.min(tb - 0.5, T + lat * 0.5));
+    }
+    return dm;
   }
 
   condense(i: number, c: number, sid: number, T: number, tb: number) {
     if (rnd() > Math.min(1, (tb - T) / 10 + 0.02) * 0.5) return false;
     const lat = HVAP[sid] * 0.4, ext = EXTRA[sid];
     // Volumenabnahme → Unterdruck; Kondensationswärme geht an die Luft
-    this.pres[c] = Math.max(-MAX_P, this.pres[c] - (VF[sid] * EXPAND) / (1 + ext));
-    this.hv[c] += lat * 0.2;
+    this.hv[c] += lat * 0.2; // Kondensationswärme geht an die Luft; Gas erzeugt beim Kondensieren keinen Unterdruck
     if (rnd() < 1 / (1 + ext)) {
       const S = E[sid];
       this.finishPhase(i, sid, S.melt !== undefined && T < S.melt - 1 ? 0 : 1, Math.min(tb - 0.5, T + lat * 0.5));
