@@ -19,6 +19,8 @@ const EMAX = 30000; // max. Strahlungsteilchen
 const ADV_DIST = 0.9;
 const VORTICITY = 0.25;
 const GLOW = 3; // Auflösung des Gas-Leuchtpuffers (Pixel pro Zelle)
+/** Der Leuchtpuffer wird nur jeden 2. Frame aktualisiert: Abklingen = 0,93² und Quellen ×(1+0,93) halten das Gleichgewicht (und die Helligkeit) wie bei jedem Frame */
+const GLOW_DECAY = 0.93 * 0.93, GLOW_GAIN = 1.93;
 const rnd = Math.random;
 
 const S_NONE = 0, S_POWDER = 1, S_LIQUID = 2, S_GAS = 3, S_SOLID = 4, S_ENERGY = 5;
@@ -48,6 +50,8 @@ const CHEM_P = 4; // bar je MJ/kg und Pixel
 const FISSION_SCALE = Math.pow(80e6 / 4.6, 0.25); // ≈ 64
 const FISSION_P = 4.6 * CHEM_P * FISSION_SCALE; // ≈ 150 bar je Spaltung
 const FISSION_T = 8000;
+/** Verbrennendes Gas: Expansion der heißen Reaktionsprodukte → Druckpuls je verbranntem Pixel = Explosivwert × CHEM_P × GAS_BURN_P (die Gaswolke brennt schnell ab, die Pulse addieren sich zur Druckwelle) */
+export const gasBurn = { p: 0.12 };
 
 // Stoffdaten vorberechnen: Dichte & Wärmeleitwert je (Stoff, Zustand)
 const RHO = new Float32Array(E.length * 3);
@@ -82,7 +86,7 @@ const QUIET = 20; // Schritte ohne Veränderung, bevor ein Chunk einschläft (Hy
 
 /** Luftwiderstand (Stellschrauben): gain = Rückwirkung der Teilchen auf die Luft (Schleppkraft), pull = Untergrenze/Obergrenze der Mitnahme
  *  der Teilchen durch den Wind. Die Schleppkraft wirkt relativ zur Luft und je Teilchen nacheinander → bleibt für jede Dichte stabil. */
-export const airCfg = { gain: 1, gasGain: 1, pullMin: 0.2, pullMax: 0.9, /** false = ursprüngliche Schleppkraft mit absoluter Geschwindigkeit (starkes Verwirbeln, Haufen können weggeblasen werden); true = relative Geschwindigkeit (stabile Haufen) */ relative: false,
+export const airCfg = { /** Luftschritte pro Simulationsschritt (2 = bisheriges Verhalten; 1 halbiert die Wellengeschwindigkeit, spart aber nur ~0,4 ms) */ substeps: 2, gain: 1, gasGain: 1, pullMin: 0.2, pullMax: 0.9, /** false = ursprüngliche Schleppkraft mit absoluter Geschwindigkeit (starkes Verwirbeln, Haufen können weggeblasen werden); true = relative Geschwindigkeit (stabile Haufen) */ relative: false,
   /** Windschwelle für aufliegende Körner (Bagnold): darunter bleibt ein Haufen liegen; darüber werden Körner abgehoben (Saltation). entrain=false schaltet es ab */
   entrain: true, aboveWind: false, entrainThr: 0.2, lift: 0.15, stick: 0.6,
   /** Durchlässigkeit aufliegender Pulver/Flüssigkeiten für die Luftströmung (Bremsung je vollem Anteil) – schwebende Körner bremsen die Luft nicht */
@@ -167,6 +171,8 @@ export class Sim {
   gw: number; gh: number; glow: Float32Array; glowTmp: Float32Array;
   /** Geglätteter Gas-Puffer (r,g,b,Anzahl) in niedriger Auflösung → weiche Schwaden */
   gas: Float32Array; gasTmp: Float32Array;
+  /** Render-Beschleunigung: Glow/Gas-Blur nur jeden 2. Frame; gedehnte Flags je Puffer-Zelle zeigen, wo überhaupt etwas zu sehen ist */
+  private renderN = 0; private glowD: Uint8Array = new Uint8Array(0); private gasD: Uint8Array = new Uint8Array(0); private out32: Uint32Array | null = null; private out32Buf: ArrayBufferLike | null = null;
   frame = 0;
   /** Aktive 16×16-Blöcke (leere Blöcke werden nicht simuliert) */
   kw = 0; kh = 0; act: Uint8Array = new Uint8Array(0); actNext: Uint8Array = new Uint8Array(0);
@@ -461,8 +467,10 @@ export class Sim {
     const S = E[this.sub(i)];
     if (t === ID.THRM) { this.setPhase(i, ID.METL, 1, 2700); return; }
     if (STATE[t] === S_GAS && S.flammable) {
-      // Brennendes Gas ist eine Flamme ohne Druckpuls: es verbrennt zu heißem Reaktionsgas (CO₂ bzw. Wasserdampf), erzeugt aber keinen Überdruck
+      // Brennendes Gas: Flamme + heißes Reaktionsgas (CO₂ bzw. Wasserdampf); die Expansion erzeugt einen Druckpuls und erwärmt die Luft
       const old = this.temp[i];
+      this.blast(x, y, (S.explosive || 1) * CHEM_P * gasBurn.p);
+      this.hv[this.cell(x, y)] += (S.explosive || 1) * 3;
       this.place(i, ID.FIRE, Math.max(old, S.key === 'HYDR' ? 1300 : 1000));
       this.life[i] = 28 + ((rnd() * 40) | 0); // Gasflammen sind kurz und zucken
       this.ctype[i] = 0;
@@ -615,12 +623,18 @@ export class Sim {
     if (this.airSum.length < id) { this.airSum = new Float64Array(id); this.airCnt = new Int32Array(id); }
     this.airCnt.fill(0);
     for (let c = 0; c < n; c++) if (lab[c] >= 0) this.airCnt[lab[c]]++;
+    if (this.airBlk.length !== n) this.airBlk = new Uint8Array(n);
+    this.airBlk.set(block);
     this.airLabFrame = this.frame;
   }
 
   updateAir() {
     // Geschlossene Räume: Gesamtdruck bleibt erhalten (Wellen und Ausgleich ja, Verlust nein) – Summe vor dem Schritt merken
-    if (this.airLabFrame !== this.frame) this.labelAir();
+    if (this.airLabFrame !== this.frame) {
+      // Zusammenhang nur neu bestimmen, wenn sich die Wandkarte wirklich geändert hat
+      if (this.airBlk.length !== this.block.length || this.airN === 0 || !this.sameBlock()) this.labelAir(); else this.airLabFrame = this.frame;
+    }
+    if (this.airQuiet()) return; // völlig ruhige Luft: nichts zu rechnen (Druck, Strömung und Temperatur liegen unter der Wahrnehmungsgrenze)
     const { airLab: lab, airOpen, airN, airSum, airCnt } = this;
     airSum.fill(0, 0, airN);
     { const pv0 = this.pres; for (let c = 0; c < lab.length; c++) { const l = lab[c]; if (l >= 0 && !airOpen[l]) airSum[l] += pv0[c]; } }
@@ -630,6 +644,22 @@ export class Sim {
       for (let l = 0; l < airN; l++) if (!airOpen[l] && airCnt[l] > 0) S1[l] = (airSum[l] - S1[l]) / airCnt[l];
       for (let c = 0; c < lab.length; c++) { const l = lab[c]; if (l >= 0 && !airOpen[l]) pv1[c] += S1[l]; }
     }
+  }
+  private airBlk: Uint8Array = new Uint8Array(0);
+  /** Wandkarte mit der beim letzten Beschriften gemerkten vergleichen (und bei Abweichung sofort übernehmen) */
+  private sameBlock() {
+    const b = this.block, k = this.airBlk;
+    for (let c = 0; c < b.length; c++) if (b[c] !== k[c]) { k.set(b); return false; }
+    return true;
+  }
+  /** Alle Zellen praktisch in Ruhe? Dann kann der Luftschritt komplett entfallen */
+  private airQuiet() {
+    const { pres, vx, vy, hv } = this, n = pres.length;
+    for (let c = 0; c < n; c++) {
+      const p = pres[c], u = vx[c], v = vy[c], h = hv[c] - AMBIENT;
+      if (p > 0.004 || p < -0.004 || u > 0.004 || u < -0.004 || v > 0.004 || v < -0.004 || h > 0.2 || h < -0.2) return false;
+    }
+    return true;
   }
   private airScratch: Float64Array = new Float64Array(0);
   private airTmp(n: number) { if (this.airScratch.length < n) this.airScratch = new Float64Array(n); this.airScratch.fill(0, 0, n); return this.airScratch; }
@@ -713,8 +743,7 @@ export class Sim {
     const b = this.block; this.block = this.blockNext; this.blockNext = b; b.fill(0);
     const a = this.act; this.act = this.actNext; this.actNext = a; a.fill(0);
     this.solidCnt.fill(0);
-    this.updateAir();
-    this.updateAir();
+    for (let k = 0; k < airCfg.substeps; k++) this.updateAir();
     this.gf.step(this);
     const { w, h, type } = this;
     const l2r = this.frame % 2 === 0;
@@ -1595,28 +1624,28 @@ export class Sim {
         r += glow[o] * f; g += glow[o + 1] * f; b += glow[o + 2] * f;
       }
       const o = (gy * gw + gx) * 3;
-      glowTmp[o] = r * 0.93; glowTmp[o + 1] = g * 0.93; glowTmp[o + 2] = b * 0.93;
+      glowTmp[o] = r * GLOW_DECAY; glowTmp[o + 1] = g * GLOW_DECAY; glowTmp[o + 2] = b * GLOW_DECAY;
     }
     for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
       const i = y * w + x, t = type[i];
       if (false) { const c = E[t].color; glowTmp[(((y / GLOW) | 0) * gw + ((x / GLOW) | 0)) * 3] += c[0] * 0.15; glowTmp[(((y / GLOW) | 0) * gw + ((x / GLOW) | 0)) * 3 + 1] += c[1] * 0.15; glowTmp[(((y / GLOW) | 0) * gw + ((x / GLOW) | 0)) * 3 + 2] += c[2] * 0.15; continue; }
-      if (t === ID.NEON) { const o = (((y / GLOW) | 0) * gw + ((x / GLOW) | 0)) * 3, f = life[i] > 0 ? 1 : 0.18; glowTmp[o] += 60 * f; glowTmp[o + 1] += 12 * f; glowTmp[o + 2] += 8 * f; continue; }
+      if (t === ID.NEON) { const o = (((y / GLOW) | 0) * gw + ((x / GLOW) | 0)) * 3, f = (life[i] > 0 ? 1 : 0.18) * GLOW_GAIN; glowTmp[o] += 60 * f; glowTmp[o + 1] += 12 * f; glowTmp[o + 2] += 8 * f; continue; }
       // Glühende Schmelzen (Lava) strahlen leicht
       if ((t === ID.LAVA || t === MELT) && this.temp[i] > 900) {
-        const o = (((y / GLOW) | 0) * gw + ((x / GLOW) | 0)) * 3, bb = blackbody(this.temp[i]), f = Math.min(1, (this.temp[i] - 900) / 1200) * 0.05;
+        const o = (((y / GLOW) | 0) * gw + ((x / GLOW) | 0)) * 3, bb = blackbody(this.temp[i]), f = Math.min(1, (this.temp[i] - 900) / 1200) * 0.05 * GLOW_GAIN;
         glowTmp[o] += bb[0] * f; glowTmp[o + 1] += bb[1] * f; glowTmp[o + 2] += bb[2] * f; continue;
       }
       // Leuchten nur durch Flammen (und Neon) – andere Gase bleiben matt
       if (t !== ID.FIRE) continue;
       const o = (((y / GLOW) | 0) * gw + ((x / GLOW) | 0)) * 3;
       {
-        const bb = blackbody(this.temp[i]), f = Math.max(0, Math.min(1, (this.temp[i] - 500) / 1500)) * 0.3;
+        const bb = blackbody(this.temp[i]), f = Math.max(0, Math.min(1, (this.temp[i] - 500) / 1500)) * 0.3 * GLOW_GAIN;
         glowTmp[o] += bb[0] * f; glowTmp[o + 1] += bb[1] * f; glowTmp[o + 2] += bb[2] * f;
       }
     }
     for (let k = 0; k < this.en; k++) {
       const c = E[this.et[k]].color, o = ((((this.ey[k] / GLOW) | 0) * gw) + ((this.ex[k] / GLOW) | 0)) * 3;
-      if (o >= 0 && o < glowTmp.length) { const gf = 0.15; glowTmp[o] += c[0] * gf; glowTmp[o + 1] += c[1] * gf; glowTmp[o + 2] += c[2] * gf; }
+      if (o >= 0 && o < glowTmp.length) { const gf = 0.15 * GLOW_GAIN; glowTmp[o] += c[0] * gf; glowTmp[o + 1] += c[1] * gf; glowTmp[o + 2] += c[2] * gf; }
     }
     // zweiter Weichzeichner-Durchgang
     for (let gy = 0; gy < gh; gy++) for (let gx = 0; gx < gw; gx++) {
@@ -1628,6 +1657,20 @@ export class Sim {
       }
       const o = (gy * gw + gx) * 3;
       glow[o] = r; glow[o + 1] = g; glow[o + 2] = b;
+    }
+  }
+
+  /** Je Puffer-Zelle vermerken, ob in ihrer 3×3-Umgebung überhaupt Glow bzw. Gasschleier liegt – nur dort wird pro Pixel abgetastet */
+  private updateRenderFlags() {
+    const { gw, gh, glow, gas } = this, nc = gw * gh;
+    if (this.glowD.length !== nc) { this.glowD = new Uint8Array(nc); this.gasD = new Uint8Array(nc); }
+    const gl = new Uint8Array(nc), ga = new Uint8Array(nc);
+    for (let c = 0; c < nc; c++) { gl[c] = glow[c * 3] + glow[c * 3 + 1] + glow[c * 3 + 2] > 0.3 ? 1 : 0; ga[c] = gas[c * 4 + 3] > 0.004 ? 1 : 0; }
+    const { glowD, gasD } = this;
+    for (let y = 0; y < gh; y++) for (let x = 0; x < gw; x++) {
+      let a = 0, b = 0;
+      for (let j = Math.max(0, y - 1); j <= Math.min(gh - 1, y + 1); j++) for (let i = Math.max(0, x - 1); i <= Math.min(gw - 1, x + 1); i++) { a |= gl[j * gw + i]; b |= ga[j * gw + i]; }
+      glowD[y * gw + x] = a; gasD[y * gw + x] = b;
     }
   }
 
@@ -1679,13 +1722,35 @@ export class Sim {
   render(data: Uint8ClampedArray, view: View) {
     const { type, temp, shade, life, w } = this;
     const n = type.length;
-    if (view === 'normal') { this.updateGlow(); this.updateGas(); }
+    if (view === 'normal' && (this.renderN++ & 1) === 0) { this.updateGlow(); this.updateGas(); this.updateRenderFlags(); }
     const gc = [0, 0, 0], gs = [0, 0, 0, 0], fs = [0, 0, 0, 0];
     const PL = Math.log1p(MAX_P);
+    if (!this.out32 || this.out32Buf !== data.buffer || this.out32.length !== n) { this.out32 = new Uint32Array(data.buffer, data.byteOffset, n); this.out32Buf = data.buffer; }
+    const out32 = this.out32, ew = this.ew, wet = this.wet, glowD = this.glowD, gasD = this.gasD, gwid = this.gw, normal = view === 'normal', gfOn = this.gf.active;
+    const q8 = (v: number) => (v < 0 ? 0 : v > 255 ? 255 : (v + 0.5) | 0);
     for (let i = 0; i < n; i++) {
       const t = type[i];
       const o = i * 4;
       const x = i % w, y = (i / w) | 0;
+      if (normal && !ew[i]) {
+        // Schnellpfade: leere Pixel und schlichte Feststoffe/Pulver/Flüssigkeiten ohne Rechnen in Gleitkomma-Arrays
+        const gci = ((y / GLOW) | 0) * gwid + ((x / GLOW) | 0);
+        if (!t) {
+          let r = 13, g = 14, b = 18;
+          if (gasD[gci]) { this.gasAt(x, y, gs); if (gs[3] > 0.01) { const a = Math.min(0.85, (gs[3] / (GLOW * GLOW)) * 1.4); r += (gs[0] / gs[3] - r) * a; g += (gs[1] / gs[3] - g) * a; b += (gs[2] / gs[3] - b) * a; } }
+          if (gfOn) { this.gf.shadeAt(x, y, fs, this.frame); if (fs[3] > 0.004) { r += (fs[0] - r) * fs[3]; g += (fs[1] - g) * fs[3]; b += (fs[2] - b) * fs[3]; } }
+          if (glowD[gci]) { this.glowAt(x, y, gc); r += gc[0]; g += gc[1]; b += gc[2]; }
+          out32[i] = 0xff000000 | (q8(b) << 16) | (q8(g) << 8) | q8(r);
+          continue;
+        }
+        if (FASTCOL[t] && temp[i] <= 450 && !(wet[i] && STATE[t] === S_POWDER) && !(LIFECOL[t] && life[i] > 0)) {
+          const sh = shade[i], p = VTAB[t * 256 + sh] || vfill(t, sh);
+          if (!glowD[gci]) { out32[i] = p; continue; }
+          this.glowAt(x, y, gc);
+          out32[i] = 0xff000000 | (q8(((p >> 16) & 255) + gc[2]) << 16) | (q8(((p >> 8) & 255) + gc[1]) << 8) | q8((p & 255) + gc[0]);
+          continue;
+        }
+      }
       let r = 13, g = 14, b = 18;
       const softGas = view === 'normal' && t && t !== ID.FIRE && STATE[t] === S_GAS;
       if (view === 'heat') {
@@ -1902,6 +1967,22 @@ function pattern(key: string, x: number, y: number): number {
     case 'CNCR': case 'ASPH': return r < 0.1 ? 240 : r < 0.2 ? 15 : 100 + Math.floor(r * 50);
     default: return Math.floor(r * 255);
   }
+}
+/** Schnellpfad-Farbtabelle: Feststoffe, Pulver und Flüssigkeiten ohne Sonderfarbe lesen ihre Farbe als fertig gepackten 32-Bit-Wert (0xAABBGGRR) */
+const FASTCOL = new Uint8Array(E.length), LIFECOL = new Uint8Array(E.length);
+{
+  const special = new Set<number>([ID.FIRE, SPRK, FRZN, MELT, VAPR, PWDR, DSTG, ID.LAVA, ID.SWCH, ID.PIPE, ID.CLNE]);
+  E.forEach((e, k) => {
+    const st = STATE[k];
+    FASTCOL[k] = (st === S_SOLID || st === S_POWDER || st === S_LIQUID) && !special.has(k) ? 1 : 0;
+    LIFECOL[k] = e.conductor || e.semiconductor !== undefined || k === ID.NEON || k === ID.TSNS || k === ID.PSNS || k === ID.LSNS ? 1 : 0;
+  });
+}
+const VTAB = new Uint32Array(E.length * 256);
+function vfill(sid: number, sh: number): number {
+  const c = variant(sid, sh), q = (v: number) => (v < 0 ? 0 : v > 255 ? 255 : (v + 0.5) | 0);
+  const p = (0xff000000 | (q(c[2]) << 16) | (q(c[1]) << 8) | q(c[0])) >>> 0;
+  VTAB[sid * 256 + sh] = p; return p;
 }
 const VCACHE = new Map<number, [number, number, number]>();
 /** Farbe eines Stoffs für einen Musterwert – auch Pulver/Schmelze nutzen sie und behalten so ihre Variation */
