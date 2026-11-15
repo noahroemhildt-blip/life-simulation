@@ -95,7 +95,9 @@ const QUIET = 20; // Schritte ohne Veränderung, bevor ein Chunk einschläft (Hy
 
 /** Luftwiderstand (Stellschrauben): gain = Rückwirkung der Teilchen auf die Luft (Schleppkraft), pull = Untergrenze/Obergrenze der Mitnahme
  *  der Teilchen durch den Wind. Die Schleppkraft wirkt relativ zur Luft und je Teilchen nacheinander → bleibt für jede Dichte stabil. */
-export const airCfg = { gain: 1, gasGain: 1, pullMin: 0.2, pullMax: 0.9, /** false = ursprüngliche Schleppkraft mit absoluter Geschwindigkeit (starkes Verwirbeln, Haufen können weggeblasen werden); true = relative Geschwindigkeit (stabile Haufen) */ relative: false };
+export const airCfg = { gain: 1, gasGain: 1, pullMin: 0.2, pullMax: 0.9, /** false = ursprüngliche Schleppkraft mit absoluter Geschwindigkeit (starkes Verwirbeln, Haufen können weggeblasen werden); true = relative Geschwindigkeit (stabile Haufen) */ relative: false,
+  /** Windschwelle für aufliegende Körner (Bagnold): darunter bleibt ein Haufen liegen; darüber werden Körner abgehoben (Saltation). entrain=false schaltet es ab */
+  entrain: true, entrainThr: 0.9, lift: 0.5 };
 interface Phys { adv: number; drag: number; airLoss: number; loss: number; grav: number; hotAir: number }
 const BASE: Record<number, Phys> = {
   [S_POWDER]: { adv: 0.4, drag: 0.027, airLoss: 0.94, loss: 0.95, grav: 0.1, hotAir: 0 },
@@ -169,6 +171,8 @@ export class Sim {
   pres: Float32Array; vx: Float32Array; vy: Float32Array; hv: Float32Array;
   opv: Float32Array; ovx: Float32Array; ovy: Float32Array; ohv: Float32Array;
   block: Uint8Array; blockNext: Uint8Array;
+  /** Luftzellen-Zusammenhang: Komponenten-Nr. je Zelle (−1 = gesperrt) und ob die Komponente offen ist (Rand) – geschlossene Räume erhalten ihren Druck */
+  airLab: Int32Array = new Int32Array(0); airOpen: Uint8Array = new Uint8Array(0); airN = 0; airLabFrame = -1; airSum: Float64Array = new Float64Array(0); airCnt: Int32Array = new Int32Array(0);
   gw: number; gh: number; glow: Float32Array; glowTmp: Float32Array;
   /** Lichtfeld (r,g,b je Glow-Zelle): Sonne von oben, Punktlichter, Durchlässigkeit */
   sun: Float32Array; colW: Uint16Array; lamp: Float32Array; lampTmp: Float32Array; em: Float32Array; trans: Float32Array; opq: Float32Array; wat: Float32Array;
@@ -585,7 +589,51 @@ export class Sim {
     return (dvydx - dvxdy) * 0.5;
   }
 
+  /** Zusammenhängende Luftzellen bestimmen (4er-Nachbarschaft); Komponenten am Weltrand sind offen, alle anderen geschlossen */
+  labelAir() {
+    const { cw, ch, block } = this, n = cw * ch;
+    if (this.airLab.length !== n) this.airLab = new Int32Array(n);
+    const lab = this.airLab; lab.fill(-1);
+    const open: number[] = [], stack: number[] = [];
+    let id = 0;
+    for (let c0 = 0; c0 < n; c0++) {
+      if (block[c0] || lab[c0] >= 0) continue;
+      let isOpen = 0;
+      lab[c0] = id; stack.push(c0);
+      while (stack.length) {
+        const c = stack.pop()!, x = c % cw, y = (c / cw) | 0;
+        if (x <= 2 || y <= 2 || x >= cw - 3 || y >= ch - 3) isOpen = 1;
+        if (x > 0 && !block[c - 1] && lab[c - 1] < 0) { lab[c - 1] = id; stack.push(c - 1); }
+        if (x < cw - 1 && !block[c + 1] && lab[c + 1] < 0) { lab[c + 1] = id; stack.push(c + 1); }
+        if (y > 0 && !block[c - cw] && lab[c - cw] < 0) { lab[c - cw] = id; stack.push(c - cw); }
+        if (y < ch - 1 && !block[c + cw] && lab[c + cw] < 0) { lab[c + cw] = id; stack.push(c + cw); }
+      }
+      open.push(isOpen); id++;
+    }
+    this.airN = id; this.airOpen = Uint8Array.from(open);
+    if (this.airSum.length < id) { this.airSum = new Float64Array(id); this.airCnt = new Int32Array(id); }
+    this.airCnt.fill(0);
+    for (let c = 0; c < n; c++) if (lab[c] >= 0) this.airCnt[lab[c]]++;
+    this.airLabFrame = this.frame;
+  }
+
   updateAir() {
+    // Geschlossene Räume: Gesamtdruck bleibt erhalten (Wellen und Ausgleich ja, Verlust nein) – Summe vor dem Schritt merken
+    if (this.airLabFrame !== this.frame) this.labelAir();
+    const { airLab: lab, airOpen, airN, airSum, airCnt } = this;
+    airSum.fill(0, 0, airN);
+    { const pv0 = this.pres; for (let c = 0; c < lab.length; c++) { const l = lab[c]; if (l >= 0 && !airOpen[l]) airSum[l] += pv0[c]; } }
+    this.airStep();
+    { const pv1 = this.pres, S1 = this.airTmp(airN);
+      for (let c = 0; c < lab.length; c++) { const l = lab[c]; if (l >= 0 && !airOpen[l]) S1[l] += pv1[c]; }
+      for (let l = 0; l < airN; l++) if (!airOpen[l] && airCnt[l] > 0) S1[l] = (airSum[l] - S1[l]) / airCnt[l];
+      for (let c = 0; c < lab.length; c++) { const l = lab[c]; if (l >= 0 && !airOpen[l]) pv1[c] += S1[l]; }
+    }
+  }
+  private airScratch: Float64Array = new Float64Array(0);
+  private airTmp(n: number) { if (this.airScratch.length < n) this.airScratch = new Float64Array(n); this.airScratch.fill(0, 0, n); return this.airScratch; }
+
+  airStep() {
     const { cw, ch, pres: pv, vx, vy, hv, block } = this;
     for (let y = 0; y < ch; y++) for (let x = 0; x < cw; x++) {
       if (x > 1 && x < cw - 2 && y > 1 && y < ch - 2) continue;
@@ -632,7 +680,8 @@ export class Sim {
         dy = dy * (1 - AIR_VADV) + AIR_VADV * (wa * vy[a] + wb * vy[b] + wd * vy[d] + we * vy[e]);
         dh = dh * (1 - AIR_VADV) + AIR_VADV * (wa * hv[a] + wb * hv[b] + wd * hv[d] + we * hv[e]);
         // Druck wird mit der Strömung mitgetragen: starke Wellen laufen schneller (amplitudenabhängig)
-        dp = dp * (1 - AIR_VADV * 0.4) + AIR_VADV * 0.4 * (wa * pv[a] + wb * pv[b] + wd * pv[d] + we * pv[e]);
+        // (nicht über Wände hinweg: gesperrte Zellen tragen Mischwerte beider Seiten und würden Druck durch dünne Wände lecken)
+        if (!(block[a] || block[b] || block[d] || block[e])) dp = dp * (1 - AIR_VADV * 0.4) + AIR_VADV * 0.4 * (wa * pv[a] + wb * pv[b] + wd * pv[d] + we * pv[e]);
       }
       if (x > 1 && x < cw - 2 && y > 1 && y < ch - 2) {
         const dwx = (Math.abs(this.vort(c + 1)) - Math.abs(this.vort(c - 1))) * 0.5;
@@ -683,6 +732,7 @@ export class Sim {
         ccnt[k]++;
         const ci = crow + (x >> 2);
         if (STATE[t] === S_SOLID) solidCnt[ci]++;
+        else if (airCfg.entrain && STATE[t] === S_POWDER && y + 1 < h) { const bl = type[i + w]; if (bl && STATE[bl] !== S_GAS && STATE[bl] !== S_ENERGY) solidCnt[ci]++; } // aufliegendes Pulver: gepackte Haufen sind für Luft kaum durchlässig
         // lebendig = verändert sich auch ohne Bewegung (Gas, Flüssigkeit, Reaktionen, Zähler, Temperaturgefälle) → Chunk bleibt wach
         if (!chg[k]) {
           let alive = ALIVE[t] === 1 || life[i] > 0 || wet[i] > 0 || lat[i] > 0;
@@ -970,12 +1020,22 @@ export class Sim {
       if (t === ID.SMKE && rnd() < 0.02 && this.conc(x, y) < 0.15) { type[i] = 0; return; }
     }
 
-    const ax = this.sample(this.vx, x, y), ay = this.sample(this.vy, x, y);
+    // Aufliegende Körner (darunter etwas Festes) liegen im Windschatten des Haufens: Wind wird knapp darüber gemessen,
+    // und sie lösen sich erst über der Windschwelle (Bagnold: u_t ∝ √(ρ_Korn), feuchte Körner haften) – dann hüpfen sie (Saltation)
+    let supported = false;
+    if (airCfg.entrain && st === S_POWDER) { const bl = y + 1 < this.h ? type[i + this.w] : ID.WALL; supported = !!bl && STATE[bl] !== S_GAS && STATE[bl] !== S_ENERGY; }
+    const ax = this.sample(this.vx, x, supported ? y - CELL : y), ay = this.sample(this.vy, x, supported ? y - CELL : y);
     // Luftwiderstand: jedes Teilchen wird zur Windrichtung seiner Luftzelle gezogen – leichte Stoffe stark, schwere kaum
     const dn = this.dens(i);
     const couple = st === S_GAS ? 0.6 : Math.max(airCfg.pullMin, Math.min(airCfg.pullMax, (ph.adv * 60 / Math.sqrt(dn)) * (AIRDRAG[E[t].key] ?? 1)));
-    let pvx = this.pvx[i] * ph.loss + (ax * 3 - this.pvx[i]) * couple;
-    let pvy = this.pvy[i] * ph.loss + (ay * 3 - this.pvy[i]) * couple + ph.grav;
+    let cpl = couple, lift = 0;
+    if (supported) {
+      const wsp = Math.hypot(ax, ay) * 3, thr = airCfg.entrainThr * Math.sqrt(dn / 1600) / Math.sqrt(AIRDRAG[E[t].key] ?? 1) * (1 + 3 * COH[this.sub(i)] * Math.min(1, this.wet[i] / 100));
+      if (wsp < thr) cpl = 0; // unter der Schwelle: Haftreibung hält das Korn
+      else { const ex = Math.min(1, (wsp - thr) / thr); cpl = couple * Math.min(1, ex * 1.5); lift = airCfg.lift * ex * rnd(); }
+    }
+    let pvx = this.pvx[i] * ph.loss + (ax * 3 - this.pvx[i]) * cpl;
+    let pvy = this.pvy[i] * ph.loss + (ay * 3 - this.pvy[i]) * cpl + ph.grav - lift;
     if (st === S_POWDER || st === S_LIQUID) {
       // Druckgefälle schiebt Materie (F = −∇p / ρ): leichter Druck bewegt sanft, starker reißt mit
       const gx = this.sample(this.pres, x - CELL, y) - this.sample(this.pres, x + CELL, y);
