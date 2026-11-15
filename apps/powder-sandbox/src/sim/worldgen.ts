@@ -84,11 +84,11 @@ export function generateWorld(sim: Sim, seed: number = Math.floor(Math.random() 
       // Höhlen nur unterhalb der lockeren Deckschicht (sonst rutscht der Sand nach)
       const capDepth = soil[x] + 6;
       if (opts.caves !== false && d > capDepth && y < H - floor - 3) {
-        const blob = fbm(x / (W * 0.16), y / (H * 0.20), S + 20, 3);
+        const blob = fbm(x / (W * 0.24), y / (H * 0.30), S + 20, 3);
         const ridge = Math.abs(fbm(x / (W * 0.10), y / (H * 0.13), S + 30, 3) - 0.5);
         const ridge2 = Math.abs(fbm(x / (W * 0.06) + 40, y / (H * 0.07), S + 40, 3) - 0.5);
         const depthK = Math.min(1, (d - capDepth) / 14); // oben dünnere Höhlen
-        if ((blob > 0.74 - 0.03 * (1 - depthK) && depthK > 0.2) || ridge < 0.006 * depthK + 0.0015 || ridge2 < 0.004 * depthK) { air[y * W + x] = 1; continue; }
+        if ((blob > 0.73 - 0.03 * (1 - depthK) && depthK > 0.2) || ridge < 0.008 * depthK + 0.002 || ridge2 < 0.005 * depthK) { air[y * W + x] = 1; continue; }
       }
       // Schichten
       let t: number;
