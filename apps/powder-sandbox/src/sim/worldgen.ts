@@ -88,7 +88,7 @@ export function generateWorld(sim: Sim, seed: number = Math.floor(Math.random() 
         const ridge = Math.abs(fbm(x / (W * 0.10), y / (H * 0.13), S + 30, 3) - 0.5);
         const ridge2 = Math.abs(fbm(x / (W * 0.06) + 40, y / (H * 0.07), S + 40, 3) - 0.5);
         const depthK = Math.min(1, (d - capDepth) / 14); // oben dünnere Höhlen
-        if ((blob > 0.615 - 0.03 * (1 - depthK) && depthK > 0.2) || ridge < 0.03 * depthK + 0.006 || ridge2 < 0.022 * depthK) { air[y * W + x] = 1; continue; }
+        if ((blob > 0.76 - 0.03 * (1 - depthK) && depthK > 0.2) || ridge < 0.004 * depthK + 0.001 || ridge2 < 0.0025 * depthK) { air[y * W + x] = 1; continue; }
       }
       // Schichten
       let t: number;
