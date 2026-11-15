@@ -48,7 +48,7 @@ export interface GasSpecies {
  */
 type Def = [key: string, rel: number, decay: number, diff: number, thin: [number, number, number], dense: [number, number, number], k: number, opa: number];
 const DEFS: Def[] = [
-  ['SMKE', 1.0, 0.0012, 0.05, [158, 158, 166], [30, 30, 36], 0.85, 0.09],
+  ['SMKE', 1.0, 0.0012, 0.05, [172, 172, 178], [6, 6, 8], 0.85, 0.09],
   ['CO2', 1.52, 0, 0.035, [200, 212, 224], [170, 190, 210], 0.14, 0.012],
   ['STEM', 0.62, 0, 0.05, [236, 238, 246], [200, 206, 222], 0.3, 0.05],
   ['GAS', 0.554, 0, 0.06, [232, 232, 172], [200, 200, 120], 0.07, 0.004],
@@ -171,6 +171,19 @@ export class GasField {
     return false;
   }
 
+  /** Bitmaske der brennbaren Arten */
+  private flamMask = GAS_SPECIES.reduce((m, sp, s) => (sp.burn < Infinity ? m | (1 << s) : m), 0);
+
+  /** Flamme im Umkreis r (Chebyshev) von Pixel (x, y)? */
+  reactorNear(sim: Sim, x: number, y: number, r: number) {
+    const { w, h, type } = sim;
+    for (let dy = -r; dy <= r; dy++) {
+      const yy = y + dy; if (yy < 0 || yy >= h) continue;
+      for (let dx = -r; dx <= r; dx++) { const xx = x + dx; if (xx >= 0 && xx < w && type[yy * w + xx] === ID.FIRE) return true; }
+    }
+    return false;
+  }
+
   /** Reaktive Gase an Flammen & Co. wieder zu echten Pixeln machen (maximal ein Pixel je freiem Zellpixel und Schritt) */
   private materialize(sim: Sim, cx: number, cy: number, c: number, T: number, mask: number) {
     const { w, h, type } = sim, nxt = this.nxt;
@@ -178,14 +191,21 @@ export class GasField {
       const x = cx * 2 + (q & 1), y = cy * 2 + (q >> 1);
       if (x >= w || y >= h || type[y * w + x] || (sim.ew[y * w + x] && !sim.ewOpen[y * w + x])) continue;
       const hot = this.reactorAt(sim, x, y);
+      // Kettenreaktion: brennbare Gase zünden schon auf Distanz 2–3 (Flammenfront läuft explosionsartig durch die Wolke)
+      const hotF = hot || ((mask & this.flamMask) !== 0 && this.reactorNear(sim, x, y, 3));
       let tot = 0;
-      for (let s = 0; s < NS; s++) { const sp = GAS_SPECIES[s]; if (((mask >> s) & 1) && sp.rx && (hot || T > sp.burn)) tot += nxt[s][c]; }
-      if (tot < 0.5) continue;
+      for (let s = 0; s < NS; s++) { const sp = GAS_SPECIES[s]; if (((mask >> s) & 1) && sp.rx && ((sp.burn < Infinity ? hotF : hot) || T > sp.burn)) tot += nxt[s][c]; }
+      if (tot < 0.4) continue;
       let r = rnd() * tot;
       for (let s = 0; s < NS; s++) {
-        const sp = GAS_SPECIES[s]; if (!((mask >> s) & 1) || !sp.rx || !(hot || T > sp.burn)) continue;
+        const sp = GAS_SPECIES[s]; if (!((mask >> s) & 1) || !sp.rx || !((sp.burn < Infinity ? hotF : hot) || T > sp.burn)) continue;
         r -= nxt[s][c];
-        if (r <= 0) { nxt[s][c] = Math.max(0, nxt[s][c] - 1); sim.place(y * w + x, sp.eid, T); break; }
+        if (r <= 0) {
+          nxt[s][c] = Math.max(0, nxt[s][c] - 1);
+          // brennbares Gas wird gleich über der Zündtemperatur geboren → entzündet sich im nächsten Schritt von selbst
+          sim.place(y * w + x, sp.eid, sp.burn < Infinity && hotF ? Math.max(T, sp.burn + 120) : T);
+          break;
+        }
       }
     }
   }

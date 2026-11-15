@@ -463,7 +463,16 @@ export class Sim {
     if (STATE[t] === S_GAS && S.flammable) {
       // Brennendes Gas ist eine Flamme ohne Druckpuls: es verbrennt zu heißem Reaktionsgas (CO₂ bzw. Wasserdampf), erzeugt aber keinen Überdruck
       const old = this.temp[i];
-      this.place(i, ID.FIRE, Math.max(old, S.key === 'HYDR' ? 1200 : 900));
+      this.place(i, ID.FIRE, Math.max(old, S.key === 'HYDR' ? 1300 : 1000));
+      this.life[i] = 28 + ((rnd() * 40) | 0); // Gasflammen sind kurz und zucken
+      this.ctype[i] = 0;
+      // Kettenreaktion: brennbare Gas-Nachbarn im Umkreis 2 werden sofort über ihre Zündtemperatur gehoben → Flammenfront rast durch die Wolke
+      for (let dy = -2; dy <= 2; dy++) for (let dx = -2; dx <= 2; dx++) {
+        const nx = x + dx, ny = y + dy;
+        if ((!dx && !dy) || nx < 0 || ny < 0 || nx >= this.w || ny >= this.h) continue;
+        const nj = ny * this.w + nx, tn = this.type[nj];
+        if (tn && STATE[tn] === S_GAS && E[this.sub(nj)].flammable) this.temp[nj] = Math.max(this.temp[nj], (E[this.sub(nj)].burnTemp ?? 540) + 150);
+      }
       const j = this.randNeighbor(x, y);
       if (j >= 0 && !this.type[j] && rnd() < 0.5) this.place(j, S.key === 'HYDR' ? ID.STEM : ID.CO2, 600);
       return;
@@ -1010,6 +1019,11 @@ export class Sim {
       // Flamme = heißes, reagierendes Gas: gibt Wärme an Nachbarn ab, Brennstoff entzündet sich erst an seiner Zündtemperatur
       const m = this.randNeighbor(x, y);
       if (m >= 0 && type[m] && type[m] !== ID.WALL) { const d = (temp[i] - temp[m]) * 0.25; temp[m] += d; temp[i] -= d * 0.3; }
+      // Flackern: seitliches Zucken, Zungen steigen unregelmäßig auf
+      this.pvx[i] += (rnd() - 0.5) * 0.07;
+      this.pvy[i] -= rnd() * 0.05;
+      // Ruß: Flammen blasen Rauch ins Konzentrationsfeld – Brennstoff-Flammen (Holz, Öl, Kohle …) deutlich mehr als Gasflammen
+      if (this.gf.gw && rnd() < (this.ctype[i] ? 0.16 : 0.07) && this.gf.at(GAS_SMKE, x, y) < 7) this.gf.add(x, y - 1, GAS_SMKE, this.ctype[i] ? 1.1 : 0.7, Math.max(250, temp[i] * 0.5));
     }
     if (n >= 0 && this.react(i, x, y, t, n)) return;
 
@@ -1020,7 +1034,7 @@ export class Sim {
       const air = this.airDens(i);
       const buoy = Math.max(-1, Math.min(1, (air - this.dens(i)) / air));
       this.pvy[i] -= buoy * 0.08; // gilt auch für Flammen: sie steigen nur durch Auftrieb
-      if (t === ID.FIRE) temp[i] -= (temp[i] - this.hv[c]) * 0.02; // Strahlungsabkühlung
+      if (t === ID.FIRE) temp[i] -= (temp[i] - this.hv[c]) * 0.035; // Strahlungsabkühlung – Flammenspitzen glühen dunkelrot aus
       // Verdünnung: vereinzelter Rauch löst sich in der Luft auf
       if (t === ID.SMKE && rnd() < 0.02 && this.conc(x, y) < 0.15) { type[i] = 0; return; }
     }
@@ -1707,7 +1721,9 @@ export class Sim {
         }
         if (st === S_GAS && view === 'normal') {
           // Flammen halbtransparent – das Leuchten kommt aus dem Glow-Puffer
-          const a = 0.35;
+          // Flamme: heißer Kern (gelb-weiß) deckt stark, kühle Ränder und Spitzen werden dunkelrot und durchsichtig
+          const a = t === ID.FIRE ? Math.max(0.12, Math.min(0.92, 0.18 + (tt - 550) / 800 + v * 0.12)) : 0.35;
+          if (t === ID.FIRE) { const core = Math.max(0, Math.min(1, (tt - 1000) / 500)); cr = cr * (1 - core * 0.2) + 255 * core * 0.2; cg += (235 - cg) * core * 0.6; cb += (170 - cb) * core * core * 0.7; }
           r += (cr - r) * a; g += (cg - g) * a; b += (cb - b) * a;
         } else { r = cr; g = cg; b = cb; }
       }
