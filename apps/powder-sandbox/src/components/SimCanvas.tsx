@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { Sim, View } from '../sim/engine';
 import { downloadSnapshot, resetExportMemory } from '../sim/exportState';
+import { generateWorld } from '../sim/worldgen';
 import { createStepper } from '../sim/stepper';
 
 // Screen pixels per simulation pixel when the grid is created.
@@ -17,6 +18,8 @@ export interface Controls {
   exportReq: boolean;
   /** A simulation loaded from a save file; replaces the running one on the next frame */
   importSim: Sim | null;
+  /** Generate a world: seed number (0 = random seed); null = nothing to do */
+  generate: number | null;
 }
 
 export interface Status {
@@ -133,6 +136,11 @@ export default function SimCanvas({ controls, onStatus, onSize, onNotice }: {
       const dueSteps = stepper.advance(nowT, !c.paused);
       if (c.importSim) { adopt(c.importSim); c.importSim = null; }
       if (c.clear) { sim.clearAll(); c.clear = false; }
+      if (c.generate !== null) {
+        const seed = generateWorld(sim, c.generate > 0 ? c.generate : undefined);
+        c.generate = null;
+        onNotice(`World generated · seed ${seed}`);
+      }
       if (c.exportReq) {
         c.exportReq = false;
         downloadSnapshot(sim)

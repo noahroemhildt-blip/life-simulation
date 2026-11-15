@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import SimCanvas, { Controls, Status } from './components/SimCanvas';
 import Toolbar from './components/Toolbar';
 import { Category } from './sim/elements';
-import { View, lightOpts } from './sim/engine';
+import { View } from './sim/engine';
 import { parseSnapshotFile, SaveError } from './sim/exportState';
 
 export default function App() {
@@ -11,20 +11,21 @@ export default function App() {
   const [size, setSizeState] = useState(4);
   const [paused, setPaused] = useState(false);
   const [view, setView] = useState<View>('normal');
-  const [lighting, setLighting] = useState(true);
+  const [seed, setSeed] = useState('');
   const [status, setStatus] = useState<Status>({ fps: 0, sps: 0, count: 0, probe: null });
   const [notice, setNotice] = useState('');
   const noticeTimer = useRef(0);
-  const controls = useRef<Controls>({ selected, size, paused, view, stepOnce: false, clear: false, exportReq: false, importSim: null });
+  const controls = useRef<Controls>({ selected, size, paused, view, stepOnce: false, clear: false, exportReq: false, importSim: null, generate: null });
   const fileRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => { Object.assign(controls.current, { selected, size, paused, view }); }, [selected, size, paused, view]);
-  useEffect(() => { lightOpts.on = lighting; }, [lighting]);
 
   const setSize = useCallback((n: number) => setSizeState(Math.max(1, Math.min(30, n))), []);
   const bumpSize = useCallback((d: number) => setSizeState((s) => Math.max(1, Math.min(30, s + d))), []);
   const step = () => { setPaused(true); controls.current.paused = true; controls.current.stepOnce = true; };
   const clear = () => { controls.current.clear = true; };
+  // Generate a world from the seed field (empty = random seed); the seed that was used is shown in the status line
+  const generate = () => { const n = parseInt(seed, 10); controls.current.generate = Number.isFinite(n) && n > 0 ? n : 0; };
   // Export pauses the simulation first, so the saved state is exactly what is on screen
   const exportSave = () => { setPaused(true); controls.current.paused = true; controls.current.exportReq = true; };
   const importSave = () => { fileRef.current?.click(); };
@@ -59,13 +60,14 @@ export default function App() {
       else if (k === '1') setView('normal');
       else if (k === '2') setView('heat');
       else if (k === '3') setView('pressure');
-      else if (k === 'l') setLighting((v) => !v);
+      else if (k === 'g') generate();
       else if (k === '[') bumpSize(-1);
       else if (k === ']') bumpSize(1);
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [bumpSize]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [bumpSize, seed]);
 
   const pr = status.probe;
   return (
@@ -80,7 +82,8 @@ export default function App() {
       <SimCanvas controls={controls} onStatus={setStatus} onSize={bumpSize} onNotice={showNotice} />
       <Toolbar tab={tab} setTab={setTab} selected={selected} setSelected={setSelected}
         size={size} setSize={setSize} paused={paused} togglePause={() => setPaused((p) => !p)}
-        step={step} clear={clear} exportSave={exportSave} importSave={importSave} view={view} setView={setView} lighting={lighting} setLighting={setLighting} />
+        step={step} clear={clear} exportSave={exportSave} importSave={importSave} view={view} setView={setView}
+        seed={seed} setSeed={setSeed} generate={generate} />
     </div>
   );
 }

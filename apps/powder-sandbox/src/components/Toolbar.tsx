@@ -1,4 +1,4 @@
-import { Download, Pause, Play, SkipForward, Sun, Trash2, Upload } from 'lucide-react';
+import { Download, Mountain, Pause, Play, SkipForward, Trash2, Upload } from 'lucide-react';
 import { cn } from '@project/components/lib/utils';
 import { CATEGORIES, Category, ELEMENTS, COMMONNESS } from '../sim/elements';
 import { View } from '../sim/engine';
@@ -16,7 +16,7 @@ interface Props {
   paused: boolean; togglePause: () => void;
   step: () => void; clear: () => void; exportSave: () => void; importSave: () => void;
   view: View; setView: (v: View) => void;
-  lighting: boolean; setLighting: (b: boolean) => void;
+  seed: string; setSeed: (s: string) => void; generate: () => void;
 }
 
 const textOn = ([r, g, b]: number[]) => (r * 0.299 + g * 0.587 + b * 0.114 > 140 ? '#111' : '#fff');
@@ -41,7 +41,9 @@ export default function Toolbar(p: Props) {
           <Mini title="Clear (C)" onClick={p.clear}><Trash2 className="h-3.5 w-3.5" /></Mini>
           <Mini title="Export save (E) – pauses the simulation" onClick={p.exportSave}><Download className="h-3.5 w-3.5" /></Mini>
           <Mini title="Import save (I)" onClick={p.importSave}><Upload className="h-3.5 w-3.5" /></Mini>
-          <Mini title="Lighting: sunlight, shadows, photons as light (L)" onClick={() => p.setLighting(!p.lighting)} active={p.lighting}><Sun className="h-3.5 w-3.5" /></Mini>
+          <input value={p.seed} onChange={(e) => p.setSeed(e.target.value.replace(/\D/g, '').slice(0, 9))} placeholder="seed" title="World seed (empty = random)"
+            className="h-6 w-16 rounded border border-border bg-background px-1 font-mono text-[10px] text-foreground placeholder:text-muted-foreground/60" />
+          <Mini title="Generate world from seed (G): caves, earth layers, surface, water – replaces everything" onClick={p.generate}><Mountain className="h-3.5 w-3.5" /></Mini>
           <Mini title="Smaller brush ([)" onClick={() => p.setSize(p.size - 1)}>−</Mini>
           <span className="w-6 text-center font-mono text-[10px] text-muted-foreground">{p.size}</span>
           <Mini title="Larger brush (])" onClick={() => p.setSize(p.size + 1)}>+</Mini>

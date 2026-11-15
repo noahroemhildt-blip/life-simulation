@@ -11,6 +11,8 @@ const AIR_TSTEPP = 0.3;
 const AIR_TSTEPV = 0.4;
 const AIR_VADV = 0.3;
 const AIR_VLOSS = 0.996;
+const AIR_POROUS = 0.55; // Bremsung der Luftströmung je vollem Pulveranteil und Schritt (Rest strömt durch)
+const AIR_POROUS_LIQ = 0.2; // Flüssigkeiten sind kaum kompressibel: Druck läuft fast ungehindert hindurch
 const AIR_PLOSS = 0.985; // Druck gleicht sich schnell aus – kein langes Nachlaufen
 const MIN_P = -1;
 const MAX_P = 4096; // hoch skaliert: Kernreaktionen ≫ Chemie ≫ bewegte Materie
@@ -42,19 +44,6 @@ const GBLOCK = new Uint8Array(E.length);
 E.forEach((e, i) => { const st = STATE[i]; GBLOCK[i] = st === S_SOLID || st === S_POWDER || st === S_LIQUID ? 1 : 0; });
 const GAS_SMKE = 0, GAS_CO2 = 1;
 const TRANSPARENT = new Set([ID.GLAS, ID.WATR, ID.ICE, ID.SLTW, ID.HEVW]);
-/** Lichtsystem: Lichtdurchlässigkeit je Stoff (Opazität je Pixel) und Wasser (färbt/dämpft Licht nach Tiefe) */
-export const lightOpts = { on: true };
-const OPA = new Float32Array(E.length);
-const WATER = new Uint8Array(E.length);
-E.forEach((e, i) => { const st = STATE[i]; OPA[i] = st === S_SOLID ? 0.95 : st === S_POWDER ? 0.85 : st === S_LIQUID ? 0.35 : st === S_GAS ? 0.015 : 0; });
-OPA[ID.GLAS] = 0.03; OPA[ID.ICE] = 0.1;
-for (const k of [ID.WATR, ID.SLTW, ID.HEVW]) { OPA[k] = 0; WATER[k] = 1; }
-const WATER_ABS = [0.035, 0.015, 0.006]; // Absorption je Pixel Wassertiefe für das Lampenlicht (rot > grün > blau)
-const WATER_T = [Math.exp(-0.06), Math.exp(-0.03), Math.exp(-0.015)]; // Sonnenlicht-Transmission je Pixel Wasser
-const OPT = Float32Array.from(OPA, (o) => Math.exp(-o)); // Transmission je Pixel
-const AMB = [0.62, 0.66, 0.72]; // kühles Himmelslicht
-const SUNC = [0.42, 0.38, 0.30]; // warmes Sonnenlicht von oben
-const SUN_SLANT = 0.35; // Pixel seitlich je Zeile (≈ 19° → Schatten fallen leicht nach rechts unten)
 /** Energieskalierung: Kernspaltung setzt ~1,7·10⁷-mal mehr Energie pro kg frei als TNT (≈80 TJ/kg vs. 4,6 MJ/kg).
  *  Wirkung wird mit der vierten Wurzel komprimiert (≈64×), damit beides sichtbar bleibt, ohne alles zu sprengen. */
 const CHEM_P = 4; // bar je MJ/kg und Pixel
@@ -171,12 +160,11 @@ export class Sim {
   pres: Float32Array; vx: Float32Array; vy: Float32Array; hv: Float32Array;
   opv: Float32Array; ovx: Float32Array; ovy: Float32Array; ohv: Float32Array;
   block: Uint8Array; blockNext: Uint8Array;
+  /** Pulver-/Flüssigkeitspixel je Luftzelle (0..16): Wind und Druck laufen teildurchlässig hindurch und verdichten sie */
+  powCnt: Uint8Array; liqCnt: Uint8Array;
   /** Luftzellen-Zusammenhang: Komponenten-Nr. je Zelle (−1 = gesperrt) und ob die Komponente offen ist (Rand) – geschlossene Räume erhalten ihren Druck */
   airLab: Int32Array = new Int32Array(0); airOpen: Uint8Array = new Uint8Array(0); airN = 0; airLabFrame = -1; airSum: Float64Array = new Float64Array(0); airCnt: Int32Array = new Int32Array(0);
   gw: number; gh: number; glow: Float32Array; glowTmp: Float32Array;
-  /** Lichtfeld (r,g,b je Glow-Zelle): Sonne von oben, Punktlichter, Durchlässigkeit */
-  sun: Float32Array; colW: Uint16Array; lamp: Float32Array; lampTmp: Float32Array; em: Float32Array; trans: Float32Array; opq: Float32Array; wat: Float32Array;
-  rowA: Float32Array; rowB: Float32Array; rowC: Float32Array;
   /** Geglätteter Gas-Puffer (r,g,b,Anzahl) in niedriger Auflösung → weiche Schwaden */
   gas: Float32Array; gasTmp: Float32Array;
   frame = 0;
@@ -214,7 +202,7 @@ export class Sim {
     this.hv = new Float32Array(cn).fill(AMBIENT);
     this.opv = new Float32Array(cn); this.ovx = new Float32Array(cn); this.ovy = new Float32Array(cn);
     this.ohv = new Float32Array(cn);
-    this.block = new Uint8Array(cn); this.blockNext = new Uint8Array(cn);
+    this.block = new Uint8Array(cn); this.blockNext = new Uint8Array(cn); this.powCnt = new Uint8Array(cn); this.liqCnt = new Uint8Array(cn);
     this.solidCnt = new Uint16Array(cn);
     this.kw = Math.ceil(w / CHUNK); this.kh = Math.ceil(h / CHUNK);
     this.act = new Uint8Array(this.kw * this.kh); this.actNext = new Uint8Array(this.act.length);
@@ -224,10 +212,6 @@ export class Sim {
     this.gw = Math.ceil(w / GLOW); this.gh = Math.ceil(h / GLOW);
     this.glow = new Float32Array(this.gw * this.gh * 3); this.glowTmp = new Float32Array(this.gw * this.gh * 3);
     this.gas = new Float32Array(this.gw * this.gh * 4); this.gasTmp = new Float32Array(this.gw * this.gh * 4);
-    const gn = this.gw * this.gh;
-    this.sun = new Float32Array(w * h * 3).fill(1); this.colW = new Uint16Array(w); this.lamp = new Float32Array(gn * 3); this.lampTmp = new Float32Array(gn * 3);
-    this.em = new Float32Array(gn * 3); this.trans = new Float32Array(gn * 3).fill(1); this.opq = new Float32Array(gn); this.wat = new Float32Array(gn);
-    this.rowA = new Float32Array(w * 3); this.rowB = new Float32Array(w * 3); this.rowC = new Float32Array(w * 3);
   }
 
   clearAll() {
@@ -657,6 +641,10 @@ export class Sim {
       const c = y * cw + x;
       vx[c] = vx[c] * AIR_VLOSS + (pv[c - 1] - pv[c + 1]) * AIR_TSTEPV * 0.5;
       vy[c] = vy[c] * AIR_VLOSS + (pv[c - cw] - pv[c + cw]) * AIR_TSTEPV * 0.5;
+      // Durchlässigkeit: Luft strömt in einem festen Verhältnis durch Pulver (stark gebremst) und Flüssigkeiten (nur leicht) – so überträgt sich der Druck
+      // auf die Körner (Druckgradient → Kraft auf das Korn) und verdichtet bzw. schiebt sie
+      const pf = this.powCnt[c], lf = this.liqCnt[c];
+      if (pf | lf) { const k = 1 - AIR_POROUS * (pf / 16) - AIR_POROUS_LIQ * (lf / 16); vx[c] *= k; vy[c] *= k; }
       if (block[c - 1] || block[c] || block[c + 1]) vx[c] = 0;
       if (block[c - cw] || block[c] || block[c + cw]) vy[c] = 0;
     }
@@ -715,8 +703,13 @@ export class Sim {
     const l2r = this.frame % 2 === 0;
     let count = 0;
     this.wakeByAir();
-    const { act, actNext, kw, kh, solidCnt, chg, quiet, ccnt, life, wet, lat, temp, hv, ctype, cw } = this;
-    for (let k = 0; k < act.length; k++) if (act[k]) ccnt[k] = 0;
+    const { act, actNext, kw, kh, solidCnt, chg, quiet, ccnt, life, wet, lat, temp, hv, ctype, cw, ch, powCnt, liqCnt } = this;
+    for (let k = 0; k < act.length; k++) if (act[k]) {
+      ccnt[k] = 0;
+      // Pulver-/Flüssigkeitsanteil der Luftzellen dieses Chunks neu zählen (schlafende Chunks behalten ihre Werte)
+      const kx = k % kw, ky = (k / kw) | 0, cy1 = Math.min(ch, (ky << 2) + 4), cx1 = Math.min(cw, (kx << 2) + 4);
+      for (let cy = ky << 2; cy < cy1; cy++) for (let cx = kx << 2; cx < cx1; cx++) { powCnt[cy * cw + cx] = 0; liqCnt[cy * cw + cx] = 0; }
+    }
     for (let y = h - 1; y >= 0; y--) {
       const krow = (y >> 4) * kw, crow = (y >> 2) * cw;
       for (let xi = 0; xi < w; xi++) {
@@ -732,7 +725,8 @@ export class Sim {
         ccnt[k]++;
         const ci = crow + (x >> 2);
         if (STATE[t] === S_SOLID) solidCnt[ci]++;
-        else if (airCfg.entrain && STATE[t] === S_POWDER && y + 1 < h) { const bl = type[i + w]; if (bl && STATE[bl] !== S_GAS && STATE[bl] !== S_ENERGY) solidCnt[ci]++; } // aufliegendes Pulver: gepackte Haufen sind für Luft kaum durchlässig
+        else if (STATE[t] === S_POWDER) powCnt[ci]++;
+        else if (STATE[t] === S_LIQUID) liqCnt[ci]++;
         // lebendig = verändert sich auch ohne Bewegung (Gas, Flüssigkeit, Reaktionen, Zähler, Temperaturgefälle) → Chunk bleibt wach
         if (!chg[k]) {
           let alive = ALIVE[t] === 1 || life[i] > 0 || wet[i] > 0 || lat[i] > 0;
@@ -1595,7 +1589,7 @@ export class Sim {
     }
     for (let k = 0; k < this.en; k++) {
       const c = E[this.et[k]].color, o = ((((this.ey[k] / GLOW) | 0) * gw) + ((this.ex[k] / GLOW) | 0)) * 3;
-      if (o >= 0 && o < glowTmp.length) { const gf = this.et[k] === PHOT && lightOpts.on ? 0.55 : 0.15; glowTmp[o] += c[0] * gf; glowTmp[o + 1] += c[1] * gf; glowTmp[o + 2] += c[2] * gf; }
+      if (o >= 0 && o < glowTmp.length) { const gf = 0.15; glowTmp[o] += c[0] * gf; glowTmp[o + 1] += c[1] * gf; glowTmp[o + 2] += c[2] * gf; }
     }
     // zweiter Weichzeichner-Durchgang
     for (let gy = 0; gy < gh; gy++) for (let gx = 0; gx < gw; gx++) {
@@ -1608,89 +1602,6 @@ export class Sim {
       const o = (gy * gw + gx) * 3;
       glow[o] = r; glow[o + 1] = g; glow[o + 2] = b;
     }
-  }
-
-  /** Lichtsystem. Sonne: schräger Strahl von oben, Festkörper/Pulver werfen weiche Schatten, Wasser dämpft und färbt (rot zuerst).
-   *  Punktlichter (Photonen, Feuer, Lava, Glühendes, Neon, Funken) strahlen diffus in die Umgebung und werden von Material gedämpft. */
-  updateLight() {
-    const { gw, gh, type, w, h, sun, lamp, lampTmp, em, trans, opq, wat, temp, life } = this;
-    opq.fill(0); wat.fill(0); em.fill(0);
-    for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
-      const i = y * w + x, t = type[i];
-      if (!t) continue;
-      const c = ((y / GLOW) | 0) * gw + ((x / GLOW) | 0), c3 = c * 3, tt = temp[i], st = STATE[t];
-      opq[c] += OPA[t];
-      if (WATER[t]) wat[c]++;
-      let f = 0, r = 0, g = 0, b = 0;
-      if (t === ID.FIRE) { f = Math.max(0, Math.min(1, (tt - 500) / 1500)) * 0.25; }
-      else if (t === ID.LAVA || t === MELT) { if (tt > 900) f = Math.min(1, (tt - 900) / 1200) * 0.3; }
-      else if (t === ID.NEON) { if (life[i] > 0) { em[c3] += 0.08; em[c3 + 1] += 0.016; em[c3 + 2] += 0.012; } continue; }
-      else if (t === SPRK) { em[c3] += 0.06; em[c3 + 1] += 0.06; em[c3 + 2] += 0.04; continue; }
-      else if (st !== S_GAS && tt > 600) f = Math.min(1, (tt - 600) / 1200) * 0.12;
-      if (f > 0) { const bb = blackbody(tt); em[c3] += (bb[0] / 255) * f; em[c3 + 1] += (bb[1] / 255) * f; em[c3 + 2] += (bb[2] / 255) * f; }
-    }
-    // Strahlungsteilchen sind Lichtquellen: Photonen = echtes weißes Licht
-    for (let k = 0; k < this.en; k++) {
-      const tk = this.et[k], c3 = ((((this.ey[k] / GLOW) | 0) * gw) + ((this.ex[k] / GLOW) | 0)) * 3;
-      if (c3 < 0 || c3 >= em.length) continue;
-      if (tk === PHOT) { em[c3] += 0.9; em[c3 + 1] += 0.9; em[c3 + 2] += 0.9; }
-      else if (tk === ELEC) { em[c3] += 0.12; em[c3 + 1] += 0.16; em[c3 + 2] += 0.3; }
-      else if (tk === PROT) { em[c3] += 0.16; em[c3 + 1] += 0.1; em[c3 + 2] += 0.1; }
-      else if (tk === NEUT) { em[c3] += 0.06; em[c3 + 1] += 0.1; em[c3 + 2] += 0.06; }
-    }
-    // Durchlässigkeit je Zelle und Farbkanal
-    const A = GLOW * GLOW;
-    for (let c = 0; c < gw * gh; c++) {
-      const to = Math.exp(-(opq[c] / A) * GLOW * 1.3), fw = (wat[c] / A) * GLOW;
-      for (let k = 0; k < 3; k++) trans[c * 3 + k] = to * Math.exp(-WATER_ABS[k] * fw);
-    }
-    // Sonnenlicht: pixelgenau Zeile für Zeile von oben, schräg und mit etwas Streuung → scharfe Kanten, weiche Schatten.
-    // Außerhalb der Welt scheint die Sonne ungehindert (kein Schatten vom Weltrand).
-    let prev = this.rowA, cur = this.rowB;
-    const smp = this.rowC;
-    prev.fill(1);
-    for (let y = 0; y < h; y++) {
-      for (let x = 0; x < w; x++) {
-        const fx = x - SUN_SLANT, ix = Math.floor(fx), tx = fx - ix;
-        for (let k = 0; k < 3; k++) smp[x * 3 + k] = (ix >= 0 ? prev[ix * 3 + k] : 1) * (1 - tx) + (ix + 1 >= 0 ? prev[(ix + 1) * 3 + k] : 1) * tx;
-      }
-      for (let x = 0; x < w; x++) {
-        const l = x > 0 ? x - 1 : x, r = x < w - 1 ? x + 1 : x, i3 = (y * w + x) * 3, t = type[y * w + x];
-        const smk = !t && this.gf.active ? Math.exp(-this.gf.opacityAt(x, y)) : 1; // Rauch wirft Schatten
-        for (let k = 0; k < 3; k++) {
-          const v = smp[x * 3 + k] * 0.9 + (x > 0 ? smp[l * 3 + k] : 1) * 0.05 + (x < w - 1 ? smp[r * 3 + k] : 1) * 0.05;
-          sun[i3 + k] = v;
-          cur[x * 3 + k] = t ? v * OPT[t] * (WATER[t] ? WATER_T[k] : 1) : v * smk;
-        }
-      }
-      const tmp = prev; prev = cur; cur = tmp;
-    }
-    // Punktlichter: Diffusion mit Dämpfung durch Material (Jacobi-Iterationen)
-    lamp.set(em);
-    let src = lamp, dst = lampTmp;
-    for (let it = 0; it < 8; it++) {
-      for (let gy = 0; gy < gh; gy++) {
-        const u = Math.max(0, gy - 1), d = Math.min(gh - 1, gy + 1);
-        for (let gx = 0; gx < gw; gx++) {
-          const l = Math.max(0, gx - 1), r = Math.min(gw - 1, gx + 1), c3 = (gy * gw + gx) * 3;
-          for (let k = 0; k < 3; k++) {
-            const n = (src[(u * gw + gx) * 3 + k] + src[(d * gw + gx) * 3 + k] + src[(gy * gw + l) * 3 + k] + src[(gy * gw + r) * 3 + k]) * 0.25;
-            dst[c3 + k] = em[c3 + k] + n * 0.97 * Math.sqrt(trans[c3 + k]);
-          }
-        }
-      }
-      const tmp = src; src = dst; dst = tmp;
-    }
-    if (src !== lamp) lamp.set(src);
-  }
-
-  /** Beliebigen 3-Kanal-Gitterpuffer (Glow-Auflösung) bilinear abtasten */
-  gridAt(buf: Float32Array, x: number, y: number, out: number[]) {
-    const { gw, gh } = this;
-    const fx = Math.min(gw - 1.001, Math.max(0, (x + 0.5) / GLOW - 0.5)), fy = Math.min(gh - 1.001, Math.max(0, (y + 0.5) / GLOW - 0.5));
-    const ix = fx | 0, iy = fy | 0, tx = fx - ix, ty = fy - iy;
-    const a = (iy * gw + ix) * 3, b = ix + 1 < gw ? a + 3 : a, d = iy + 1 < gh ? a + gw * 3 : a, e = d + (b - a);
-    for (let c = 0; c < 3; c++) out[c] = (buf[a + c] * (1 - tx) + buf[b + c] * tx) * (1 - ty) + (buf[d + c] * (1 - tx) + buf[e + c] * tx) * ty;
   }
 
   /** Gase physikalisch als Teilchen, grafisch als geglättete Konzentration (zwei Weichzeichner-Durchgänge) */
@@ -1741,17 +1652,14 @@ export class Sim {
   render(data: Uint8ClampedArray, view: View) {
     const { type, temp, shade, life, w } = this;
     const n = type.length;
-    const lit = view === 'normal' && lightOpts.on;
-    if (view === 'normal') { this.updateGlow(); this.updateGas(); if (lit) this.updateLight(); }
-    const gc = [0, 0, 0], gs = [0, 0, 0, 0], fs = [0, 0, 0, 0], lp = [0, 0, 0], sun = this.sun, colW = this.colW;
-    if (lit) colW.fill(0);
+    if (view === 'normal') { this.updateGlow(); this.updateGas(); }
+    const gc = [0, 0, 0], gs = [0, 0, 0, 0], fs = [0, 0, 0, 0];
     const PL = Math.log1p(MAX_P);
     for (let i = 0; i < n; i++) {
       const t = type[i];
       const o = i * 4;
       const x = i % w, y = (i / w) | 0;
       let r = 13, g = 14, b = 18;
-      let emis = 0; // selbstleuchtend: wird nicht von Sonne/Schatten abgedunkelt
       const softGas = view === 'normal' && t && t !== ID.FIRE && STATE[t] === S_GAS;
       if (view === 'heat') {
         if (t) [r, g, b] = heatColor(temp[i]);
@@ -1774,15 +1682,6 @@ export class Sim {
         else if ((t === TSNS || t === PSNS || t === LSNS) && life[i] > 0) { cr += 50; cg += 50; cb += 30; }
         if (this.wet[i] && st === S_POWDER) { const k = 1 - 0.42 * (this.wet[i] / 255); cr *= k; cg *= k; cb *= k; } // nasses Pulver ist dunkler
         const tt = temp[i];
-        if (lit && st !== S_GAS && st !== S_ENERGY) {
-          const above = i >= w ? type[i - w] : 0;
-          if (!above || STATE[above] === S_GAS) {
-            if (WATER[t]) { const sh = 0.5 + 0.5 * Math.sin(x * 0.55 + this.frame * 0.12 + y * 0.2) * Math.sin(x * 0.17 - this.frame * 0.05); cr += 10 + 14 * sh; cg += 22 + 28 * sh; cb += 34 + 44 * sh; }
-            else { cr = cr * 1.1 + 6; cg = cg * 1.1 + 6; cb = cb * 1.1 + 6; } // Oberkante fängt das Licht von oben
-          }
-        }
-        if (t === ID.FIRE || t === ID.LAVA || t === MELT || t === SPRK || st === S_ENERGY || (t === ID.NEON && life[i] > 0)) emis = 1;
-        else if (tt > 450 && st !== S_GAS) emis = Math.min(1, (tt - 450) / 600);
         if (t === ID.LAVA || t === MELT) {
           // Lava: Farbe und Helligkeit folgen der Temperatur (Schwarzkörper), erkaltend dunkelrot mit Kruste
           const bb = blackbody(tt), k2 = Math.max(0, Math.min(1, (tt - 700) / 900));
@@ -1811,14 +1710,6 @@ export class Sim {
           this.gf.shadeAt(x, y, fs, this.frame);
           if (fs[3] > 0.004) { r += (fs[0] - r) * fs[3]; g += (fs[1] - g) * fs[3]; b += (fs[2] - b) * fs[3]; }
         }
-        if (lit) {
-          this.gridAt(this.lamp, x, y, lp);
-          let m0 = AMB[0] + SUNC[0] * sun[i * 3] + Math.min(2.5, lp[0]), m1 = AMB[1] + SUNC[1] * sun[i * 3 + 1] + Math.min(2.5, lp[1]), m2 = AMB[2] + SUNC[2] * sun[i * 3 + 2] + Math.min(2.5, lp[2]);
-          if (t && WATER[t]) { const dk = Math.max(0.38, 1 - colW[x] * 0.013); m0 *= dk * 0.92; m1 *= dk; m2 *= 0.6 + 0.4 * dk; } // Tiefenverlauf: dunkler, kälter nach unten
-          colW[x] = t && WATER[t] ? colW[x] + 1 : 0;
-          r = r * (m0 + (1 - m0) * emis); g = g * (m1 + (1 - m1) * emis); b = b * (m2 + (1 - m2) * emis);
-          if (!t) { r += lp[0] * 30; g += lp[1] * 30; b += lp[2] * 30; } // Licht macht die Luft um Lichtquellen sichtbar
-        }
         this.glowAt(x, y, gc);
         r += gc[0]; g += gc[1]; b += gc[2];
       } else if (view === 'pressure') {
@@ -1839,17 +1730,6 @@ export class Sim {
       const x = this.ex[k] | 0, y = this.ey[k] | 0;
       if (x < 0 || y < 0 || x >= w || y >= this.h) continue;
       const o = (y * w + x) * 4, c = E[this.et[k]].color;
-      if (this.et[k] === PHOT && lit) {
-        // Photonen sind Licht: additiver heller Kern mit weichem Rand statt hartem Pixel
-        data[o] += c[0] * 0.9; data[o + 1] += c[1] * 0.9; data[o + 2] += c[2] * 0.9;
-        for (let q = 0; q < 4; q++) {
-          const nx = x + (q === 0 ? -1 : q === 1 ? 1 : 0), ny = y + (q === 2 ? -1 : q === 3 ? 1 : 0);
-          if (nx < 0 || ny < 0 || nx >= w || ny >= this.h) continue;
-          const o2 = (ny * w + nx) * 4;
-          data[o2] += c[0] * 0.25; data[o2 + 1] += c[1] * 0.25; data[o2 + 2] += c[2] * 0.25;
-        }
-        continue;
-      }
       data[o] = c[0]; data[o + 1] = c[1]; data[o + 2] = c[2];
     }
   }

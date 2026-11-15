@@ -190,15 +190,6 @@ export class GasField {
     }
   }
 
-  /** Lichtabsorption je Pixel an (x, y) – Rauch wirft Schatten */
-  opacityAt(x: number, y: number) {
-    if (!this.active || !this.tile[(y >> 4) * this.tw + (x >> 4)]) return 0;
-    const c = (y >> 1) * this.gw + (x >> 1);
-    let o = 0;
-    for (let s = 0; s < NS; s++) o += this.conc[s][c] * GAS_SPECIES[s].opa;
-    return o;
-  }
-
   /** Farbe und Deckkraft der Gaswolke an Pixel (x, y): out = [r, g, b, alpha] (bilinear, alle Gasarten gemischt) */
   shadeAt(x: number, y: number, out: number[], frame = 0) {
     out[3] = 0;
