@@ -81,7 +81,12 @@ const COH = E.map((e) => COHESION[e.key] ?? 0);
  *  Ruhende Feststoffe und Pulver (Haufen, Gestein) schlafen ein und kosten dann nichts, bis etwas sie weckt. */
 const ALIVE = new Uint8Array(E.length);
 E.forEach((e, i) => { const st = STATE[i]; if (st === S_GAS || st === S_LIQUID || st === S_ENERGY || e.decay || e.selfHeat || e.heater) ALIVE[i] = 1; });
-for (const k of ['FIRE', 'SPRK', 'CLNE', 'PIPE', 'INST', 'TSNS', 'PSNS', 'LSNS', 'BTRY', 'SALT', 'ACID', 'PLNT', 'LAVA', 'MELT', 'SODM', 'LITH', 'DEUT', 'CAUS', 'CMNT', 'PSCN', 'NSCN', 'SWCH', 'VAPR', 'DSTG'] as const) if (ID[k] !== undefined) ALIVE[ID[k]] = 1;
+for (const k of ['FIRE', 'SPRK', 'CLNE', 'PIPE', 'INST', 'TSNS', 'PSNS', 'LSNS', 'BTRY', 'SALT', 'ACID', 'PLNT', 'LAVA', 'MELT', 'SODM', 'LITH', 'DEUT', 'CAUS', 'CMNT', 'PSCN', 'NSCN', 'SWCH', 'VAPR', 'DSTG', 'ALGA', 'DPLT', 'TREE', 'TBUD'] as const) if (ID[k] !== undefined) ALIVE[ID[k]] = 1;
+/** Lebewesen (Pflanze, Alge, Totpflanze, Baumsamen, Baumknospe): eigene Wachstums-/Zerfallsregeln in lifeStep() */
+const LIFEK = new Uint8Array(E.length);
+for (const k of ['PLNT', 'ALGA', 'DPLT', 'TREE', 'TBUD']) LIFEK[ID[k]] = 1;
+/** 8 Richtungen im Uhrzeigersinn ab oben (0 = oben, 2 = rechts, 4 = unten, 6 = links) */
+const BDX = [0, 1, 1, 1, 0, -1, -1, -1], BDY = [-1, -1, 0, 1, 1, 1, 0, -1];
 const QUIET = 20; // Schritte ohne Veränderung, bevor ein Chunk einschläft (Hysterese gegen zufällig ausbleibende Bewegung)
 
 /** Luftwiderstand (Stellschrauben): gain = Rückwirkung der Teilchen auf die Luft (Schleppkraft), pull = Untergrenze/Obergrenze der Mitnahme
@@ -460,6 +465,132 @@ export class Sim {
     if (r < ash) { this.change(i, 'ASH'); this.temp[i] = Math.min(this.temp[i], 700); }
     else if (r < ash + smoke) this.change(i, 'SMKE');
     else this.type[i] = 0;
+  }
+
+  /** Wasser, nasses Pulver oder Holz im Umkreis r? (Wasser-/Nährstoffversorgung von Pflanzen) */
+  private suppliedNear(x: number, y: number, r: number) {
+    const { w, h, type, wet } = this;
+    for (let dy = -r; dy <= r; dy++) {
+      const yy = y + dy; if (yy < 0 || yy >= h) continue;
+      for (let dx = -r; dx <= r; dx++) {
+        const xx = x + dx; if (xx < 0 || xx >= w) continue;
+        const j = yy * w + xx, tj = type[j];
+        if (tj === ID.WATR || tj === ID.SLTW || tj === ID.WOOD || tj === ID.TBUD || wet[j] > 20) return true;
+      }
+    }
+    return false;
+  }
+
+  /** Erdboden, auf dem Pflanzen wurzeln und Samen keimen: Pulver (außer Samen) und Stein */
+  private isGround(j: number) { const tj = this.type[j]; return tj !== 0 && ((STATE[tj] === S_POWDER && tj !== ID.TREE) || tj === ID.STNE); }
+
+  /** Wurzeln: erreicht die Pflanze durch bis zu 14 Pixel Erde nach unten Grundwasser oder feuchten Boden? */
+  private rootsReach(x: number, y: number) {
+    const { w, h, type, wet } = this;
+    for (let k = 1; k <= 14; k++) {
+      const yy = y + k; if (yy >= h) return false;
+      const j = yy * w + x, tj = type[j];
+      if (tj === ID.WATR || tj === ID.SLTW || wet[j] > 20) return true;
+      if (!(tj && (STATE[tj] === S_POWDER || tj === ID.STNE || tj === ID.PLNT))) return false;
+    }
+    return false;
+  }
+
+  /** Darf in der Wasserzelle n eine Alge wachsen? Nur unter Wasser (keine Luft in der 4er-Nachbarschaft), an einer Oberfläche, als dünner Film */
+  private algaSpot(n: number) {
+    const { w, h, type } = this, x = n % w, y = (n / w) | 0;
+    let surf = 0, water = 0;
+    for (let d = 0; d < 8; d += 2) {
+      const xx = x + BDX[d], yy = y + BDY[d];
+      if (xx < 0 || yy < 0 || xx >= w || yy >= h) return false;
+      const tj = type[yy * w + xx];
+      if (!tj || STATE[tj] === S_GAS) return false;
+      if (tj === ID.WATR || tj === ID.SLTW) water++;
+      else if (tj !== ID.ALGA && (STATE[tj] === S_SOLID || STATE[tj] === S_POWDER)) surf++;
+    }
+    if (!surf || water < 2) return false;
+    let a = 0;
+    for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) { const xx = x + dx, yy = y + dy; if (xx >= 0 && yy >= 0 && xx < w && yy < h && type[yy * w + xx] === ID.ALGA) a++; }
+    return a <= 3;
+  }
+
+  /** Blätterkrone: Pflanzenpixel in einer unregelmäßigen Kugel um (x, y) */
+  private leaves(x: number, y: number, r: number) {
+    const { w, h, type } = this;
+    for (let dy = -r; dy <= r; dy++) for (let dx = -r; dx <= r; dx++) {
+      const nx = x + dx, ny = y + dy;
+      if (nx < 0 || ny < 0 || nx >= w || ny >= h || type[ny * w + nx]) continue;
+      if (Math.hypot(dx, dy) > r + (rnd() - 0.5) || rnd() > 0.82) continue;
+      const j = ny * w + nx; this.place(j, ID.PLNT, this.temp[x + y * w]); this.moved[j] = this.frame;
+    }
+  }
+
+  /** Leben: Gras breitet sich auf feuchtem Boden aus und stirbt ohne Wasser; Algen wachsen nur unter Wasser an Oberflächen;
+   *  Totpflanzen zerfallen zu Sand (oder zu etwas Öl); Samen keimen auf festem Grund; Knospen bauen den Baum Stück für Stück. */
+  private lifeStep(i: number, x: number, y: number, t: number) {
+    const { type, w, h } = this;
+    if (t === ID.PLNT) {
+      if (rnd() > 0.008) return;
+      if (!(this.suppliedNear(x, y, 4) || this.rootsReach(x, y))) { if (rnd() < 0.05) this.change(i, 'DPLT'); return; } // Dürre
+      const dx = ((rnd() * 3) | 0) - 1, dy = rnd() < 0.3 ? -1 : 0, nx = x + dx, ny = y + dy;
+      if ((!dx && !dy) || nx < 0 || ny < 0 || nx >= w || ny + 1 >= h) return;
+      const j = ny * w + nx;
+      if (type[j]) return;
+      // nur auf Boden (Gras-Teppich) bzw. eine zweite Lage darüber
+      if (this.isGround(j + w) || (dy === -1 && type[j + w] === ID.PLNT && ny + 2 < h && this.isGround(j + 2 * w) && rnd() < 0.3)) { this.place(j, ID.PLNT, this.temp[i]); this.moved[j] = this.frame; }
+      return;
+    }
+    if (t === ID.ALGA) {
+      if (rnd() > 0.04) return;
+      let wn = 0;
+      for (let d = 0; d < 8; d++) {
+        const xx = x + BDX[d], yy = y + BDY[d];
+        if (xx < 0 || yy < 0 || xx >= w || yy >= h) continue;
+        const tj = type[yy * w + xx]; if (tj === ID.WATR || tj === ID.SLTW) wn++;
+      }
+      if (!wn) { if (rnd() < 0.3) this.change(i, 'DPLT'); return; } // trocken gefallen
+      if (rnd() < 0.5) { const n = this.randNeighbor(x, y); if (n >= 0 && type[n] === ID.WATR && this.algaSpot(n)) { this.change(n, 'ALGA'); this.moved[n] = this.frame; } }
+      return;
+    }
+    if (t === ID.DPLT) {
+      if (rnd() < (this.wet[i] > 20 ? 0.003 : 0.0006)) this.change(i, rnd() < 0.14 ? 'OIL' : 'SAND');
+      return;
+    }
+    if (t === ID.TREE) {
+      if (rnd() > 0.02 || y < 4 || y + 1 >= h || !this.isGround(i + w)) return;
+      for (let k = 1; k <= 3; k++) if (type[i - k * w]) return; // Platz nach oben
+      const moist = this.suppliedNear(x, y, 5), temp = this.temp[i];
+      this.place(i, ID.TBUD, temp);
+      this.life[i] = (moist ? 30 : 20) + ((rnd() * 14) | 0); this.ctype[i] = 0; // verbleibende Länge, Richtung 0 (oben), Tiefe 0
+      return;
+    }
+    if (t === ID.TBUD) {
+      if (rnd() > 0.15) return;
+      const L = this.life[i], c = this.ctype[i], dir = c & 7, depth = c >> 3, temp = this.temp[i];
+      this.place(i, ID.WOOD, temp); this.moved[i] = this.frame;
+      if (depth === 0 && L > 10 && x + 1 < w && !type[i + 1]) { this.place(i + 1, ID.WOOD, temp); this.moved[i + 1] = this.frame; } // dicker Stamm unten
+      if (L <= 1) { this.leaves(x, y, depth === 0 ? 4 : 2); return; }
+      // Wuchsrichtung: nach oben (Phototropismus) mit leichtem Wackeln; erlaubt sind 6, 7, 0, 1, 2
+      const up = (d: number) => (d === 6 ? 7 : d === 7 ? 0 : d === 2 ? 1 : d === 1 ? 0 : d);
+      const r = rnd();
+      let d = dir;
+      if (depth === 0) d = r < 0.14 ? ((dir + 1) & 7) : r < 0.28 ? ((dir + 7) & 7) : r < 0.6 ? up(dir) : dir;
+      else d = r < 0.25 ? up(dir) : r < 0.4 ? ((dir + (rnd() < 0.5 ? 1 : 7)) & 7) : dir;
+      if (d === 3 || d === 4 || d === 5) d = 0;
+      let nx = x + BDX[d], ny = y + BDY[d];
+      if (nx < 0 || ny < 0 || nx >= w || ny >= h || type[ny * w + nx]) { d = 0; nx = x; ny = y - 1; if (ny < 0 || type[ny * w + nx]) { this.leaves(x, y, depth === 0 ? 4 : 2); return; } }
+      // Seitenast
+      if (depth < 2 && L > 5 && rnd() < 0.09) {
+        const side = rnd() < 0.5 ? -1 : 1;
+        let d2 = (d + side * (rnd() < 0.75 ? 2 : 1) + 8) & 7; // Äste gehen überwiegend waagrecht ab und biegen dann nach oben
+        if (d2 === 3 || d2 === 4 || d2 === 5) d2 = side < 0 ? 6 : 2;
+        const bx = x + BDX[d2], by = y + BDY[d2];
+        if (bx >= 0 && by >= 0 && bx < w && by < h && !type[by * w + bx] && (bx !== nx || by !== ny)) {
+          const bj = by * w + bx; this.place(bj, ID.TBUD, temp); this.life[bj] = Math.max(3, (L * 0.6) | 0); this.ctype[bj] = d2 | ((depth + 1) << 3); this.moved[bj] = this.frame;
+        }
+      }
+      const nj = ny * w + nx; this.place(nj, ID.TBUD, temp); this.life[nj] = L - 1; this.ctype[nj] = d | (depth << 3); this.moved[nj] = this.frame;
+    }
   }
 
   ignite(i: number, x: number, y: number) {
@@ -1037,6 +1168,7 @@ export class Sim {
     }
 
     if (S.flammable && temp[i] > (S.burnTemp ?? 400)) { this.ignite(i, x, y); return; }
+    if (LIFEK[t]) { this.lifeStep(i, x, y, t); if (type[i] !== t) return; }
     if (t === ID.FIRE && this.gf.active && this.gf.at(GAS_CO2, x, y) > 0.4 && rnd() < 0.2) { this.gf.take(GAS_CO2, x, y, 0.1); type[i] = 0; return; } // CO₂ erstickt Flammen
     if (t === ID.PLNT && this.gf.active && rnd() < 0.01 && this.gf.at(GAS_CO2, x, y) > 0.3) { // Photosynthese
       this.gf.take(GAS_CO2, x, y, 0.5);
@@ -1291,7 +1423,6 @@ export class Sim {
         }
         return false;
       case ID.PLNT:
-        if (tn === ID.WATR && rnd() < 0.03) this.change(n, 'PLNT');
         if (tn === ID.CO2 && rnd() < 0.01) this.change(n, 'OXYG'); // Photosynthese
         return false;
       case ID.LAVA: case MELT:

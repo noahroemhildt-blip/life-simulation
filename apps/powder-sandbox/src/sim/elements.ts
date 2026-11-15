@@ -1,5 +1,5 @@
 export type State = 'none' | 'powder' | 'liquid' | 'gas' | 'solid' | 'energy';
-export type Category = 'powder' | 'liquid' | 'gas' | 'solid' | 'explosive' | 'electronic' | 'nuclear' | 'tools';
+export type Category = 'powder' | 'liquid' | 'gas' | 'solid' | 'explosive' | 'electronic' | 'nuclear' | 'tools' | 'life';
 
 /** Stoffdaten pro Aggregatzustand: Index 0 = fest, 1 = flüssig, 2 = gasförmig (Gas-Dichte bei 20 °C) */
 type Tri = [number?, number?, number?];
@@ -60,6 +60,7 @@ export const CATEGORIES: { id: Category; label: string }[] = [
   { id: 'liquid', label: 'Liquid' },
   { id: 'gas', label: 'Gas' },
   { id: 'solid', label: 'Solid' },
+  { id: 'life', label: 'Life' },
   { id: 'explosive', label: 'Explosive' },
   { id: 'electronic', label: 'Electronic' },
   { id: 'nuclear', label: 'Nuclear' },
@@ -109,7 +110,7 @@ export const ELEMENTS: ElementDef[] = [
   { key: 'ICE', name: 'Ice', desc: '917 kg/m³ · λ 2.18 · melts at 0 °C', cat: 'solid', state: 'solid', color: [170, 210, 250], temp: -15, sub: 'WATR', breaks: { p: 4, to: 'SNOW' }, moderator: 0.5 },
   { key: 'GLAS', name: 'Glass', desc: '2500 kg/m³ · λ 1.0 · melts at 1500 °C, fragile', cat: 'solid', state: 'solid', color: [180, 220, 220], temp: 22, rho: [2500, 2300, 3], k: [1.0, 1.5, 0.03], melt: 1500, boil: 2230, breaks: { p: 3, to: 'SAND' } },
   { key: 'COAL', name: 'Coal', desc: '1350 kg/m³ · λ 0.2 · glows for a long time', cat: 'solid', state: 'solid', color: [40, 40, 42], temp: 22, rho: [1350, 1800, 2], k: [0.2, 1.5, 0.03], melt: 3550, boil: 3825, flammable: 0.02, burnTemp: 450, porous: true },
-  { key: 'PLNT', name: 'Plant', desc: 'Grows with water, flammable', cat: 'solid', state: 'solid', color: [40, 170, 55], temp: 22, rho: [1000, 1000, 0.75], k: [0.4, 0.6, 0.025], melt: 1500, boil: 1800, flammable: 0.15, burnTemp: 300 },
+  { key: 'PLNT', name: 'Plant', desc: 'Grass and leaves · spreads over moist ground, dies without water or wood nearby, flammable', cat: 'life', state: 'solid', color: [40, 170, 55], temp: 22, rho: [1000, 1000, 0.75], k: [0.4, 0.6, 0.025], melt: 1500, boil: 1800, flammable: 0.15, burnTemp: 300 },
 
   // ── Explosiv
   { key: 'GUNP', name: 'Gunpowder', desc: '1700 kg/m³ · ignites at 330 °C', cat: 'explosive', state: 'powder', color: [190, 190, 160], temp: 22, rho: [1700, 1600, 2], k: [0.2, 0.2, 0.03], melt: 900, boil: 1500, flammable: 1, burnTemp: 330, explosive: 3 },
@@ -219,12 +220,18 @@ export const ELEMENTS: ElementDef[] = [
   { key: 'ERAS', name: 'Eraser', desc: 'Removes particles', cat: 'tools', state: 'none', color: [230, 230, 230], temp: 0, tool: true },
   { key: 'WIND', name: 'Wind', desc: 'Drag to create an air current', cat: 'tools', state: 'none', color: [160, 220, 200], temp: 0, tool: true },
   { key: 'WALL', name: 'Wall', desc: 'Indestructible, insulates, blocks air', cat: 'tools', state: 'solid', color: [90, 90, 100], temp: 22, rho: [99999], k: [0] },
+
+  // ── Leben (hinten angefügt, damit ältere Speicherstände kompatibel bleiben)
+  { key: 'ALGA', name: 'Algae', desc: 'Grows only under water, as a thin film on surfaces · dies when it dries out', cat: 'life', state: 'solid', color: [60, 150, 90], temp: 22, rho: [1050, 1050, 1], k: [0.5, 0.6, 0.025], melt: 1500, boil: 1800, flammable: 0.1, burnTemp: 300 },
+  { key: 'DPLT', name: 'Dead plant', desc: 'Withered biomass · decays to sand, sometimes to oil (faster when wet)', cat: 'life', state: 'powder', color: [112, 88, 50], temp: 22, rho: [350, 900, 1], k: [0.1, 0.2, 0.025], melt: 1200, boil: 1800, flammable: 0.3, burnTemp: 280 },
+  { key: 'TREE', name: 'Tree seed', desc: 'Falls like a powder · on solid ground it sprouts into a tree (bigger with moisture nearby)', cat: 'life', state: 'powder', color: [150, 105, 55], temp: 22, rho: [600, 900, 1], k: [0.15, 0.2, 0.025], melt: 1200, boil: 1800, flammable: 0.2, burnTemp: 280 },
+  { key: 'TBUD', name: 'Tree bud', desc: 'Growing tip of a tree (internal)', cat: 'life', state: 'solid', color: [120, 85, 45], temp: 22, rho: [700, 1100, 2.5], k: [0.15, 0.2, 0.03], melt: 2000, boil: 2500, flammable: 0.06, burnTemp: 300, hidden: true },
 ];
 
 export const ID: Record<string, number> = Object.fromEntries(ELEMENTS.map((e, i) => [e.key, i]));
 
 /** Alltäglichkeit: Reihenfolge innerhalb der Menüs (alltägliche Stoffe zuerst) */
-const COMMON = ['WATR','SAND','STNE','WOOD','FIRE','SMKE','STEM','ICE','SNOW','SALT','DUST','GRVL','CLAY','BRCK','CNCR','CMNT','GLAS','METL','STEL','ALUM','WIRE','OIL','BENZ','ETHA','GAS','PROP','BUTN','OXYG','CO2','NITG','HYDR','COAL','ASH','LAVA','GRNT','MARB','BASL','ASPH','GYPS','HONY','GLYC','ACET','PLST','WAX','INSL','SLTW','GOLD','SLVR','BRNZ','ZINC','TIN','LEAD','MERC','SODM','LITH','MGNS','HOIL','TAR','ACID','CAUS','AMMO','CHLR','ARGN','NEON','HELI','SULF','PHOS','OBSD','TITN','TUNG','SILI','NICR','BTRY','SWCH','PSCN','NSCN','INST','TSNS','PSNS','LSNS','CLNE','PIPE','EWAL','GUNP','FUSE','TNT','C4','NITR','THRM','NAPM','DRYI','LOXY','LN2','GRPH','CADM','BORN','URAN','PLUT','THOR','POLO','RADN','NWAS','DEUT','HEVW','NEUT','PROT','ELEC','PHOT'];
+const COMMON = ['PLNT','ALGA','TREE','DPLT','WATR','SAND','STNE','WOOD','FIRE','SMKE','STEM','ICE','SNOW','SALT','DUST','GRVL','CLAY','BRCK','CNCR','CMNT','GLAS','METL','STEL','ALUM','WIRE','OIL','BENZ','ETHA','GAS','PROP','BUTN','OXYG','CO2','NITG','HYDR','COAL','ASH','LAVA','GRNT','MARB','BASL','ASPH','GYPS','HONY','GLYC','ACET','PLST','WAX','INSL','SLTW','GOLD','SLVR','BRNZ','ZINC','TIN','LEAD','MERC','SODM','LITH','MGNS','HOIL','TAR','ACID','CAUS','AMMO','CHLR','ARGN','NEON','HELI','SULF','PHOS','OBSD','TITN','TUNG','SILI','NICR','BTRY','SWCH','PSCN','NSCN','INST','TSNS','PSNS','LSNS','CLNE','PIPE','EWAL','GUNP','FUSE','TNT','C4','NITR','THRM','NAPM','DRYI','LOXY','LN2','GRPH','CADM','BORN','URAN','PLUT','THOR','POLO','RADN','NWAS','DEUT','HEVW','NEUT','PROT','ELEC','PHOT'];
 export const COMMONNESS: Record<string, number> = Object.fromEntries(COMMON.map((k, i) => [k, i]));
 
 /** Parametersatz im Stil von The Powder Toy – aus den physikalischen Stoffdaten abgeleitet */

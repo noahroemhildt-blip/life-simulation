@@ -147,7 +147,7 @@ export function generateWorld(sim: Sim, seed: number = Math.floor(Math.random() 
     }
   }
 
-  // Gras auf der Wiese (nicht nahe am Wasser: Pflanzen verwandeln benachbartes Wasser)
+  // Gras auf der Wiese (nicht direkt am Ufer; ohne Grundwasser in Wurzeltiefe verdorrt es mit der Zeit)
   for (let x = edge + 3; x < W - edge - 3; x++) {
     if (biome[x] < 0.38 || biome[x] > 0.62) continue;
     let dry = true;
@@ -155,6 +155,15 @@ export function generateWorld(sim: Sim, seed: number = Math.floor(Math.random() 
     if (!dry || rnd() > 0.55) continue;
     const y = Math.floor(surf[x]) - 1;
     if (y > 0 && !sim.type[y * W + x]) { place(x, y, ID.PLNT); if (rnd() < 0.3 && y > 1 && !sim.type[(y - 1) * W + x]) place(x, y - 1, ID.PLNT); }
+  }
+
+  // Baumsamen auf der Wiese: keimen beim Start und wachsen zu Bäumen (etwa alle 28–50 Pixel)
+  for (let x = edge + 8; x < W - edge - 8; x += 28 + ((rnd() * 22) | 0)) {
+    if (biome[x] < 0.38 || biome[x] > 0.62) continue;
+    let dry = true;
+    for (let k = -4; k <= 4; k++) if (surf[x + k] >= seaY - 2) dry = false;
+    const y = Math.floor(surf[x]) - 1;
+    if (dry && y > 8 && !sim.type[y * W + x]) place(x, y, ID.TREE);
   }
 
   // Fester Rahmen aus Stein: Seitenränder (voller Höhe) und Boden

@@ -20,6 +20,7 @@ const CP: Record<string, [number, number, number]> = {
   STNE: [840, 1200, 1000], ACID: [1000, 1380, 1000], NITG: [1900, 2040, 1040],
   GAS: [2500, 3480, 2220], OXYG: [1500, 1700, 918], HYDR: [5000, 9700, 14300], CO2: [1400, 2000, 846],
   METL: [449, 820, 450], WOOD: [1700, 2000, 1500], GLAS: [840, 1300, 1000], COAL: [1300, 1500, 1000], PLNT: [1700, 2000, 1500],
+  ALGA: [3000, 3500, 1500], DPLT: [1500, 1800, 1500], TREE: [1700, 2000, 1500], TBUD: [1700, 2000, 1500],
   NITR: [1500, 1500, 1000], WIRE: [385, 495, 390], GOLD: [129, 150, 130], ALUM: [897, 1180, 900], MERC: [140, 140, 104],
   ETHA: [1900, 2440, 1430], BENZ: [1900, 2200, 1700], WAX: [2500, 2500, 2000], SILI: [700, 1000, 700], SLVR: [235, 310, 240],
   TUNG: [132, 190, 140], NICR: [450, 600, 450], INSL: [1900, 2000, 1500], LEAD: [129, 140, 140], GRPH: [710, 1000, 710],
@@ -78,6 +79,10 @@ export interface Fuel { ash: number; smoke: number; char?: string; charP?: numbe
 export const FUEL: Record<string, Fuel> = {
   WOOD: { ash: 0.08, smoke: 0.25, char: 'COAL', charP: 0.2 },
   PLNT: { ash: 0.06, smoke: 0.3, char: 'COAL', charP: 0.12 },
+  ALGA: { ash: 0.05, smoke: 0.3 },
+  DPLT: { ash: 0.1, smoke: 0.35, char: 'COAL', charP: 0.1 },
+  TREE: { ash: 0.05, smoke: 0.3 },
+  TBUD: { ash: 0.08, smoke: 0.25, char: 'COAL', charP: 0.2 },
   COAL: { ash: 0.2, smoke: 0.04 },
   DUST: { ash: 0.05, smoke: 0.1 },
   PLST: { ash: 0, smoke: 0.5 },

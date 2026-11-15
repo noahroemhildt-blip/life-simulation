@@ -4,9 +4,9 @@ import { downloadSnapshot, resetExportMemory } from '../sim/exportState';
 import { generateWorld } from '../sim/worldgen';
 import { createStepper } from '../sim/stepper';
 
-// Screen pixels per simulation pixel when the grid is created.
-// Multiplying by √2 halves the number of simulated pixels (50 % fewer).
-const SCALE_BASE = 1.5 * Math.SQRT2;
+// Fixed world size (same number of simulation pixels on every device, desktop or tablet, 16:10).
+// The canvas is scaled uniformly to fit the window, so a bigger or smaller window never changes the world.
+export const WORLD_W = 480, WORLD_H = 300;
 
 export interface Controls {
   selected: string;
@@ -60,14 +60,9 @@ export default function SimCanvas({ controls, onStatus, onSize, onNotice }: {
     if (!box) return;
     const canvas = canvasRef.current!;
 
-    // The grid only ever GROWS (never shrinks), so changing the window size or format
-    // can no longer cut off or delete parts of the world. If the window is smaller than the grid,
-    // the view is scaled down to fit instead.
-    const needW = Math.max(80, Math.floor(box.w / SCALE_BASE));
-    const needH = Math.max(60, Math.floor(box.h / SCALE_BASE));
-    const old = simRef.current;
-    let sim = old && old.w >= needW && old.h >= needH ? old : new Sim(Math.max(old?.w ?? 0, needW), Math.max(old?.h ?? 0, needH));
-    if (old && sim !== old) sim.copyFrom(old); // new grid is >= old in both directions: nothing is lost
+    // Fixed grid: the world keeps its size when the window or format changes; only the view is scaled (letterboxed) to fit.
+    // A save file from another size is adopted as it is (see `adopt`).
+    let sim = simRef.current ?? new Sim(WORLD_W, WORLD_H);
     simRef.current = sim;
 
     const ctx = canvas.getContext('2d')!;
