@@ -11,8 +11,6 @@ const AIR_TSTEPP = 0.3;
 const AIR_TSTEPV = 0.4;
 const AIR_VADV = 0.3;
 const AIR_VLOSS = 0.996;
-const AIR_POROUS = 0.55; // Bremsung der Luftströmung je vollem Pulveranteil und Schritt (Rest strömt durch)
-const AIR_POROUS_LIQ = 0.2; // Flüssigkeiten sind kaum kompressibel: Druck läuft fast ungehindert hindurch
 const AIR_PLOSS = 0.985; // Druck gleicht sich schnell aus – kein langes Nachlaufen
 const MIN_P = -1;
 const MAX_P = 4096; // hoch skaliert: Kernreaktionen ≫ Chemie ≫ bewegte Materie
@@ -86,7 +84,9 @@ const QUIET = 20; // Schritte ohne Veränderung, bevor ein Chunk einschläft (Hy
  *  der Teilchen durch den Wind. Die Schleppkraft wirkt relativ zur Luft und je Teilchen nacheinander → bleibt für jede Dichte stabil. */
 export const airCfg = { gain: 1, gasGain: 1, pullMin: 0.2, pullMax: 0.9, /** false = ursprüngliche Schleppkraft mit absoluter Geschwindigkeit (starkes Verwirbeln, Haufen können weggeblasen werden); true = relative Geschwindigkeit (stabile Haufen) */ relative: false,
   /** Windschwelle für aufliegende Körner (Bagnold): darunter bleibt ein Haufen liegen; darüber werden Körner abgehoben (Saltation). entrain=false schaltet es ab */
-  entrain: true, entrainThr: 0.9, lift: 0.5 };
+  entrain: true, aboveWind: false, entrainThr: 0.2, lift: 0.15, stick: 0.6,
+  /** Durchlässigkeit aufliegender Pulver/Flüssigkeiten für die Luftströmung (Bremsung je vollem Anteil) – schwebende Körner bremsen die Luft nicht */
+  porous: 0.05, porousLiq: 0.03 };
 interface Phys { adv: number; drag: number; airLoss: number; loss: number; grav: number; hotAir: number }
 const BASE: Record<number, Phys> = {
   [S_POWDER]: { adv: 0.4, drag: 0.027, airLoss: 0.94, loss: 0.95, grav: 0.1, hotAir: 0 },
@@ -460,6 +460,14 @@ export class Sim {
     const t = this.type[i];
     const S = E[this.sub(i)];
     if (t === ID.THRM) { this.setPhase(i, ID.METL, 1, 2700); return; }
+    if (STATE[t] === S_GAS && S.flammable) {
+      // Brennendes Gas ist eine Flamme ohne Druckpuls: es verbrennt zu heißem Reaktionsgas (CO₂ bzw. Wasserdampf), erzeugt aber keinen Überdruck
+      const old = this.temp[i];
+      this.place(i, ID.FIRE, Math.max(old, S.key === 'HYDR' ? 1200 : 900));
+      const j = this.randNeighbor(x, y);
+      if (j >= 0 && !this.type[j] && rnd() < 0.5) this.place(j, S.key === 'HYDR' ? ID.STEM : ID.CO2, 600);
+      return;
+    }
     if (S.explosive) { this.detonate(i, x, y, S.explosive); return; }
     if (S.key === 'HYDR') { this.setPhase(i, ID.WATR, 2, 1200); this.addPressure(x, y, 0.6); return; }
     const fuel = FUEL_BY_ID[t];
@@ -644,7 +652,7 @@ export class Sim {
       // Durchlässigkeit: Luft strömt in einem festen Verhältnis durch Pulver (stark gebremst) und Flüssigkeiten (nur leicht) – so überträgt sich der Druck
       // auf die Körner (Druckgradient → Kraft auf das Korn) und verdichtet bzw. schiebt sie
       const pf = this.powCnt[c], lf = this.liqCnt[c];
-      if (pf | lf) { const k = 1 - AIR_POROUS * (pf / 16) - AIR_POROUS_LIQ * (lf / 16); vx[c] *= k; vy[c] *= k; }
+      if (pf | lf) { const k = 1 - airCfg.porous * (pf / 16) - airCfg.porousLiq * (lf / 16); vx[c] *= k; vy[c] *= k; }
       if (block[c - 1] || block[c] || block[c + 1]) vx[c] = 0;
       if (block[c - cw] || block[c] || block[c + cw]) vy[c] = 0;
     }
@@ -725,8 +733,11 @@ export class Sim {
         ccnt[k]++;
         const ci = crow + (x >> 2);
         if (STATE[t] === S_SOLID) solidCnt[ci]++;
-        else if (STATE[t] === S_POWDER) powCnt[ci]++;
-        else if (STATE[t] === S_LIQUID) liqCnt[ci]++;
+        else if (STATE[t] === S_POWDER || STATE[t] === S_LIQUID) {
+          // nur aufliegende Körner/Tropfen zählen (fallende und schwebende Körner bremsen die Luft nicht → Verwirbelung bleibt stark)
+          const bl = y + 1 < h ? type[i + w] : ID.WALL;
+          if (bl && STATE[bl] !== S_GAS && STATE[bl] !== S_ENERGY) { if (STATE[t] === S_POWDER) powCnt[ci]++; else liqCnt[ci]++; }
+        }
         // lebendig = verändert sich auch ohne Bewegung (Gas, Flüssigkeit, Reaktionen, Zähler, Temperaturgefälle) → Chunk bleibt wach
         if (!chg[k]) {
           let alive = ALIVE[t] === 1 || life[i] > 0 || wet[i] > 0 || lat[i] > 0;
@@ -1018,15 +1029,17 @@ export class Sim {
     // und sie lösen sich erst über der Windschwelle (Bagnold: u_t ∝ √(ρ_Korn), feuchte Körner haften) – dann hüpfen sie (Saltation)
     let supported = false;
     if (airCfg.entrain && st === S_POWDER) { const bl = y + 1 < this.h ? type[i + this.w] : ID.WALL; supported = !!bl && STATE[bl] !== S_GAS && STATE[bl] !== S_ENERGY; }
-    const ax = this.sample(this.vx, x, supported ? y - CELL : y), ay = this.sample(this.vy, x, supported ? y - CELL : y);
+    const wy = supported && airCfg.aboveWind ? y - CELL : y;
+    const ax = this.sample(this.vx, x, wy), ay = this.sample(this.vy, x, wy);
     // Luftwiderstand: jedes Teilchen wird zur Windrichtung seiner Luftzelle gezogen – leichte Stoffe stark, schwere kaum
     const dn = this.dens(i);
     const couple = st === S_GAS ? 0.6 : Math.max(airCfg.pullMin, Math.min(airCfg.pullMax, (ph.adv * 60 / Math.sqrt(dn)) * (AIRDRAG[E[t].key] ?? 1)));
     let cpl = couple, lift = 0;
     if (supported) {
       const wsp = Math.hypot(ax, ay) * 3, thr = airCfg.entrainThr * Math.sqrt(dn / 1600) / Math.sqrt(AIRDRAG[E[t].key] ?? 1) * (1 + 3 * COH[this.sub(i)] * Math.min(1, this.wet[i] / 100));
-      if (wsp < thr) cpl = 0; // unter der Schwelle: Haftreibung hält das Korn
-      else { const ex = Math.min(1, (wsp - thr) / thr); cpl = couple * Math.min(1, ex * 1.5); lift = airCfg.lift * ex * rnd(); }
+      // unter der Schwelle haftet das Korn (nur schwache Mitnahme), darüber nimmt der Wind es voll mit und hebt es ab
+      if (wsp < thr) cpl = couple * airCfg.stick;
+      else { const ex = Math.min(1, (wsp - thr) / thr); cpl = couple * (airCfg.stick + (1 - airCfg.stick) * Math.min(1, ex * 1.5)); lift = airCfg.lift * ex * rnd(); }
     }
     let pvx = this.pvx[i] * ph.loss + (ax * 3 - this.pvx[i]) * cpl;
     let pvy = this.pvy[i] * ph.loss + (ay * 3 - this.pvy[i]) * cpl + ph.grav - lift;
@@ -1223,7 +1236,7 @@ export class Sim {
         return false;
       }
       case ID.WATR: case ID.SLTW:
-        if (tn === ID.LAVA) { this.setPhase(i, ID.WATR, 2, 150); this.change(n, 'STNE'); this.temp[n] = 600; this.addPressure(x, y, 0.3); return true; }
+        if (tn === ID.LAVA) { this.setPhase(i, ID.WATR, 2, 150); this.place(n, PWDR, 600); this.ctype[n] = ID.BASL; this.addPressure(x, y, 0.3); return true; } // Lava erstarrt am Wasser zu Basaltschutt (Pulver), nicht zu einem festen Block
         return false;
       case ID.SALT:
         if (tn === ID.WATR && rnd() < 0.05) { this.change(n, 'SLTW'); type[i] = 0; return true; }
