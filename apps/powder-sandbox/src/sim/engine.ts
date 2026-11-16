@@ -87,6 +87,7 @@ const LIFEK = new Uint8Array(E.length);
 for (const k of ['PLNT', 'ALGA', 'DPLT', 'TREE', 'TBUD']) LIFEK[ID[k]] = 1;
 /** 8 Richtungen im Uhrzeigersinn ab oben (0 = oben, 2 = rechts, 4 = unten, 6 = links) */
 const BDX = [0, 1, 1, 1, 0, -1, -1, -1], BDY = [-1, -1, 0, 1, 1, 1, 0, -1];
+const RN_DX = new Int8Array([-1, 0, 1, -1, 1, -1, 0, 1]), RN_DY = new Int8Array([-1, -1, -1, 0, 0, 1, 1, 1]);
 const QUIET = 20; // Schritte ohne Veränderung, bevor ein Chunk einschläft (Hysterese gegen zufällig ausbleibende Bewegung)
 
 /** Luftwiderstand (Stellschrauben): gain = Rückwirkung der Teilchen auf die Luft (Schleppkraft), pull = Untergrenze/Obergrenze der Mitnahme
@@ -118,6 +119,9 @@ const AIRDRAG: Record<string, number> = {
   WATR: 1.3, SLTW: 1.3, HEVW: 1.2, ETHA: 1.4, BENZ: 1.5, ACET: 1.5, OIL: 1.1, ACID: 1.1, CAUS: 1.1, NITR: 1, NAPM: 0.7,
   GLYC: 0.7, HONY: 0.5, HOIL: 0.6, TAR: 0.4, LAVA: 0.5, MELT: 0.6, MERC: 0.8, LN2: 1.5, LOXY: 1.5,
 };
+/** Luftwiderstand je Element-ID (Standard 1) und die daraus abgeleiteten Wurzeln – ohne String-Suche pro Teilchen */
+const AD = new Float64Array(E.length), AD_SQRT = new Float64Array(E.length);
+E.forEach((e, i) => { AD[i] = AIRDRAG[e.key] ?? 1; AD_SQRT[i] = Math.sqrt(AD[i]); });
 const PHYS: Phys[] = E.map((e, i) => ({ ...BASE[STATE[i]], ...OVERRIDE[e.key] }));
 
 const KERNEL = (() => {
@@ -131,6 +135,8 @@ const PHASE_LABEL = ['solid', 'liquid', 'gas'];
 
 // Thermodynamik: Dampfdruckkurven (Clausius-Clapeyron), kritischer Punkt, Volumenfaktor flüssig→gas
 const R_GAS = 8.314e-3; // kJ/(mol·K)
+/** Kleinste Materialfestigkeit aller Stoffe (Druckeinheiten) – darunter bricht nichts */
+const MIN_STRENGTH = 1.9;
 const P_ATM = 1; // 1 Druckeinheit ≈ 1 atm Überdruck
 const EXPAND = 0.003; // Druckanstieg je Volumenfaktor eines verdampfenden Pixels
 const TB = new Float32Array(E.length).fill(373), HVAP = new Float32Array(E.length).fill(40);
@@ -234,6 +240,19 @@ export class Sim {
   }
 
   /** Bilinear interpolierter Wert eines Luftfelds an Pixelposition – weiche statt blockiger Übergänge */
+  /** Zwei Felder (vx, vy) mit denselben Gewichten abtasten: Ergebnis in sax/say */
+  sax = 0; say = 0;
+  sample2(f: Float32Array, g: Float32Array, x: number, y: number) {
+    const fx = Math.min(this.cw - 1.001, Math.max(0, (x + 0.5) / CELL - 0.5));
+    const fy = Math.min(this.ch - 1.001, Math.max(0, (y + 0.5) / CELL - 0.5));
+    const ix = fx | 0, iy = fy | 0, tx = fx - ix, ty = fy - iy;
+    const a = iy * this.cw + ix;
+    const b = ix + 1 < this.cw ? a + 1 : a, d = iy + 1 < this.ch ? a + this.cw : a, e = d + (b - a);
+    const ux = 1 - tx, uy = 1 - ty;
+    this.sax = (f[a] * ux + f[b] * tx) * uy + (f[d] * ux + f[e] * tx) * ty;
+    this.say = (g[a] * ux + g[b] * tx) * uy + (g[d] * ux + g[e] * tx) * ty;
+  }
+
   sample(f: Float32Array, x: number, y: number) {
     const fx = Math.min(this.cw - 1.001, Math.max(0, (x + 0.5) / CELL - 0.5));
     const fy = Math.min(this.ch - 1.001, Math.max(0, (y + 0.5) / CELL - 0.5));
@@ -417,13 +436,13 @@ export class Sim {
   /** Höchster Luftdruck in den Nachbarzellen – Belastung auf eine Feststoffoberfläche */
   load(x: number, y: number) {
     const cx = (x / CELL) | 0, cy = (y / CELL) | 0;
-    let m = 0;
-    for (const [dx, dy] of [[0, 0], [1, 0], [-1, 0], [0, 1], [0, -1]]) {
-      const nx = cx + dx, ny = cy + dy;
-      if (nx < 0 || ny < 0 || nx >= this.cw || ny >= this.ch) continue;
-      const c = ny * this.cw + nx;
-      if (!this.block[c] || (dx === 0 && dy === 0)) m = Math.max(m, Math.abs(this.pres[c]));
-    }
+    const { cw, ch, pres, block } = this, c0 = cy * cw + cx;
+    let m = Math.abs(pres[c0]);
+    // Nachbarzellen (rechts, links, unten, oben) zählen nur, wenn sie nicht gesperrt sind
+    if (cx + 1 < cw && !block[c0 + 1]) { const v = Math.abs(pres[c0 + 1]); if (v > m) m = v; }
+    if (cx - 1 >= 0 && !block[c0 - 1]) { const v = Math.abs(pres[c0 - 1]); if (v > m) m = v; }
+    if (cy + 1 < ch && !block[c0 + cw]) { const v = Math.abs(pres[c0 + cw]); if (v > m) m = v; }
+    if (cy - 1 >= 0 && !block[c0 - cw]) { const v = Math.abs(pres[c0 - cw]); if (v > m) m = v; }
     return m;
   }
 
@@ -777,6 +796,7 @@ export class Sim {
     }
   }
   private airBlk: Uint8Array = new Uint8Array(0);
+  private vortArr: Float64Array = new Float64Array(0);
   /** Wandkarte mit der beim letzten Beschriften gemerkten vergleichen (und bei Abweichung sofort übernehmen) */
   private sameBlock() {
     const b = this.block, k = this.airBlk;
@@ -827,6 +847,10 @@ export class Sim {
       if (block[c - cw] || block[c] || block[c + cw]) vy[c] = 0;
     }
     const { opv, ovx, ovy, ohv } = this;
+    // Wirbelstärke aller Zellen einmal vorberechnen (statt fünfmal je Zelle)
+    if (this.vortArr.length !== cw * ch) this.vortArr = new Float64Array(cw * ch);
+    const vortArr = this.vortArr;
+    for (let y = 1; y < ch - 1; y++) for (let x = 1; x < cw - 1; x++) vortArr[y * cw + x] = this.vort(y * cw + x);
     for (let y = 0; y < ch; y++) for (let x = 0; x < cw; x++) {
       const c = y * cw + x;
       let dx = 0, dy = 0, dp = 0, dh = 0, k = 0;
@@ -850,10 +874,10 @@ export class Sim {
         if (!(block[a] || block[b] || block[d] || block[e])) dp = dp * (1 - AIR_VADV * 0.4) + AIR_VADV * 0.4 * (wa * pv[a] + wb * pv[b] + wd * pv[d] + we * pv[e]);
       }
       if (x > 1 && x < cw - 2 && y > 1 && y < ch - 2) {
-        const dwx = (Math.abs(this.vort(c + 1)) - Math.abs(this.vort(c - 1))) * 0.5;
-        const dwy = (Math.abs(this.vort(c + cw)) - Math.abs(this.vort(c - cw))) * 0.5;
+        const dwx = (Math.abs(vortArr[c + 1]) - Math.abs(vortArr[c - 1])) * 0.5;
+        const dwy = (Math.abs(vortArr[c + cw]) - Math.abs(vortArr[c - cw])) * 0.5;
         const norm = Math.hypot(dwx, dwy) + 0.001;
-        const wv = this.vort(c);
+        const wv = vortArr[c];
         dx += (VORTICITY / 5) * (dwy / norm) * wv;
         dy += (VORTICITY / 5) * (-dwx / norm) * wv;
         dy -= Math.min(0.01, (hv[c] - AMBIENT) / 10000); // Boussinesq-Konvektion
@@ -946,13 +970,23 @@ export class Sim {
 
   randNeighbor(x: number, y: number) {
     const d = (rnd() * 8) | 0;
-    const dx = [-1, 0, 1, -1, 1, -1, 0, 1][d], dy = [-1, -1, -1, 0, 0, 1, 1, 1][d];
-    const nx = x + dx, ny = y + dy;
+    const nx = x + RN_DX[d], ny = y + RN_DY[d];
     if (nx < 0 || ny < 0 || nx >= this.w || ny >= this.h) return -1;
     return ny * this.w + nx;
   }
 
   /** Siedetemperatur (°C) beim lokalen Druck P (atm) – Clausius-Clapeyron, begrenzt durch den kritischen Punkt */
+  /** Untere Schranke der Siedetemperatur von Stoff sid beim kleinsten Druck dieses Schritts (je Schritt zwischengespeichert) */
+  private tbFloor(sid: number) {
+    if (this.tbStamp[sid] !== this.frame) {
+      let mn = 0; const pr = this.pres; for (let c = 0; c < pr.length; c++) if (pr[c] < mn) mn = pr[c];
+      this.tbFloorP = Math.max(0.01, 1 + mn * P_ATM);
+      this.tbStamp[sid] = this.frame; this.tbF[sid] = this.boilAt(sid, this.tbFloorP);
+    }
+    return this.tbF[sid];
+  }
+  private tbStamp = new Int32Array(E.length).fill(-1); private tbF = new Float64Array(E.length); private tbFloorP = 1;
+
   boilAt(sid: number, P: number) {
     const inv = 1 / TB[sid] - (R_GAS * Math.log(P)) / HVAP[sid];
     return (inv <= 1 / TCRIT[sid] ? TCRIT[sid] : 1 / inv) - 273.15;
@@ -990,7 +1024,7 @@ export class Sim {
     const T = this.temp[i], p = PH[t];
     if (PYRO[sid] && p === 0) return false; // feste Brennstoffe verbrennen statt zu schmelzen oder zu sieden
     const x = i % this.w, y = (i / this.w) | 0, c = this.cell(x, y);
-    if (S.boil !== undefined) {
+    if (S.boil !== undefined && (p === 2 || T > this.tbFloor(sid))) {
       const P = Math.max(0.01, 1 + this.pres[c] * P_ATM);
       const tb = this.boilAt(sid, P);
       if (p < 2 && T > tb) return this.evaporate(i, x, y, c, sid, T, tb);
@@ -1109,12 +1143,13 @@ export class Sim {
     const e = E[t];
     const S = E[this.sub(i)];
     // Radioaktiver Zerfall: spontane Neutronenemission + Zerfallswärme
-    const pc = this.pres[this.cell(x, y)];
-    const decayP = S.key === 'PLUT' ? S.decay! * Math.max(0, Math.min(20, (pc - 30) / 15)) : S.decay;
-    if (decayP && rnd() < decayP) {
-      if (S.key === 'RADN') { this.setPhase(i, ID.POLO, 0); this.emit(x, y, PROT, 3); return; }
-      this.emit(x, y, NEUT, 3.5);
-      if (S.key === 'POLO' && rnd() < 0.1) { this.change(i, 'LEAD'); return; }
+    if (S.decay) {
+      const decayP = S.key === 'PLUT' ? S.decay * Math.max(0, Math.min(20, (this.pres[this.cell(x, y)] - 30) / 15)) : S.decay;
+      if (decayP && rnd() < decayP) {
+        if (S.key === 'RADN') { this.setPhase(i, ID.POLO, 0); this.emit(x, y, PROT, 3); return; }
+        this.emit(x, y, NEUT, 3.5);
+        if (S.key === 'POLO' && rnd() < 0.1) { this.change(i, 'LEAD'); return; }
+      }
     }
     if (S.selfHeat) temp[i] += S.selfHeat;
     if (t === ID.NEON && life[i] > 0) life[i]--;
@@ -1130,14 +1165,14 @@ export class Sim {
     const c = this.cell(x, y);
     const ph = PHYS[t];
     const st = STATE[t];
-    const ki = this.kf(i);
+    const sid0 = this.sub(i), ki = KF[sid0 * 3 + PH[t]];
 
     // Wärmeleitung zwischen Teilchen (Fourier, mit echten Leitwerten)
     const n = this.randNeighbor(x, y);
     if (n >= 0 && type[n] && type[n] !== ID.WALL && t !== ID.WALL) {
       // Beide Teilchen nähern sich der Mischtemperatur (Energieerhaltung: Σ C·T bleibt konstant);
       // Stoffe mit großer Wärmekapazität ändern ihre Temperatur langsamer
-      const ci = this.cv(i), cn = this.cv(n), f = Math.min(ki, this.kf(n));
+      const ci = CV[sid0 * 3 + PH[t]], cn = this.cv(n), f = Math.min(ki, this.kf(n));
       const teq = (ci * temp[i] + cn * temp[n]) / (ci + cn);
       temp[i] += (teq - temp[i]) * f; temp[n] += (teq - temp[n]) * f;
     }
@@ -1156,15 +1191,17 @@ export class Sim {
     if (this.phaseChange(i, t)) return;
 
     const pr = st === S_SOLID ? this.load(x, y) : Math.abs(this.pres[c]);
-    if (e.breaks && pr > this.strength(i)) {
-      if (S.explosive) { this.ignite(i, x, y); return; }
-      this.shatter(i, x, y, pr > this.strength(i) * 3); return;
-    }
-    // Jeder Feststoff zerbricht, wenn die Belastung seine Materialfestigkeit übersteigt
-    if (st === S_SOLID && !e.breaks && !S.tool && pr > this.strength(i)) {
-      if (S.explosive) { this.ignite(i, x, y); return; }
-      this.shatter(i, x, y, true);
-      return;
+    if (pr > MIN_STRENGTH) { // kleinste Materialfestigkeit überhaupt: darunter kann nichts brechen → strength() gar nicht erst berechnen
+      if (e.breaks && pr > this.strength(i)) {
+        if (S.explosive) { this.ignite(i, x, y); return; }
+        this.shatter(i, x, y, pr > this.strength(i) * 3); return;
+      }
+      // Jeder Feststoff zerbricht, wenn die Belastung seine Materialfestigkeit übersteigt
+      if (st === S_SOLID && !e.breaks && !S.tool && pr > this.strength(i)) {
+        if (S.explosive) { this.ignite(i, x, y); return; }
+        this.shatter(i, x, y, true);
+        return;
+      }
     }
 
     if (S.flammable && temp[i] > (S.burnTemp ?? 400)) { this.ignite(i, x, y); return; }
@@ -1205,13 +1242,14 @@ export class Sim {
     let supported = false;
     if (airCfg.entrain && st === S_POWDER) { const bl = y + 1 < this.h ? type[i + this.w] : ID.WALL; supported = !!bl && STATE[bl] !== S_GAS && STATE[bl] !== S_ENERGY; }
     const wy = supported && airCfg.aboveWind ? y - CELL : y;
-    const ax = this.sample(this.vx, x, wy), ay = this.sample(this.vy, x, wy);
+    this.sample2(this.vx, this.vy, x, wy);
+    const ax = this.sax, ay = this.say;
     // Luftwiderstand: jedes Teilchen wird zur Windrichtung seiner Luftzelle gezogen – leichte Stoffe stark, schwere kaum
     const dn = this.dens(i);
-    const couple = st === S_GAS ? 0.6 : Math.max(airCfg.pullMin, Math.min(airCfg.pullMax, (ph.adv * 60 / Math.sqrt(dn)) * (AIRDRAG[E[t].key] ?? 1)));
+    const couple = st === S_GAS ? 0.6 : Math.max(airCfg.pullMin, Math.min(airCfg.pullMax, (ph.adv * 60 / Math.sqrt(dn)) * AD[t]));
     let cpl = couple, lift = 0;
     if (supported) {
-      const wsp = Math.hypot(ax, ay) * 3, thr = airCfg.entrainThr * Math.sqrt(dn / 1600) / Math.sqrt(AIRDRAG[E[t].key] ?? 1) * (1 + 3 * COH[this.sub(i)] * Math.min(1, this.wet[i] / 100));
+      const wsp = Math.hypot(ax, ay) * 3, thr = airCfg.entrainThr * Math.sqrt(dn / 1600) / AD_SQRT[t] * (1 + 3 * COH[this.sub(i)] * Math.min(1, this.wet[i] / 100));
       // unter der Schwelle haftet das Korn (nur schwache Mitnahme), darüber nimmt der Wind es voll mit und hebt es ab
       if (wsp < thr) cpl = couple * airCfg.stick;
       else { const ex = Math.min(1, (wsp - thr) / thr); cpl = couple * (airCfg.stick + (1 - airCfg.stick) * Math.min(1, ex * 1.5)); lift = airCfg.lift * ex * rnd(); }
