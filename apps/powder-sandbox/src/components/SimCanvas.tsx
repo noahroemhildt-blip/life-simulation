@@ -3,10 +3,13 @@ import { Sim, View } from '../sim/engine';
 import { downloadSnapshot, resetExportMemory } from '../sim/exportState';
 import { generateWorld } from '../sim/worldgen';
 import { createStepper } from '../sim/stepper';
+import { warmUp } from '../sim/warmup';
 
 // Fixed world size (same number of simulation pixels on every device, desktop or tablet, 16:10).
 // The canvas is scaled uniformly to fit the window, so a bigger or smaller window never changes the world.
 export const WORLD_W = 480, WORLD_H = 300;
+/** Wie viele Millisekunden pro Bild höchstens für Simulationsschritte aufgewendet werden (der Rest bleibt für Malen und Zeichnen) */
+const STEP_BUDGET_MS = 13;
 
 export interface Controls {
   selected: string;
@@ -62,6 +65,7 @@ export default function SimCanvas({ controls, onStatus, onSize, onNotice }: {
 
     // Fixed grid: the world keeps its size when the window or format changes; only the view is scaled (letterboxed) to fit.
     // A save file from another size is adopted as it is (see `adopt`).
+    warmUp(); // einmalig: gängige Code-Pfade der Simulation vorab heißlaufen lassen (kein Ruckeln beim ersten Malen)
     let sim = simRef.current ?? new Sim(WORLD_W, WORLD_H);
     simRef.current = sim;
 
@@ -125,7 +129,7 @@ export default function SimCanvas({ controls, onStatus, onSize, onNotice }: {
     let raf = 0, frames = 0, simSteps = 0, last = performance.now(), fps = 0, sps = 0;
     // Feste Simulationsrate (60 Hz): auf 144-Hz-Monitoren läuft die Simulation nicht schneller, auf langsamen Rechnern holt sie bis zu 4 Schritte pro Bild nach
     const stepper = createStepper();
-    const loop = () => {
+    const frame = () => {
       const c = controls.current;
       const nowT = performance.now();
       const dueSteps = stepper.advance(nowT, !c.paused);
@@ -148,7 +152,15 @@ export default function SimCanvas({ controls, onStatus, onSize, onNotice }: {
       }
       if (pointer.down) paintLine();
       if (c.stepOnce) { sim.step(); simSteps++; c.stepOnce = false; }
-      else for (let s = 0; s < dueSteps; s++) { sim.step(); simSteps++; }
+      else {
+        // Zeitbudget statt blindem Nachholen: wird ein Schritt teuer, läuft die Simulation lieber etwas langsamer,
+        // als dass das Bild einfriert (4 nachgeholte Schritte würden jedes Bild vervierfachen → Abwärtsspirale)
+        const tS = performance.now();
+        for (let s = 0; s < dueSteps; s++) {
+          sim.step(); simSteps++;
+          if (performance.now() - tS > STEP_BUDGET_MS) break;
+        }
+      }
       sim.render(img.data, c.view);
       ctx.putImageData(img, 0, 0);
       frames++;
@@ -156,6 +168,17 @@ export default function SimCanvas({ controls, onStatus, onSize, onNotice }: {
       if (now - last > 400) {
         fps = Math.round((frames * 1000) / (now - last)); sps = Math.round((simSteps * 1000) / (now - last)); frames = 0; simSteps = 0; last = now;
         onStatus({ fps, sps, count: sim.count, probe: pointer.x >= 0 ? sim.probe(pointer.x, pointer.y) : null });
+      }
+    };
+    // Ein Fehler in einem Bild darf die Schleife nie beenden (sonst friert das Bild für immer ein): abfangen, melden, weiterlaufen.
+    let failStreak = 0;
+    const loop = () => {
+      try { frame(); failStreak = 0; }
+      catch (err) {
+        failStreak++;
+        console.error('Simulation error', err);
+        if (failStreak === 1) onNotice(`Simulation error (recovered): ${(err as Error)?.message ?? err}`);
+        if (failStreak >= 10) { try { sim.clearAll(); } catch { /* ignore */ } failStreak = 0; onNotice('World cleared after repeated simulation errors'); }
       }
       raf = requestAnimationFrame(loop);
     };
