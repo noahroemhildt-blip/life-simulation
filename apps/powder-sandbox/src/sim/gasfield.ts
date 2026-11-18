@@ -38,6 +38,8 @@ export interface GasSpecies {
   /** Deckkraft je Mengeneinheit (Darstellung) und Lichtabsorption je Pixel (Schatten) */
   k: number;
   opa: number;
+  /** Sprengwert brennbarer Gase (aus elements.ts) und Anteil, der je Schritt in einer heißen Zelle verbrennt */
+  ex: number; brate: number;
 }
 
 /**
@@ -62,11 +64,14 @@ const DEFS: Def[] = [
   ['PROP', 1.52, 0, 0.04, [205, 215, 180], [170, 185, 130], 0.08, 0.005],
   ['BUTN', 2.0, 0, 0.035, [215, 205, 170], [185, 170, 120], 0.09, 0.006],
   ['ARGN', 1.38, 0, 0.04, [200, 175, 235], [170, 135, 225], 0.05, 0.003],
+  // Flamme: heißes, leuchtendes Reaktionsgas (kein Pixel). Farbe kommt aus der Temperatur (shadeAt), Zerfall in step()
+  ['FLAM', 1.0, 0, 0.07, [255, 150, 60], [255, 240, 200], 0.6, 0],
 ];
-const NORX = new Set(['SMKE', 'CO2', 'STEM', 'NITG', 'HELI', 'ARGN']);
+const NORX = new Set(['SMKE', 'CO2', 'STEM', 'NITG', 'HELI', 'ARGN', 'FLAM']);
 export const GAS_SPECIES: GasSpecies[] = DEFS.map(([key, rel, decay, diff, thin, dense, k, opa]) => {
   const el = ELEMENTS.find((e) => e.key === key)!, sub = ELEMENTS.find((e) => e.key === (el.sub ?? key))!;
-  return { key, rel, decay, diff, thin, dense, k, opa, eid: ID[key], rx: !NORX.has(key), burn: el.flammable ? el.burnTemp ?? 400 : Infinity, cond: sub.boil !== undefined };
+  const ex = el.flammable ? el.explosive ?? 1 : 0;
+  return { key, rel, decay, diff, thin, dense, k, opa, ex, brate: Math.min(0.9, 0.3 + 0.3 * ex), eid: ID[key], rx: !NORX.has(key), burn: el.flammable ? el.burnTemp ?? 400 : Infinity, cond: sub.boil !== undefined };
 });
 /** Element-ID → Gasart-Index (−1 = kein Feldgas) */
 export const GAS_OF = new Int8Array(ELEMENTS.length).fill(-1);
@@ -75,6 +80,13 @@ GAS_SPECIES.forEach((sp, k) => { GAS_OF[sp.eid] = k; });
 const RXT = new Uint8Array(ELEMENTS.length);
 for (const k of ['FIRE', 'LAVA', 'MELT', 'SPRK', 'SODM', 'LITH']) if (ID[k] !== undefined) RXT[ID[k]] = 1;
 const NS = GAS_SPECIES.length;
+const sidx = (k: string) => GAS_SPECIES.findIndex((sp) => sp.key === k);
+export const GAS_FLAM = sidx('FLAM');
+const G_SMKE = sidx('SMKE'), G_CO2 = sidx('CO2'), G_STEM = sidx('STEM');
+/** Stoffe, die Flammen löschen (Wasser, Eis, Schnee) und Gaspixel (nehmen keine Wärme auf) */
+const QUENCH = new Uint8Array(ELEMENTS.length), ISGAS = new Uint8Array(ELEMENTS.length);
+for (const k of ['WATR', 'SLTW', 'ICE', 'SNOW']) if (ID[k] !== undefined) QUENCH[ID[k]] = 1;
+ELEMENTS.forEach((e, i) => { if (e.state === 'gas' || e.state === 'energy' || e.state === 'none') ISGAS[i] = 1; });
 
 /** Glatte, kachelbare Rauschtextur (128², Werte −1..1) für die wabernde Wolkenstruktur – kein Gittermuster wie bei Sinuswellen */
 const NT = 128;
@@ -96,6 +108,15 @@ const NOISE = (() => {
   return out;
 })();
 const rnd = Math.random;
+/** Sinus-Tabelle (1024 Stützstellen): das Wabern pro Zelle braucht vier Sinuswerte, Math.sin war der größte Posten der Vorbereitung */
+const SIN = (() => { const t = new Float32Array(1024); for (let i = 0; i < 1024; i++) t[i] = Math.sin((i / 1024) * Math.PI * 2); return t; })();
+const fsin = (x: number) => SIN[(x * 162.97466) & 1023];
+const FLBIT = 1 << GAS_FLAM;
+/** Gasarten, die an Reaktionspartnern wieder zu Pixeln werden (nicht die brennbaren: die brennen im Feld) */
+const MATMASK = GAS_SPECIES.reduce((m, sp, s) => (sp.rx && sp.burn === Infinity ? m | (1 << s) : m), 0);
+/** Zündwahrscheinlichkeit einer Zelle je Schritt: Basis + Gewinn × Flammenmenge der Nachbarschaft (gedeckelt) */
+export const FLAME = { IGN_BASE: 0.06, IGN_GAIN: 0.1, IGN_MAX: 0.5 };
+const { IGN_BASE, IGN_GAIN, IGN_MAX } = FLAME;
 
 export class GasField {
   readonly w: number; readonly h: number; readonly gw: number; readonly gh: number; readonly tw: number; readonly th: number;
@@ -184,26 +205,97 @@ export class GasField {
     return false;
   }
 
+  /**
+   * Verbrennung im Feld: eine Zelle mit brennbarem Gas brennt, wenn Flamme in ihr oder ihren Nachbarzellen steht (Summe ≥ 0,12; Diagonalen
+   * zählen 0,7 → die Front läuft rund), die Zelle über der Zündtemperatur liegt oder ein Zünder (Funke, Lava, Flammenpixel) anliegt.
+   * Je Schritt verbrennt der Anteil `brate` → Flammengas (heiß), CO₂ bzw. Dampf, ein Druckpuls ∝ verbrannter Menge. Flammengas kühlt aus,
+   * wird zu etwas Ruß/CO₂ und wird von Wasser/CO₂ gelöscht. Gibt die neue Gasartenmaske der Zelle zurück.
+   */
+  private combust(sim: Sim, cx: number, cy: number, c: number, mask: number): number {
+    const { nxt, gw, gh, temp } = this, FL = GAS_FLAM, fa = nxt[FL];
+    let mk = mask;
+    let nf = fa[c];
+    const L = cx > 0, R = cx < gw - 1, U = cy > 0, D = cy < gh - 1;
+    if (L) nf += fa[c - 1]; if (R) nf += fa[c + 1]; if (U) nf += fa[c - gw]; if (D) nf += fa[c + gw];
+    if (L && U) nf += 0.7 * fa[c - gw - 1]; if (R && U) nf += 0.7 * fa[c - gw + 1]; if (L && D) nf += 0.7 * fa[c + gw - 1]; if (R && D) nf += 0.7 * fa[c + gw + 1];
+    const Tc0 = temp[c];
+    if (mask & this.flamMask) {
+      let mass = 0;
+      for (let s = 0; s < NS; s++) if ((mask >> s) & 1) mass += nxt[s][c];
+      let burned = 0, hs = -1, Tf = 0;
+      for (let s = 0; s < NS; s++) {
+        if (!((this.flamMask >> s) & 1)) continue;
+        const v = nxt[s][c]; if (v < 0.01) continue;
+        const sp = GAS_SPECIES[s];
+        let go = Tc0 > sp.burn || (nf >= 0.12 && rnd() < Math.min(IGN_MAX, IGN_BASE + IGN_GAIN * nf)); // Frontgeschwindigkeit ≈ Zündwahrscheinlichkeit (Zellen je Schritt)
+        if (!go) { if (hs < 0) hs = this.reactorAt(sim, cx * 2, cy * 2) || this.reactorAt(sim, cx * 2 + 1, cy * 2 + 1) ? 1 : 0; go = hs === 1; }
+        if (!go) continue;
+        const mb = v * sp.brate;
+        nxt[s][c] = v - mb; burned += mb;
+        const prod = sp.key === 'HYDR' ? G_STEM : G_CO2;
+        nxt[prod][c] += mb * 0.35; mk |= 1 << prod;
+        sim.burnBlast(cx * 2, cy * 2, mb, sp.ex);
+        const tf = sp.key === 'HYDR' ? 1300 : Math.min(1500, 1000 + sp.ex * 60); if (tf > Tf) Tf = tf;
+      }
+      if (burned > 0) {
+        fa[c] += burned; mk |= FLBIT;
+        if (mass > 0 && Tf > Tc0) temp[c] = (Tc0 * (mass - burned) + Tf * burned) / mass;
+      }
+    }
+    const fv = fa[c];
+    if (fv > 0) {
+      const Tc = temp[c];
+      let cool = Tc < 600 ? 0.3 : 0.07;
+      const q = this.flameTouch(sim, cx, cy, Tc, fv);
+      if (q) cool = Math.min(0.8, cool + 0.2 * q);
+      if (nxt[G_CO2][c] > 0.5) cool += 0.1; // CO₂ erstickt Flammen
+      const loss = fv * cool;
+      fa[c] = fv - loss < 0.01 ? 0 : fv - loss;
+      if (nxt[G_SMKE][c] < 7) { nxt[G_SMKE][c] += loss * 0.12; mk |= 1 << G_SMKE; }
+      nxt[G_CO2][c] += loss * 0.2; mk |= 1 << G_CO2;
+    }
+    return mk;
+  }
+
+  /** Flamme heizt Pixel im 4×4-Umfeld der Zelle auf (zündet Brennstoff, kocht Wasser); liefert die Zahl löschender Berührungen */
+  private flameTouch(sim: Sim, cx: number, cy: number, T: number, fv: number): number {
+    const { w, h, type, temp } = sim;
+    const x0 = cx * 2 - 1, y0 = cy * 2 - 1, k = Math.min(0.12, 0.05 * fv);
+    let q = 0, hit = false;
+    for (let dy = 0; dy < 4; dy++) {
+      const y = y0 + dy; if (y < 0 || y >= h) continue;
+      for (let dx = 0; dx < 4; dx++) {
+        const x = x0 + dx; if (x < 0 || x >= w) continue;
+        const i = y * w + x, t = type[i];
+        if (!t || t === ID.WALL || ISGAS[t]) continue;
+        if (QUENCH[t]) q++;
+        temp[i] += (T - temp[i]) * k; hit = true;
+      }
+    }
+    if (hit) sim.wakeRect(Math.max(0, x0), Math.max(0, y0), Math.min(w - 1, x0 + 3), Math.min(h - 1, y0 + 3));
+    return q > 2 ? 2 : q;
+  }
+
   /** Reaktive Gase an Flammen & Co. wieder zu echten Pixeln machen (maximal ein Pixel je freiem Zellpixel und Schritt) */
   private materialize(sim: Sim, cx: number, cy: number, c: number, T: number, mask: number) {
+    if (!(mask & MATMASK)) return;
     const { w, h, type } = sim, nxt = this.nxt;
     for (let q = 0; q < 4; q++) {
       const x = cx * 2 + (q & 1), y = cy * 2 + (q >> 1);
       if (x >= w || y >= h || type[y * w + x] || (sim.ew[y * w + x] && !sim.ewOpen[y * w + x])) continue;
       const hot = this.reactorAt(sim, x, y);
       // Kettenreaktion: brennbare Gase zünden schon auf Distanz 2–3 (Flammenfront läuft explosionsartig durch die Wolke)
-      const hotF = hot || ((mask & this.flamMask) !== 0 && this.reactorNear(sim, x, y, 3));
       let tot = 0;
-      for (let s = 0; s < NS; s++) { const sp = GAS_SPECIES[s]; if (((mask >> s) & 1) && sp.rx && ((sp.burn < Infinity ? hotF : hot) || T > sp.burn)) tot += nxt[s][c]; }
+      for (let s = 0; s < NS; s++) { const sp = GAS_SPECIES[s]; if (((mask >> s) & 1) && sp.rx && sp.burn === Infinity && (hot || T > sp.burn)) tot += nxt[s][c]; }
       if (tot < 0.4) continue;
       let r = rnd() * tot;
       for (let s = 0; s < NS; s++) {
-        const sp = GAS_SPECIES[s]; if (!((mask >> s) & 1) || !sp.rx || !((sp.burn < Infinity ? hotF : hot) || T > sp.burn)) continue;
+        const sp = GAS_SPECIES[s]; if (!((mask >> s) & 1) || !sp.rx || sp.burn < Infinity || !(hot || T > sp.burn)) continue;
         r -= nxt[s][c];
         if (r <= 0) {
           nxt[s][c] = Math.max(0, nxt[s][c] - 1);
           // brennbares Gas wird gleich über der Zündtemperatur geboren → entzündet sich im nächsten Schritt von selbst
-          sim.place(y * w + x, sp.eid, sp.burn < Infinity && hotF ? Math.max(T, sp.burn + 120) : T);
+          sim.place(y * w + x, sp.eid, T);
           break;
         }
       }
@@ -227,6 +319,13 @@ export class GasField {
     for (let s = 0; s < NS; s++) {
       const arr = this.conc[s], v = (arr[a] * (1 - tx) + arr[b] * tx) * (1 - ty) + (arr[d] * (1 - tx) + arr[e] * tx) * ty;
       if (v < 0.004) continue;
+      if (s === GAS_FLAM) { // Flamme: Farbe aus der Temperatur (rotglühend → orange → gelbweiß), Deckkraft aus der Menge
+        const vf = v * (1 + 0.28 * nz), tt = this.temp, Tt = (tt[a] * (1 - tx) + tt[b] * tx) * (1 - ty) + (tt[d] * (1 - tx) + tt[e] * tx) * ty;
+        const hot = Math.max(0, Math.min(1, (Tt - 450) / 950)), alf = Math.min(0.92, 1 - Math.exp(-0.8 * vf)) * Math.max(0, Math.min(1, (Tt - 380) / 250));
+        if (alf <= 0.01) continue;
+        rr += 255 * alf; gg += (50 + 205 * Math.pow(hot, 1.1)) * alf; bb += (10 + 215 * hot * hot * hot) * alf; ws += alf; keep *= 1 - alf;
+        continue;
+      }
       // verdichtetes Gas wirkt dichter, satter und etwas heller (Kompression ist sichtbar)
       const sp = GAS_SPECIES[s], vn = v * (1 + 0.28 * nz), kv = sp.k * (vn > 0 ? vn : 0), al = Math.min(0.9, 1 - Math.exp(-kv)), dn = Math.min(1, vn / 5), gl = 1 + 0.25 * Math.min(1, v / 12);
       rr += Math.min(255, (sp.thin[0] + (sp.dense[0] - sp.thin[0]) * dn) * gl) * al; gg += Math.min(255, (sp.thin[1] + (sp.dense[1] - sp.thin[1]) * dn) * gl) * al; bb += Math.min(255, (sp.thin[2] + (sp.dense[2] - sp.thin[2]) * dn) * gl) * al;
@@ -285,9 +384,9 @@ export class GasField {
         let tot = 0;
         for (let s = 0; s < NS; s++) if ((mask >> s) & 1) tot += conc[s][c];
         if (occ[c] || tot < 0.0005) { ux[c] = 0; uy[c] = 0; fc[c] = 0; continue; }
-        const ax = sim.sample(sim.vx, px + 1, py + 1), ay = sim.sample(sim.vy, px + 1, py + 1);
-        let vx = (ax * 3) / GAS_CELL + Math.sin(cy * 0.21 + tt * 1.55 + 2 * Math.sin(cx * 0.17 - tt * 1.15)) * 0.085 + (rnd() - 0.5) * 0.08;
-        let vy = (ay * 3) / GAS_CELL + Math.sin(cx * 0.19 - tt * 1.35 + 2 * Math.sin(cy * 0.15 + tt * 0.95)) * 0.085 + (rnd() - 0.5) * 0.08;
+        sim.sample2(sim.vx, sim.vy, px + 1, py + 1); const ax = sim.sax, ay = sim.say;
+        let vx = (ax * 3) / GAS_CELL + fsin(cy * 0.21 + tt * 1.55 + 2 * fsin(cx * 0.17 - tt * 1.15)) * 0.085 + (rnd() - 0.5) * 0.08;
+        let vy = (ay * 3) / GAS_CELL + fsin(cx * 0.19 - tt * 1.35 + 2 * fsin(cy * 0.15 + tt * 0.95)) * 0.085 + (rnd() - 0.5) * 0.08;
         if (vx > MAX_U) vx = MAX_U; else if (vx < -MAX_U) vx = -MAX_U;
         if (vy > MAX_U - 1) vy = MAX_U - 1; else if (vy < -(MAX_U - 1)) vy = -(MAX_U - 1);
         ux[c] = vx; uy[c] = vy;
@@ -398,6 +497,8 @@ export class GasField {
         }
         if (alive <= 0) { temp[c] = air; pe[c] = 0; continue; }
         temp[c] = T + (air - T) * 0.03;
+        let mk = mask;
+        if ((mask & (this.flamMask | FLBIT)) !== 0) mk = this.combust(sim, cx, cy, c, mask);
         const Tc = temp[c];
         // Siedepunkte: unterhalb der (druckabhängigen) Siedetemperatur kondensiert das Gas zu Flüssigkeit bzw. Feststoff
         for (let s = 0; s < NS; s++) {
@@ -406,9 +507,9 @@ export class GasField {
           const used = sim.gasPhase(sp.eid, cx * 2, cy * 2, Tc, v);
           if (used > 0) nxt[s][c] = v - used < 0.003 ? 0 : v - used;
         }
-        this.materialize(sim, cx, cy, c, Tc, mask);
+        this.materialize(sim, cx, cy, c, Tc, mk);
         let left = 0;
-        for (let s = 0; s < NS; s++) if (((mask >> s) & 1) && nxt[s][c] > 0) { bits |= 1 << s; left += nxt[s][c]; }
+        for (let s = 0; s < NS; s++) if (((mk >> s) & 1) && nxt[s][c] > 0) { bits |= 1 << s; left += nxt[s][c]; }
         pe[c] = Math.max(0, left * ((Tc + 273.15) / (air + 273.15)) - 4); // bis ≈ 4 Einheiten je Zelle lässt sich Gas zusammenpressen, darüber dehnt es sich aus
       }
       if (bits) { any = true; this.mark(kx * TILE, ky * TILE, bits, tileNext, tmaskNext); }

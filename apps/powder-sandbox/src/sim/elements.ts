@@ -226,6 +226,7 @@ export const ELEMENTS: ElementDef[] = [
   { key: 'DPLT', name: 'Dead plant', desc: 'Withered biomass · decays to sand, sometimes to oil (faster when wet)', cat: 'life', state: 'powder', color: [112, 88, 50], temp: 22, rho: [350, 900, 1], k: [0.1, 0.2, 0.025], melt: 1200, boil: 1800, flammable: 0.3, burnTemp: 280 },
   { key: 'TREE', name: 'Tree seed', desc: 'Falls like a powder · on solid ground it sprouts into a tree (bigger with moisture nearby)', cat: 'life', state: 'powder', color: [150, 105, 55], temp: 22, rho: [600, 900, 1], k: [0.15, 0.2, 0.025], melt: 1200, boil: 1800, flammable: 0.2, burnTemp: 280 },
   { key: 'TBUD', name: 'Tree bud', desc: 'Growing tip of a tree (internal)', cat: 'life', state: 'solid', color: [120, 85, 45], temp: 22, rho: [700, 1100, 2.5], k: [0.15, 0.2, 0.03], melt: 2000, boil: 2500, flammable: 0.06, burnTemp: 300, hidden: true },
+  { key: 'FLAM', name: 'Flame gas', desc: 'Burning gas cloud (internal field species)', cat: 'gas', state: 'gas', color: [255, 150, 50], temp: 1000, rho: [1800, 1500, 1.2], k: [0.2, 0.15, 0.08], hidden: true },
 ];
 
 export const ID: Record<string, number> = Object.fromEntries(ELEMENTS.map((e, i) => [e.key, i]));

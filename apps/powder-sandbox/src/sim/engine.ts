@@ -1,5 +1,5 @@
 import { ELEMENTS as E, ID } from './elements';
-import { GasField, GAS_OF, GAS_SPECIES } from './gasfield';
+import { GasField, GAS_OF, GAS_SPECIES, GAS_FLAM } from './gasfield';
 import { COHESION, CV_REF, FUEL, GAS_CV_FLOOR, cpOf, fusionK, reposeOf, toppleParams } from './thermo';
 
 // Luftsimulation nach dem Vorbild von The Powder Toy (src/simulation/Air.cpp):
@@ -400,6 +400,12 @@ export class Sim {
       this.pres[c] = Math.min(MAX_P, this.pres[c] + p * f);
       if (d > 0) { const v = Math.sqrt(p) * 0.25 * f; this.vx[c] += (dx / d) * v; this.vy[c] += (dy / d) * v; }
     }
+  }
+
+  /** Verbrennung von Feldgas: verbrannte Menge `mass` (Pixel-Einheiten) mit Sprengwert `ex` → Druckpuls und Lufterwärmung */
+  burnBlast(x: number, y: number, mass: number, ex: number) {
+    this.blast(x, y, mass * (ex || 1) * CHEM_P * gasBurn.p);
+    this.hv[this.cell(x, y)] += mass * (ex || 1) * 3;
   }
 
   /** Bruch als Ganzes: der zusammenhängende Körper zerfällt auf einmal zu Schutt/Pulver, dabei entsteht Staub als Gas */
@@ -1224,6 +1230,8 @@ export class Sim {
       this.pvx[i] += (rnd() - 0.5) * 0.07;
       this.pvy[i] -= rnd() * 0.05;
       // Ruß: Flammen blasen Rauch ins Konzentrationsfeld – Brennstoff-Flammen (Holz, Öl, Kohle …) deutlich mehr als Gasflammen
+      // Flammengas ins Feld: die Flamme ist eine heiße, dichte Gaswolke, die sich selbst ausbreitet und umliegendes Material aufheizt
+      if (this.gf.gw && rnd() < 0.6 && this.gf.at(GAS_FLAM, x, y) < 5) this.gf.add(x, y - 1, GAS_FLAM, this.ctype[i] ? 0.5 : 0.35, Math.max(700, temp[i]));
       if (this.gf.gw && rnd() < (this.ctype[i] ? 0.16 : 0.07) && this.gf.at(GAS_SMKE, x, y) < 7) this.gf.add(x, y - 1, GAS_SMKE, this.ctype[i] ? 1.1 : 0.7, Math.max(250, temp[i] * 0.5));
     }
     if (n >= 0 && this.react(i, x, y, t, n)) return;
