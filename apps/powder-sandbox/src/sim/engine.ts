@@ -4,7 +4,7 @@ import { COHESION, CV_REF, FUEL, GAS_CV_FLOOR, cpOf, fusionK, reposeOf, topplePa
 
 // Luftsimulation nach dem Vorbild von The Powder Toy (src/simulation/Air.cpp):
 // grobes 4x4-Zellraster mit Druck (pv), Geschwindigkeit (vx/vy) und Lufttemperatur (hv).
-export const CELL = 4;
+export const CELL = 8;
 const AMBIENT = 22;
 const AIR_RHO = 1.204; // kg/m³ bei 20 °C
 const AIR_TSTEPP = 0.3;
@@ -15,6 +15,9 @@ const AIR_PLOSS = 0.985; // Druck gleicht sich schnell aus – kein langes Nachl
 const MIN_P = -1;
 const MAX_P = 4096; // hoch skaliert: Kernreaktionen ≫ Chemie ≫ bewegte Materie
 const CHUNK = 16;
+/** Luftzellen pro Chunk-Kante (CELL muss CHUNK teilen) und Verschiebung Pixel -> Luftzelle */
+const CPC = CHUNK / CELL, CSH = Math.log2(CELL);
+if (CHUNK % CELL !== 0 || (1 << CSH) !== CELL) throw new Error('CELL muss eine Zweierpotenz sein, die CHUNK teilt');
 const EMAX = 12000; // max. Strahlungsteilchen (mehr kostet pro Schritt und im Bild überproportional, ohne dass man es sieht)
 const ADV_DIST = 0.9;
 const VORTICITY = 0.25;
@@ -365,8 +368,8 @@ export class Sim {
     for (let ky = 0; ky < kh; ky++) for (let kx = 0; kx < kw; kx++) {
       const k = ky * kw + kx;
       if (act[k]) continue;
-      const cy1 = Math.min(ch, (ky << 2) + 4), cx1 = Math.min(cw, (kx << 2) + 4);
-      wake: for (let cy = ky << 2; cy < cy1; cy++) for (let cx = kx << 2; cx < cx1; cx++) {
+      const cy1 = Math.min(ch, ky * CPC + CPC), cx1 = Math.min(cw, kx * CPC + CPC);
+      wake: for (let cy = ky * CPC; cy < cy1; cy++) for (let cx = kx * CPC; cx < cx1; cx++) {
         const c = cy * cw + cx;
         if (Math.abs(pres[c]) > 0.05 || Math.abs(vx[c]) > 0.05 || Math.abs(vy[c]) > 0.05 || Math.abs(hv[c] - AMBIENT) > 1.5) { act[k] = 1; quiet[k] = 0; break wake; }
       }
@@ -842,7 +845,7 @@ export class Sim {
       // Durchlässigkeit: Luft strömt in einem festen Verhältnis durch Pulver (stark gebremst) und Flüssigkeiten (nur leicht) – so überträgt sich der Druck
       // auf die Körner (Druckgradient → Kraft auf das Korn) und verdichtet bzw. schiebt sie
       const pf = this.powCnt[c], lf = this.liqCnt[c];
-      if (pf | lf) { const k = 1 - airCfg.porous * (pf / 16) - airCfg.porousLiq * (lf / 16); vx[c] *= k; vy[c] *= k; }
+      if (pf | lf) { const k = 1 - airCfg.porous * (pf / (CELL * CELL)) - airCfg.porousLiq * (lf / (CELL * CELL)); vx[c] *= k; vy[c] *= k; }
       if (block[c - 1] || block[c] || block[c + 1]) vx[c] = 0;
       if (block[c - cw] || block[c] || block[c + cw]) vy[c] = 0;
     }
@@ -908,11 +911,11 @@ export class Sim {
     for (let k = 0; k < act.length; k++) if (act[k]) {
       ccnt[k] = 0;
       // Pulver-/Flüssigkeitsanteil der Luftzellen dieses Chunks neu zählen (schlafende Chunks behalten ihre Werte)
-      const kx = k % kw, ky = (k / kw) | 0, cy1 = Math.min(ch, (ky << 2) + 4), cx1 = Math.min(cw, (kx << 2) + 4);
-      for (let cy = ky << 2; cy < cy1; cy++) for (let cx = kx << 2; cx < cx1; cx++) { powCnt[cy * cw + cx] = 0; liqCnt[cy * cw + cx] = 0; }
+      const kx = k % kw, ky = (k / kw) | 0, cy1 = Math.min(ch, ky * CPC + CPC), cx1 = Math.min(cw, kx * CPC + CPC);
+      for (let cy = ky * CPC; cy < cy1; cy++) for (let cx = kx * CPC; cx < cx1; cx++) { powCnt[cy * cw + cx] = 0; liqCnt[cy * cw + cx] = 0; }
     }
     for (let y = h - 1; y >= 0; y--) {
-      const krow = (y >> 4) * kw, crow = (y >> 2) * cw;
+      const krow = (y >> 4) * kw, crow = (y >> CSH) * cw;
       for (let xi = 0; xi < w; xi++) {
         const x = l2r ? xi : w - 1 - xi;
         const k = krow + (x >> 4);
@@ -924,7 +927,7 @@ export class Sim {
         const t = type[i];
         if (!t) continue;
         ccnt[k]++;
-        const ci = crow + (x >> 2);
+        const ci = crow + (x >> CSH);
         if (STATE[t] === S_SOLID) solidCnt[ci]++;
         else if (STATE[t] === S_POWDER || STATE[t] === S_LIQUID) {
           // nur aufliegende Körner/Tropfen zählen (fallende und schwebende Körner bremsen die Luft nicht → Verwirbelung bleibt stark)
@@ -957,8 +960,8 @@ export class Sim {
       count += ccnt[k];
       if (!act[k]) { // schlafender Chunk: Luft-Sperrkarte der letzten Berechnung übernehmen
         const { block, blockNext, ch } = this;
-        const cy1 = Math.min(ch, (ky << 2) + 4), cx1 = Math.min(cw, (kx << 2) + 4);
-        for (let cy = ky << 2; cy < cy1; cy++) for (let cx = kx << 2; cx < cx1; cx++) blockNext[cy * cw + cx] = block[cy * cw + cx];
+        const cy1 = Math.min(ch, ky * CPC + CPC), cx1 = Math.min(cw, kx * CPC + CPC);
+        for (let cy = ky * CPC; cy < cy1; cy++) for (let cx = kx * CPC; cx < cx1; cx++) blockNext[cy * cw + cx] = block[cy * cw + cx];
       }
     }
     chg.fill(0);

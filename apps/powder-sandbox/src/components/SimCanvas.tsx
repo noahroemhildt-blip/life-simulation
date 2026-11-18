@@ -7,7 +7,7 @@ import { warmUp } from '../sim/warmup';
 
 // Fixed world size (same number of simulation pixels on every device, desktop or tablet, 16:10).
 // The canvas is scaled uniformly to fit the window, so a bigger or smaller window never changes the world.
-export const WORLD_W = 480, WORLD_H = 300;
+export const WORLD_W = 384, WORLD_H = 240;
 /** Wie viele Millisekunden pro Bild höchstens für Simulationsschritte aufgewendet werden (der Rest bleibt für Malen und Zeichnen) */
 const STEP_BUDGET_MS = 13;
 
