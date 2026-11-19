@@ -82,6 +82,8 @@ export const ELEMENTS: ElementDef[] = [
   { key: 'SNOW', name: 'Snow', desc: '300 kg/m³ · λ 0.15 · melts at 0 °C', cat: 'powder', state: 'powder', color: [226, 238, 255], temp: -10, rho: [300, 1000, 0.75], k: [0.15, 0.606, 0.025], melt: 0, boil: 100, meltsInto: 'WATR', moderator: 0.35 },
   { key: 'DUST', name: 'Dust', desc: '500 kg/m³ · ignites above 250 °C', cat: 'powder', state: 'powder', color: [190, 160, 120], temp: 22, rho: [500, 1100, 2], k: [0.08, 0.2, 0.03], melt: 900, boil: 2000, flammable: 0.4, burnTemp: 250 },
   { key: 'ASH', name: 'Ash', desc: '600 kg/m³ · λ 0.07 · fuses at 1200 °C', cat: 'powder', state: 'powder', color: [118, 114, 110], temp: 22, rho: [600, 2600, 3], k: [0.07, 1.5, 0.03], melt: 1200, boil: 2500, meltsInto: 'STNE' },
+  { key: 'IRNP', name: 'Iron powder', desc: '7870 kg/m³ · heavy, pulled by electromagnets, rusts near water, burns with sparks', cat: 'powder', state: 'powder', color: [105, 108, 115], temp: 22, rho: [4000, 6980, 5], k: [20, 40, 0.03], melt: 1538, boil: 2862, conductor: true, flammable: 0.15, burnTemp: 800 },
+  { key: 'RUST', name: 'Rust', desc: '5240 kg/m³ · iron oxide, crumbly', cat: 'powder', state: 'powder', color: [150, 70, 35], temp: 22, rho: [2500, 4000, 5], k: [1, 1, 0.03], melt: 1565, boil: 3400 },
 
   // ── Flüssigkeiten
   { key: 'WATR', name: 'Water', desc: '1000 kg/m³ · λ 0.61 · 0 °C / 100 °C', cat: 'liquid', state: 'liquid', color: [40, 110, 230], temp: 22, rho: [917, 1000, 0.75], k: [2.18, 0.606, 0.025], melt: 0, boil: 100, forms: { 0: 'ICE', 2: 'STEM' }, hvap: 40.66, crit: 373.9, moderator: 0.5 },
@@ -213,8 +215,16 @@ export const ELEMENTS: ElementDef[] = [
   { key: 'TSNS', name: 'Temperature sensor', desc: 'Sparks when a neighbor is hotter than the threshold (heating/cooling changes the threshold)', cat: 'electronic', state: 'solid', color: [230, 110, 60], temp: 22, rho: [3000, 2800, 3], k: [0] },
   { key: 'PSNS', name: 'Pressure sensor', desc: 'Sparks above the threshold pressure (heating/cooling changes the threshold)', cat: 'electronic', state: 'solid', color: [90, 200, 200], temp: 22, rho: [3000, 2800, 3], k: [0] },
   { key: 'LSNS', name: 'Light sensor', desc: 'Sparks near photons or glowing embers', cat: 'electronic', state: 'solid', color: [240, 240, 140], temp: 22, rho: [3000, 2800, 3], k: [0] },
+  { key: 'LAMP', name: 'Light bulb', desc: 'Glows warm white under current, emits photons · burns out if powered too long', cat: 'electronic', state: 'solid', color: [200, 195, 170], temp: 22, rho: [2500, 2300, 3], k: [0] },
+  { key: 'FAN', name: 'Fan', desc: 'Blows air in the drawing direction while powered', cat: 'electronic', state: 'solid', color: [120, 140, 150], temp: 22, rho: [3000, 2800, 3], k: [0] },
+  { key: 'LASR', name: 'Laser', desc: 'Fires a photon beam in the drawing direction while powered · heats and ignites', cat: 'electronic', state: 'solid', color: [170, 40, 50], temp: 22, rho: [3000, 2800, 3], k: [0] },
+  { key: 'SOLR', name: 'Solar cell', desc: 'Turns light (photons, flames) into sparks · more light, higher voltage', cat: 'electronic', state: 'solid', color: [40, 60, 120], temp: 22, rho: [2330, 2570, 2], k: [0] },
+  { key: 'TCPL', name: 'Thermocouple', desc: 'Sparks when its neighbours differ by more than 50 °C (Seebeck effect)', cat: 'electronic', state: 'solid', color: [170, 130, 90], temp: 22, rho: [8000, 7500, 5], k: [0] },
+  { key: 'PELT', name: 'Peltier element', desc: 'While powered: cools the top side, heats the bottom side', cat: 'electronic', state: 'solid', color: [190, 200, 215], temp: 22, rho: [3000, 2800, 3], k: [0] },
+  { key: 'EMAG', name: 'Electromagnet', desc: 'While powered: pulls iron powder towards it', cat: 'electronic', state: 'solid', color: [150, 70, 50], temp: 22, rho: [7870, 6980, 5], k: [0] },
 
   // ── Werkzeuge
+  { key: 'BOLT', name: 'Lightning', desc: 'Click: forked lightning strike downwards · plasma heat, thunder, energises conductors, sand → glass', cat: 'tools', state: 'none', color: [210, 220, 255], temp: 0, tool: true },
   { key: 'HEAT', name: 'Heat', desc: 'Heats particles and air', cat: 'tools', state: 'none', color: [255, 90, 40], temp: 0, tool: true },
   { key: 'COOL', name: 'Cool', desc: 'Cools particles and air', cat: 'tools', state: 'none', color: [80, 170, 255], temp: 0, tool: true },
   { key: 'ERAS', name: 'Eraser', desc: 'Removes particles', cat: 'tools', state: 'none', color: [230, 230, 230], temp: 0, tool: true },
@@ -232,7 +242,7 @@ export const ELEMENTS: ElementDef[] = [
 export const ID: Record<string, number> = Object.fromEntries(ELEMENTS.map((e, i) => [e.key, i]));
 
 /** Alltäglichkeit: Reihenfolge innerhalb der Menüs (alltägliche Stoffe zuerst) */
-const COMMON = ['PLNT','ALGA','TREE','DPLT','WATR','SAND','STNE','WOOD','FIRE','SMKE','STEM','ICE','SNOW','SALT','DUST','GRVL','CLAY','BRCK','CNCR','CMNT','GLAS','METL','STEL','ALUM','WIRE','OIL','BENZ','ETHA','GAS','PROP','BUTN','OXYG','CO2','NITG','HYDR','COAL','ASH','LAVA','GRNT','MARB','BASL','ASPH','GYPS','HONY','GLYC','ACET','PLST','WAX','INSL','SLTW','GOLD','SLVR','BRNZ','ZINC','TIN','LEAD','MERC','SODM','LITH','MGNS','HOIL','TAR','ACID','CAUS','AMMO','CHLR','ARGN','NEON','HELI','SULF','PHOS','OBSD','TITN','TUNG','SILI','NICR','BTRY','SWCH','PSCN','NSCN','INST','TSNS','PSNS','LSNS','CLNE','PIPE','EWAL','GUNP','FUSE','TNT','C4','NITR','THRM','NAPM','DRYI','LOXY','LN2','GRPH','CADM','BORN','URAN','PLUT','THOR','POLO','RADN','NWAS','DEUT','HEVW','NEUT','PROT','ELEC','PHOT'];
+const COMMON = ['PLNT','ALGA','TREE','DPLT','WATR','SAND','STNE','WOOD','FIRE','SMKE','STEM','ICE','SNOW','SALT','DUST','GRVL','CLAY','BRCK','CNCR','CMNT','GLAS','METL','STEL','ALUM','WIRE','OIL','BENZ','ETHA','GAS','PROP','BUTN','OXYG','CO2','NITG','HYDR','COAL','ASH','LAVA','GRNT','MARB','BASL','ASPH','GYPS','HONY','GLYC','ACET','PLST','WAX','INSL','SLTW','GOLD','SLVR','BRNZ','ZINC','TIN','LEAD','MERC','SODM','LITH','MGNS','HOIL','TAR','ACID','CAUS','AMMO','CHLR','ARGN','NEON','HELI','SULF','PHOS','OBSD','TITN','TUNG','SILI','NICR','BTRY','SWCH','PSCN','NSCN','INST','TSNS','PSNS','LSNS','CLNE','PIPE','EWAL','LAMP','FAN','LASR','SOLR','TCPL','PELT','EMAG','IRNP','RUST','GUNP','FUSE','TNT','C4','NITR','THRM','NAPM','DRYI','LOXY','LN2','GRPH','CADM','BORN','URAN','PLUT','THOR','POLO','RADN','NWAS','DEUT','HEVW','NEUT','PROT','ELEC','PHOT'];
 export const COMMONNESS: Record<string, number> = Object.fromEntries(COMMON.map((k, i) => [k, i]));
 
 /** Parametersatz im Stil von The Powder Toy – aus den physikalischen Stoffdaten abgeleitet */
