@@ -34,6 +34,12 @@ const FRZN = ID.FRZN, MELT = ID.MELT, VAPR = ID.VAPR, SPRK = ID.SPRK, PWDR = ID.
 const GENERIC = [FRZN, MELT, VAPR];
 const CLNE = ID.CLNE, PIPE = ID.PIPE, SWCH = ID.SWCH, PSCN = ID.PSCN, NSCN = ID.NSCN, INST = ID.INST, TSNS = ID.TSNS, PSNS = ID.PSNS, LSNS = ID.LSNS;
 const V_BAT = 100; // Batteriespannung
+const LAMP = ID.LAMP, FAN = ID.FAN, LASR = ID.LASR, SOLR = ID.SOLR, TCPL = ID.TCPL, PELT = ID.PELT, EMAG = ID.EMAG, IRNP = ID.IRNP;
+/** Strom-Bauteile: Verbraucher (werden durch Funken eingeschaltet) und Erzeuger */
+const DEVICE = new Uint8Array(E.length);
+for (const k of [LAMP, FAN, LASR, SOLR, TCPL, PELT, EMAG]) DEVICE[k] = 1;
+const POWERED = new Uint8Array(E.length);
+for (const k of [LAMP, FAN, LASR, PELT, EMAG]) POWERED[k] = 1;
 /** Spezifischer Widerstand relativ zu Silber (≈ ρ / 1,6·10⁻⁸ Ω·m) */
 const RES_KEY: Record<string, number> = {
   SLVR: 1, WIRE: 1.06, GOLD: 1.5, ALUM: 1.7, MGNS: 2.8, SODM: 3, ZINC: 3.7, TUNG: 3.4, CADM: 4.6, LITH: 5.8, METL: 6.1, TIN: 7, BRNZ: 9,
@@ -84,7 +90,7 @@ const COH = E.map((e) => COHESION[e.key] ?? 0);
  *  Ruhende Feststoffe und Pulver (Haufen, Gestein) schlafen ein und kosten dann nichts, bis etwas sie weckt. */
 const ALIVE = new Uint8Array(E.length);
 E.forEach((e, i) => { const st = STATE[i]; if (st === S_GAS || st === S_LIQUID || st === S_ENERGY || e.decay || e.selfHeat || e.heater) ALIVE[i] = 1; });
-for (const k of ['FIRE', 'SPRK', 'CLNE', 'PIPE', 'INST', 'TSNS', 'PSNS', 'LSNS', 'BTRY', 'SALT', 'ACID', 'PLNT', 'LAVA', 'MELT', 'SODM', 'LITH', 'DEUT', 'CAUS', 'CMNT', 'PSCN', 'NSCN', 'SWCH', 'VAPR', 'DSTG', 'ALGA', 'DPLT', 'TREE', 'TBUD'] as const) if (ID[k] !== undefined) ALIVE[ID[k]] = 1;
+for (const k of ['FIRE', 'SPRK', 'CLNE', 'PIPE', 'INST', 'TSNS', 'PSNS', 'LSNS', 'BTRY', 'SALT', 'ACID', 'PLNT', 'LAVA', 'MELT', 'SODM', 'LITH', 'DEUT', 'CAUS', 'CMNT', 'PSCN', 'NSCN', 'SWCH', 'VAPR', 'DSTG', 'ALGA', 'DPLT', 'TREE', 'TBUD', 'LAMP', 'FAN', 'LASR', 'SOLR', 'TCPL', 'PELT', 'EMAG', 'IRNP'] as const) if (ID[k] !== undefined) ALIVE[ID[k]] = 1;
 /** Lebewesen (Pflanze, Alge, Totpflanze, Baumsamen, Baumknospe): eigene Wachstums-/Zerfallsregeln in lifeStep() */
 const LIFEK = new Uint8Array(E.length);
 for (const k of ['PLNT', 'ALGA', 'DPLT', 'TREE', 'TBUD']) LIFEK[ID[k]] = 1;
@@ -209,6 +215,7 @@ export class Sim {
   volt: Float32Array; thr: Float32Array; pc: Uint8Array; pcc: Uint8Array; pct: Float32Array;
   pnext: Int32Array; pprev: Uint8Array; ew: Uint8Array; ewOpen: Int16Array; ewList: number[] = [];
   lastPipe = -1;
+  devDx = 1; devDy = 0; lastBolt = -100;
   /** Rohr-Spuren (eine je Bahn der Pinselbreite), Zeichenrichtung */
   pipeLanes: Int32Array = new Int32Array(64).fill(-1); pipeDx = 1; pipeDy = 0;
   ewStamp: Int32Array = new Int32Array(0); ewStack: number[] = [];
@@ -468,7 +475,7 @@ export class Sim {
   detonate(i: number, x: number, y: number, energy: number) {
     // Reaktionsprodukte: heißes Gas (CO₂/Wasserdampf)
     // Reaktionsprodukte: glühend heißes Gas (Flamme), nur ein kleiner Teil bleibt als CO₂ zurück
-    this.place(i, rnd() < 0.05 ? ID.CO2 : ID.FIRE, Math.min(1500, 1100 + energy * 60));
+    this.place(i, rnd() < 0.05 ? ID.CO2 : ID.FIRE, 2200 + rnd() * 400);
     if (this.type[i] === ID.FIRE) this.life[i] = 80 + ((rnd() * 80) | 0);
     const c = this.cell(x, y);
     // Gasexpansion: Druckpuls ∝ freigesetzter Energie (1 Einheit ≈ 1 bar)
@@ -478,7 +485,7 @@ export class Sim {
     for (let k = 0; k < 6; k++) {
       const j = this.randNeighbor(x, y);
       if (j < 0 || (this.type[j] && STATE[this.type[j]] !== S_GAS)) continue;
-      this.place(j, ID.FIRE, Math.min(1400, 1000 + energy * 50)); this.life[j] = 70 + ((rnd() * 90) | 0);
+      this.place(j, ID.FIRE, Math.min(2500, 2000 + energy * 60 + rnd() * 200)); this.life[j] = 70 + ((rnd() * 90) | 0);
       const jx = j % this.w - x, jy = ((j / this.w) | 0) - y;
       this.pvx[j] = jx * energy * 0.5; this.pvy[j] = jy * energy * 0.5;
     }
@@ -686,6 +693,14 @@ export class Sim {
     }
     if (dir !== 0) {
       const da = this.dens(a), db = this.dens(b);
+      // Druckbewegung darf die normale Auftriebs-/Dichtelogik nicht völlig aushebeln,
+      // aber ein starker Druckimpuls muss auch durch Gas oder Flüssigkeit nach oben wirken.
+      // Das verhindert, dass unter Druck stehendes Material aus dem Blickfeld „einfriert“.
+      const pressurePush = dir < 0 ? this.pvy[a] < -0.08 : this.pvy[a] > 0.08;
+      if (pressurePush && (!tb || sb === S_GAS || sb === S_LIQUID)) {
+        if (sb === S_LIQUID) return rnd() < 0.75;
+        return true;
+      }
       if (dir > 0 ? da <= db : da >= db) return false;
       // In Flüssigkeiten: Sink-/Steiggeschwindigkeit ∝ relativem Dichteunterschied
       if (sb === S_LIQUID) return rnd() < Math.min(1, 0.04 + Math.abs(da - db) / db * 2);
@@ -697,6 +712,7 @@ export class Sim {
     if (sa === S_LIQUID && sb === S_LIQUID) return this.dens(a) > this.dens(b) * 1.01 && rnd() < 0.6;
     return sb === S_GAS && sa !== S_GAS;
   }
+
 
   /**
    * Feuchte feuchteaufnehmender Pulver (Sand, Ton …): Berührt das Korn Wasser, wird es nass (und nimmt gelegentlich das
@@ -1157,6 +1173,7 @@ export class Sim {
       return;
     }
     if (t === INST || t === TSNS || t === PSNS || t === LSNS) { this.logicStep(i, x, y, t); return; }
+    if (DEVICE[t]) { this.deviceStep(i, x, y, t); return; }
     const e = E[t];
     const S = E[this.sub(i)];
     // Radioaktiver Zerfall: spontane Neutronenemission + Zerfallswärme
@@ -1420,6 +1437,8 @@ export class Sim {
       if (tj === CLNE) { if (!this.ctype[j]) { this.ctype[j] = t; this.thr[j] = AMBIENT; } return false; }
       if (tj === PIPE) return false;
       if (tj === LSNS && t === PHOT) { this.ctype[j] = 1; return false; }
+      if (tj === SOLR && t === PHOT) { this.thr[j] += 1; return false; }
+      if ((tj === LASR || tj === LAMP) && t === PHOT && this.elife[k] > E[PHOT].life! - 3) continue;
       if (!tj || STATE[tj] === S_GAS) {
         if (t === NEUT && tj === ID.HYDR && rnd() < 0.03) { this.change(j, 'DEUT'); return false; }
         if (t === PROT && tj) { vx *= 0.97; vy *= 0.97; temp[j] += 3; }
@@ -1507,6 +1526,9 @@ export class Sim {
       case ID.CMNT:
         if ((tn === ID.WATR || tn === ID.SLTW) && rnd() < 0.02) { type[n] = 0; this.change(i, 'CNCR'); temp[i] += 15; return true; } // Hydratation
         return false;
+      case IRNP:
+        if ((tn === ID.WATR || tn === ID.SLTW) && rnd() < 0.003) { this.change(i, 'RUST'); return true; }
+        return false;
       case ID.BTRY:
         if (E[tn].conductor && this.life[n] === 0) this.sparkAt(n, V_BAT);
         return false;
@@ -1549,6 +1571,9 @@ export class Sim {
         continue;
       }
       if (tj === INST) { if (src !== NSCN) this.life[j] = 10; continue; }
+      if (POWERED[tj]) { this.life[j] = 6; this.volt[j] = v; continue; }
+      if (DEVICE[tj]) continue;
+      if ((tj === ID.WATR || tj === ID.SLTW) && rnd() < 0.25) { this.electrolyse(j, nx, ny, tj); continue; }
       if (src === NSCN && tj === PSCN) continue; // Diode: kein Rückfluss N → P
       const ej = E[tj];
       if (tj === ID.NEON) { this.life[j] = 12; continue; }
@@ -1561,13 +1586,115 @@ export class Sim {
   }
 
   /** Funken in alle angrenzenden Leiter (optional nur ein bestimmter Typ) */
-  emitSpark(x: number, y: number, only = 0) {
+  emitSpark(x: number, y: number, only = 0, v = V_BAT) {
     for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) {
       const nx = x + dx, ny = y + dy;
       if ((!dx && !dy) || nx < 0 || ny < 0 || nx >= this.w || ny >= this.h) continue;
       const j = ny * this.w + nx, tj = this.type[j];
       if (only && tj !== only) continue;
-      if (tj && E[tj].conductor && this.life[j] === 0) this.sparkAt(j, V_BAT);
+      if (tj && E[tj].conductor && this.life[j] === 0) this.sparkAt(j, v);
+    }
+  }
+
+  /** Elektrolyse: Strom zersetzt Wasser in H₂ + O₂ (2:1), Salzwasser in H₂ + Cl₂ */
+  electrolyse(j: number, x: number, y: number, tj: number) {
+    const T = this.temp[j], h2 = GAS_OF[ID.HYDR];
+    const other = tj === ID.SLTW ? GAS_OF[ID.CHLR] : GAS_OF[ID.OXYG];
+    const sp = rnd() < 0.667 ? h2 : other;
+    if (sp >= 0) this.gf.add(x, y, sp, 0.35, T);
+    if (rnd() < 0.06) this.type[j] = 0; // Wasser wird verbraucht
+  }
+
+  /** Strom-Bauteile: Glühbirne, Ventilator, Laser, Peltier, Elektromagnet (Verbraucher) · Solarzelle, Thermoelement (Erzeuger) */
+  deviceStep(i: number, x: number, y: number, t: number) {
+    const { life, temp, type, w, h } = this;
+    temp[i] += (AMBIENT - temp[i]) * 0.01;
+    if (t === SOLR) {
+      if (life[i] > 0) { life[i]--; return; }
+      for (let k = 0; k < 8; k++) { const j = this.randNeighbor(x, y); if (j >= 0 && type[j] === ID.FIRE) this.thr[i] += 0.1; }
+      if (this.thr[i] >= 1) { this.emitSpark(x, y, 0, Math.min(V_BAT, 30 + this.thr[i] * 12)); this.thr[i] = 0; life[i] = 4; }
+      return;
+    }
+    if (t === TCPL) {
+      if (life[i] > 0) { life[i]--; return; }
+      let lo = Infinity, hi = -Infinity;
+      for (let k = 0; k < 8; k++) {
+        const nx = x + RN_DX[k], ny = y + RN_DY[k];
+        if (nx < 0 || ny < 0 || nx >= w || ny >= h) continue;
+        const j = ny * w + nx, tj = type[j];
+        const T = tj ? temp[j] : this.hv[this.cell(nx, ny)];
+        if (tj === TCPL) continue;
+        if (T < lo) lo = T; if (T > hi) hi = T;
+      }
+      const d = hi - lo;
+      if (d > 50) { this.emitSpark(x, y, 0, Math.min(V_BAT, d / 5)); life[i] = 6; }
+      return;
+    }
+    if (t === LAMP) {
+      if (life[i] > 0) {
+        life[i]--; this.thr[i] += 1; temp[i] += 1.5;
+        if (rnd() < 0.06) { const a = rnd() * Math.PI * 2; this.spawnE(PHOT, x + 0.5 + Math.cos(a) * 1.5, y + 0.5 + Math.sin(a) * 1.5, Math.cos(a) * 6, Math.sin(a) * 6); }
+        if (this.thr[i] > 1800) { this.place(i, ID.GLAS, temp[i]); return; } // Glühfaden brennt durch
+      } else if (this.thr[i] > 0) this.thr[i] = Math.max(0, this.thr[i] - 0.5);
+      return;
+    }
+    if (life[i] <= 0) return;
+    life[i]--;
+    const dx = this.pvx[i] || 1, dy = this.pvy[i];
+    if (t === FAN) {
+      const c = this.cell(Math.max(0, Math.min(w - 1, Math.round(x + dx * 2))), Math.max(0, Math.min(h - 1, Math.round(y + dy * 2))));
+      this.vx[c] = Math.max(-6, Math.min(6, this.vx[c] + dx * 0.25)); this.vy[c] = Math.max(-6, Math.min(6, this.vy[c] + dy * 0.25));
+      this.wakeRect(x - 16, y - 16, x + 16, y + 16);
+    } else if (t === LASR) {
+      if ((this.frame & 1) === 0) this.spawnE(PHOT, x + 0.5 + dx * 1.5, y + 0.5 + dy * 1.5, dx * 8, dy * 8);
+    } else if (t === PELT) {
+      if (y > 0) { const j = i - w; if (type[j] && type[j] !== ID.WALL) temp[j] = Math.max(-200, temp[j] - 3); else if (!type[j]) this.hv[this.cell(x, y - 1)] -= 0.5; }
+      if (y < h - 1) { const j = i + w; if (type[j] && type[j] !== ID.WALL) temp[j] = Math.min(3000, temp[j] + 3); else if (!type[j]) this.hv[this.cell(x, y + 1)] += 0.5; }
+    } else if (t === EMAG && (this.frame & 1) === 0) {
+      const R = 14;
+      for (let yy = Math.max(0, y - R); yy <= Math.min(h - 1, y + R); yy++) for (let xx = Math.max(0, x - R); xx <= Math.min(w - 1, x + R); xx++) {
+        const j = yy * w + xx;
+        if (type[j] !== IRNP) continue;
+        const ddx = x - xx, ddy = y - yy, d2 = ddx * ddx + ddy * ddy;
+        if (d2 < 2 || d2 > R * R) continue;
+        const d = Math.sqrt(d2), f = 3 / d2 + 0.02;
+        this.pvx[j] += (ddx / d) * f * 4; this.pvy[j] += (ddy / d) * f * 4 - 0.1;
+        this.wakeRect(xx - 1, yy - 1, xx + 1, yy + 1);
+      }
+    }
+  }
+
+  /** Blitz: verzweigter Plasmakanal nach unten bis zum ersten Hindernis */
+  lightning(x0: number, y0: number, len = 400, depth = 0) {
+    const { w, h, type } = this;
+    let x = x0, y = y0;
+    for (let s = 0; s < len; s++) {
+      x += rnd() < 0.33 ? -1 : rnd() < 0.5 ? 1 : 0; y += 1;
+      if (x < 0 || x >= w || y >= h) return;
+      if (y < 0) continue;
+      const i = y * w + x, t = type[i];
+      if (this.ew[i] && !this.ewOpen[i]) return;
+      if (t && STATE[t] !== S_GAS && STATE[t] !== S_ENERGY) { this.strike(i, x, y); return; }
+      if (!t || STATE[t] === S_GAS) { this.place(i, ID.FIRE, 6000 + rnd() * 2000); this.life[i] = 4 + ((rnd() * 4) | 0); }
+      this.hv[this.cell(x, y)] += 40;
+      if (s % 10 === 0) this.addPressure(x, y, 1.5); // Donner
+      if (depth < 3 && rnd() < 0.04) this.lightning(x, y, (len - s) * 0.4, depth + 1);
+    }
+  }
+
+  strike(i: number, x: number, y: number) {
+    const { w, h } = this;
+    this.blast(x, y, 25);
+    this.wakeRect(x - 4, y - 4, x + 4, y + 4);
+    for (let dy = -2; dy <= 2; dy++) for (let dx = -2; dx <= 2; dx++) {
+      const nx = x + dx, ny = y + dy;
+      if (nx < 0 || ny < 0 || nx >= w || ny >= h || dx * dx + dy * dy > 5) continue;
+      const j = ny * w + nx, tj = this.type[j];
+      if (!tj || tj === ID.WALL) continue;
+      if (tj === ID.SAND) { this.place(j, ID.GLAS, 1600); continue; } // Fulgurit
+      if (E[tj].conductor && this.life[j] === 0) { this.sparkAt(j, V_BAT); continue; }
+      this.temp[j] += 2500;
+      if (E[this.sub(j)].flammable) this.ignite(j, nx, ny);
     }
   }
 
@@ -1768,6 +1895,8 @@ export class Sim {
     const t = ID[key];
     this.wakeRect(cx - r - 1, cy - r - 1, cx + r + 1, cy + r + 1);
     if (key === 'PIPE') { this.paintPipe(cx, cy, r, wind); return; }
+    if (key === 'BOLT') { if (this.frame - this.lastBolt > 10) { this.lastBolt = this.frame; this.lightning(cx, cy); } return; }
+    if ((t === FAN || t === LASR) && wind && (wind.dx || wind.dy)) { const l = Math.hypot(wind.dx, wind.dy); this.devDx = wind.dx / l; this.devDy = wind.dy / l; }
     for (let dy = -r; dy <= r; dy++) for (let dx = -r; dx <= r; dx++) {
       if (dx * dx + dy * dy > r * r + r * 0.6) continue;
       const x = cx + dx, y = cy + dy;
@@ -1775,6 +1904,7 @@ export class Sim {
       const i = y * this.w + x;
       const cur = this.type[i];
       switch (key) {
+        case 'BOLT': break;
         case 'ERAS': this.type[i] = 0; this.ew[i] = 0; this.pc[i] = 0; this.pnext[i] = -1; this.pprev[i] = 0; break;
         case 'EWAL': if (!this.ew[i]) { this.ew[i] = 1; this.ewOpen[i] = 0; this.ewList.push(i); } break;
         case 'PIPE': if (!cur) { this.place(i, PIPE); this.linkPipe(i); } else if (cur === PIPE && this.lastPipe !== i) { if (this.lastPipe >= 0) this.linkPipe(i); else this.lastPipe = i; } break;
@@ -1786,7 +1916,7 @@ export class Sim {
           if (GAS_OF[t] >= 0) {
             // Gas wird weich ins Feld gemalt (kein Zufall, Dichte fällt zum Rand ab): in vorhandenes Gas gemalt verdichtet es sich
             if (!cur && !(this.ew[i] && !this.ewOpen[i])) this.gf.add(x, y, GAS_OF[t], 0.25 + 1.2 * Math.pow(Math.max(0, 1 - Math.hypot(dx, dy) / (r + 1)), 0.8), E[t].temp);
-          } else if (!cur && (r < 2 || rnd() < 0.6 || STATE[t] === S_SOLID)) this.place(i, t);
+          } else if (!cur && (r < 2 || rnd() < 0.6 || STATE[t] === S_SOLID)) { this.place(i, t); if (t === FAN || t === LASR) { this.pvx[i] = this.devDx; this.pvy[i] = this.devDy; } }
       }
     }
   }
@@ -1960,6 +2090,8 @@ export class Sim {
         else if (t === PIPE && this.pc[i]) { const pt = this.pc[i], g2 = pt === FRZN || pt === MELT || pt === VAPR || pt === PWDR || pt === DSTG; const pcol = variant(g2 ? this.pcc[i] : pt, shade[i]); cr = pcol[0] * 0.8 + 15; cg = pcol[1] * 0.8 + 15; cb = pcol[2] * 0.8 + 15; }
         else if (t === CLNE && this.ctype[i]) { const cc = E[this.ctype[i]].color; cr = cr * 0.75 + cc[0] * 0.25; cg = cg * 0.75 + cc[1] * 0.25; cb = cb * 0.75 + cc[2] * 0.25; }
         else if ((t === TSNS || t === PSNS || t === LSNS) && life[i] > 0) { cr += 50; cg += 50; cb += 30; }
+        else if (t === LAMP && life[i] > 0) { cr = 255; cg = 240; cb = 200; }
+        else if (POWERED[t] && life[i] > 0) { cr += 45; cg += 45; cb += 45; }
         if (this.wet[i] && st === S_POWDER) { const k = 1 - 0.42 * (this.wet[i] / 255); cr *= k; cg *= k; cb *= k; } // nasses Pulver ist dunkler
         const tt = temp[i];
         if (t === ID.LAVA || t === MELT) {
@@ -2064,6 +2196,7 @@ export class Sim {
     else if (t && E[t].conductor) info = `ρ ${RES[t]}× Ag`;
     else if (t === TSNS) info = `Threshold ${this.thr[i].toFixed(0)} °C`;
     else if (t === PSNS) info = `Threshold ${this.thr[i].toFixed(2)} bar`;
+    else if (POWERED[t]) info = this.life[i] > 0 ? `powered ${this.volt[i].toFixed(0)} V` : 'off';
     else if (t === SWCH) info = this.ctype[i] ? 'on' : 'off';
     else if (t === CLNE) info = this.ctype[i] ? `clones ${E[this.ctype[i]].name}` : 'empty';
     else if (t === PIPE && this.pc[i]) info = `contains ${E[this.pc[i]].name}`;
@@ -2163,7 +2296,7 @@ const FASTCOL = new Uint8Array(E.length), LIFECOL = new Uint8Array(E.length);
   E.forEach((e, k) => {
     const st = STATE[k];
     FASTCOL[k] = (st === S_SOLID || st === S_POWDER || st === S_LIQUID) && !special.has(k) ? 1 : 0;
-    LIFECOL[k] = e.conductor || e.semiconductor !== undefined || k === ID.NEON || k === ID.TSNS || k === ID.PSNS || k === ID.LSNS ? 1 : 0;
+    LIFECOL[k] = e.conductor || e.semiconductor !== undefined || k === ID.NEON || k === ID.TSNS || k === ID.PSNS || k === ID.LSNS || POWERED[k] ? 1 : 0;
   });
 }
 const VTAB = new Uint32Array(E.length * 256);
