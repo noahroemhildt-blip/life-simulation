@@ -107,27 +107,35 @@ export const airCfg = { /** Luftschritte pro Simulationsschritt (2 = bisheriges 
   /** Durchlässigkeit aufliegender Pulver/Flüssigkeiten für die Luftströmung (Bremsung je vollem Anteil) – schwebende Körner bremsen die Luft nicht */
   porous: 0.05, porousLiq: 0.03 };
 interface Phys { adv: number; drag: number; airLoss: number; loss: number; grav: number; hotAir: number }
+/**
+ * Luftkopplung je Stoff nach The Powder Toy (src/simulation/elements/*.cpp): adv = Advection (Luft → Teilchen), drag = AirDrag (Teilchen → Luft),
+ * airLoss = AirLoss, loss = Loss, hotAir = HotAir. TPT skaliert AirDrag und HotAir mit CFDS = 4 / CELL, damit die Rückwirkung je Fläche
+ * unabhängig von der Zellgröße bleibt (unser CELL = 8 → 0,5). Die Fallbeschleunigung (grav) und die Dämpfung der Gaspixel bleiben unsere eigenen.
+ */
+const CFDS = 4 / CELL;
 const BASE: Record<number, Phys> = {
-  [S_POWDER]: { adv: 0.4, drag: 0.027, airLoss: 0.94, loss: 0.95, grav: 0.1, hotAir: 0 },
-  [S_LIQUID]: { adv: 0.6, drag: 0.01, airLoss: 0.98, loss: 0.98, grav: 0.1, hotAir: 0 },
-  [S_GAS]: { adv: 1.0, drag: 0.01, airLoss: 0.99, loss: 0.99, grav: 0, hotAir: 0.0005 },
+  [S_POWDER]: { adv: 0.4, drag: 0.04 * CFDS, airLoss: 0.94, loss: 0.95, grav: 0.1, hotAir: 0 }, // SAND, STNE, SALT …
+  [S_LIQUID]: { adv: 0.6, drag: 0.01 * CFDS, airLoss: 0.98, loss: 0.98, grav: 0.1, hotAir: 0 }, // WATR, OIL, ACID …
+  [S_GAS]: { adv: 1.0, drag: 0.01 * CFDS, airLoss: 0.99, loss: 0.99, grav: 0, hotAir: 0 }, // NBLE/GAS
   [S_SOLID]: { adv: 0, drag: 0, airLoss: 0.9, loss: 0, grav: 0, hotAir: 0 },
   [S_ENERGY]: { adv: 0, drag: 0, airLoss: 1, loss: 1, grav: 0, hotAir: 0 },
   [S_NONE]: { adv: 0, drag: 0, airLoss: 1, loss: 0, grav: 0, hotAir: 0 },
 };
 const OVERRIDE: Record<string, Partial<Phys>> = {
-  DUST: { adv: 0.7, drag: 0.02 }, SNOW: { adv: 0.7 }, ASH: { adv: 0.8 },
-  LAVA: { adv: 0.3, grav: 0.15 }, MELT: { adv: 0.3 }, OIL: { adv: 0.5 },
-  FIRE: { adv: 0.9, drag: 0.06, airLoss: 0.97, hotAir: 0.0015, loss: 0.9 },
-  STEM: { hotAir: 0.002 }, HYDR: { adv: 2 }, OXYG: { adv: 1.5 },
+  // Pulver
+  DUST: { adv: 0.7, drag: 0.02 * CFDS, airLoss: 0.96, loss: 0.8 }, SAWD: { adv: 0.7, drag: 0.02 * CFDS, airLoss: 0.96, loss: 0.8 },
+  SNOW: { adv: 0.7, drag: 0.01 * CFDS, airLoss: 0.96, loss: 0.9, hotAir: -0.00005 * CFDS }, ASH: { adv: 0.7, drag: 0.02 * CFDS, airLoss: 0.96, loss: 0.8 },
+  CLAY: { adv: 0.7, drag: 0.02 * CFDS, airLoss: 0.94, loss: 0.95 }, URAN: { adv: 0.4, drag: 0.01 * CFDS, airLoss: 0.99, loss: 0.95 }, PLUT: { adv: 0.4, drag: 0.01 * CFDS, airLoss: 0.99, loss: 0.95 },
+  // Flüssigkeiten
+  LAVA: { adv: 0.3, drag: 0.02 * CFDS, airLoss: 0.95, loss: 0.8, grav: 0.15, hotAir: 0.0003 * CFDS }, MELT: { adv: 0.3, drag: 0.02 * CFDS, airLoss: 0.95, loss: 0.8, hotAir: 0.0003 * CFDS },
+  OIL: { adv: 0.6 }, MERC: { adv: 0.4, drag: 0.04 * CFDS, airLoss: 0.94, loss: 0.8 }, NITR: { adv: 0.5, drag: 0.02 * CFDS, airLoss: 0.92, loss: 0.97 },
+  // Gase und Flammen
+  FIRE: { adv: 0.9, drag: 0.04 * CFDS, airLoss: 0.97, hotAir: 0.001 * CFDS, loss: 0.9 },
+  GAS: { hotAir: 0.001 * CFDS }, STEM: { hotAir: 0.0003 * CFDS }, HYDR: { adv: 2 }, OXYG: { adv: 2 }, CO2: { adv: 2 },
 };
-/** Luftwiderstand je Stoff (Multiplikator auf die dichteabhängige Kopplung): Form & Korngröße */
-const AIRDRAG: Record<string, number> = {
-  DUST: 4, ASH: 4, SNOW: 3.5, DSTG: 4, PWDR: 2, GYPS: 2.2, CMNT: 2.2, CLAY: 1.8, SAND: 1.4, SALT: 1.3, SULF: 1.6, PHOS: 1.6,
-  GUNP: 1.5, MGNS: 1.4, THRM: 1.1, GRVL: 0.6, BORN: 1.3, POLO: 0.8, NWAS: 0.8,
-  WATR: 1.3, SLTW: 1.3, HEVW: 1.2, ETHA: 1.4, BENZ: 1.5, ACET: 1.5, OIL: 1.1, ACID: 1.1, CAUS: 1.1, NITR: 1, NAPM: 0.7,
-  GLYC: 0.7, HONY: 0.5, HOIL: 0.6, TAR: 0.4, LAVA: 0.5, MELT: 0.6, MERC: 0.8, LN2: 1.5, LOXY: 1.5,
-};
+/** Luftwiderstand je Stoff: Verstärkungsfaktoren auf die Kopplung. Früher standen hier Werte von 0,4 bis 4 (Staub, Asche, Schnee ×3,5–4, Wasser ×1,3 …),
+ *  die fallendes Material stark verwirbelten; TPT kennt sie nicht. Leer lassen = alle Stoffe nach TPT-Werten (Faktor 1). */
+const AIRDRAG: Record<string, number> = {};
 /** Luftwiderstand je Element-ID (Standard 1) und die daraus abgeleiteten Wurzeln – ohne String-Suche pro Teilchen */
 const AD = new Float64Array(E.length), AD_SQRT = new Float64Array(E.length);
 E.forEach((e, i) => { AD[i] = AIRDRAG[e.key] ?? 1; AD_SQRT[i] = Math.sqrt(AD[i]); });
