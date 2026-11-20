@@ -219,6 +219,8 @@ export class Sim {
   /** Rohr-Spuren (eine je Bahn der Pinselbreite), Zeichenrichtung */
   pipeLanes: Int32Array = new Int32Array(64).fill(-1); pipeDx = 1; pipeDy = 0;
   ewStamp: Int32Array = new Int32Array(0); ewStack: number[] = [];
+  /** Stromnetz: pwr = Bauteil/Leiter führt gerade Strom (Zustand entsteht jeden Schritt neu → ohne Quelle sofort aus) */
+  pwr: Uint8Array = new Uint8Array(0); pwrList: number[] = []; netStamp: Int32Array = new Int32Array(0); netStack: number[] = [];
   /** Gas als Konzentrationsfeld (Rauch, CO₂) */
   gf: GasField;
 
@@ -230,7 +232,7 @@ export class Sim {
     this.pvx = new Float32Array(n); this.pvy = new Float32Array(n);
     this.lat = new Float32Array(n); this.wet = new Uint8Array(n);
     this.volt = new Float32Array(n); this.thr = new Float32Array(n); this.pc = new Uint8Array(n); this.pcc = new Uint8Array(n); this.pct = new Float32Array(n);
-    this.pnext = new Int32Array(n).fill(-1); this.pprev = new Uint8Array(n); this.ew = new Uint8Array(n); this.ewOpen = new Int16Array(n); this.ewStamp = new Int32Array(n);
+    this.pnext = new Int32Array(n).fill(-1); this.pprev = new Uint8Array(n); this.ew = new Uint8Array(n); this.ewOpen = new Int16Array(n); this.ewStamp = new Int32Array(n); this.pwr = new Uint8Array(n); this.netStamp = new Int32Array(n);
     this.cw = Math.ceil(w / CELL); this.ch = Math.ceil(h / CELL);
     const cn = this.cw * this.ch;
     this.pres = new Float32Array(cn); this.vx = new Float32Array(cn); this.vy = new Float32Array(cn);
@@ -253,7 +255,7 @@ export class Sim {
     this.lat.fill(0); this.wet.fill(0);
     this.type.fill(0); this.life.fill(0); this.temp.fill(AMBIENT); this.pvx.fill(0); this.pvy.fill(0);
     this.en = 0; this.pres.fill(0); this.vx.fill(0); this.vy.fill(0); this.hv.fill(AMBIENT); this.block.fill(0); this.glow.fill(0);
-    this.pc.fill(0); this.pnext.fill(-1); this.pprev.fill(0); this.ew.fill(0); this.ewOpen.fill(0); this.ewList = [];
+    this.pc.fill(0); this.pnext.fill(-1); this.pprev.fill(0); this.ew.fill(0); this.ewOpen.fill(0); this.ewList = []; this.pwr.fill(0); this.pwrList.length = 0;
     this.ccnt.fill(0); this.wakeAll(); this.gf.clear();
   }
 
@@ -952,6 +954,7 @@ export class Sim {
     const b = this.block; this.block = this.blockNext; this.blockNext = b; b.fill(0);
     const a = this.act; this.act = this.actNext; this.actNext = a; a.fill(0);
     this.solidCnt.fill(0);
+    this.netStep();
     for (let k = 0; k < airCfg.substeps; k++) this.updateAir();
     this.gf.step(this);
     const { w, h, type } = this;
@@ -1551,7 +1554,7 @@ export class Sim {
         if ((tn === ID.WATR || tn === ID.SLTW) && rnd() < 0.003) { this.change(i, 'RUST'); return true; }
         return false;
       case ID.BTRY:
-        if (E[tn].conductor && this.life[n] === 0) this.sparkAt(n, V_BAT);
+        if (E[tn].semiconductor !== undefined && this.temp[n] > E[tn].semiconductor && this.life[n] === 0) this.sparkAt(n, V_BAT); // Leiter speist das Netz direkt
         return false;
     }
     return false;
@@ -1599,7 +1602,7 @@ export class Sim {
       const ej = E[tj];
       if (tj === ID.NEON) { this.life[j] = 12; continue; }
       const semi = ej.semiconductor !== undefined && this.temp[j] > ej.semiconductor;
-      if ((ej.conductor || semi) && this.life[j] === 0) {
+      if (semi && this.life[j] === 0) {
         const nv = v - RES[tj] * 0.05; // Spannungsabfall je Pixel nach Materialwiderstand
         if (nv > 1) this.sparkAt(j, nv);
       } else if (E[this.sub(j)].flammable) this.ignite(j, nx, ny);
@@ -1786,16 +1789,67 @@ export class Sim {
     }
   }
 
+  /** Stromnetz: Jeder zusammenhängende Verbund (8er-Nachbarschaft) aus Leitern, Verbrauchern, E-Wänden und geschlossenen Schaltern ist entweder AN oder AUS.
+   *  AN, sobald er eine Quelle berührt (Batterie oder ein Funke von Sensor/Solarzelle/Spark-Werkzeug). Der Zustand gilt sofort im ganzen Verbund,
+   *  ohne Quelle ist er im nächsten Schritt wieder aus – keine laufenden Funken, keine Verzögerung. */
+  netStep() {
+    const { type, pwr, pwrList, w, h, ew, life, ctype } = this;
+    // Zustand des letzten Schritts löschen: wer keinen Strom mehr bekommt, ist sofort aus (E-Wand zu, Verbraucher aus)
+    for (let k = 0; k < pwrList.length; k++) { const q = pwrList[k]; pwr[q] = 0; if (ew[q]) this.ewOpen[q] = 0; else if (POWERED[type[q]]) life[q] = 0; }
+    pwrList.length = 0;
+    const stamp = this.frame, ns = this.netStamp, st = this.netStack;
+    st.length = 0;
+    const isNode = (j: number) => { const t = type[j]; return ew[j] === 1 || (t !== 0 && (t === SPRK || E[t].conductor || POWERED[t] || (t === SWCH && ctype[j] === 1))); };
+    // Quellen suchen
+    const n = w * h;
+    for (let i = 0; i < n; i++) {
+      const t = type[i];
+      if (t !== ID.BTRY && t !== SPRK) continue;
+      const x = i % w, y = (i / w) | 0;
+      if (t === SPRK && ns[i] !== stamp) { ns[i] = stamp; st.push(i); }
+      for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) {
+        const nx = x + dx, ny = y + dy;
+        if ((!dx && !dy) || nx < 0 || ny < 0 || nx >= w || ny >= h) continue;
+        const j = ny * w + nx;
+        if (ns[j] !== stamp && isNode(j)) { ns[j] = stamp; st.push(j); }
+      }
+    }
+    if (!st.length) return;
+    while (st.length) {
+      const i = st.pop()!;
+      pwr[i] = 1; pwrList.push(i);
+      const t = type[i], x = i % w, y = (i / w) | 0;
+      let nb = 0;
+      for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) {
+        const nx = x + dx, ny = y + dy;
+        if ((!dx && !dy) || nx < 0 || ny < 0 || nx >= w || ny >= h) continue;
+        const j = ny * w + nx, tj = type[j];
+        if (isNode(j)) { nb++; if (ns[j] !== stamp) { ns[j] = stamp; st.push(j); } continue; }
+        if (!tj) continue;
+        // Berührung mit nicht leitenden Nachbarn
+        if (tj === INST) { life[j] = 10; continue; }
+        if (tj === ID.NEON) { life[j] = 12; continue; }
+        if ((tj === ID.WATR || tj === ID.SLTW) && rnd() < 0.02) { this.electrolyse(j, nx, ny, tj); continue; }
+        const ej = E[tj];
+        if (ej.semiconductor !== undefined && this.temp[j] > ej.semiconductor || tj === ID.PSCN || tj === ID.NSCN) { if (life[j] === 0 && t !== SPRK) this.sparkAt(j, V_BAT); continue; }
+        if (ej.flammable && rnd() < 0.02) this.ignite(j, nx, ny);
+      }
+      if (ew[i]) { this.ewOpen[i] = 2; continue; }
+      if (POWERED[t]) { life[i] = 2; this.volt[i] = V_BAT; continue; }
+      if (t !== SPRK && E[t].conductor) this.temp[i] += 0.08 * RES[t] * (8 / (1 + nb)) + (E[t].heater ?? 0) * 0.07; // Joule-Wärme, dünne Leiter heizen stärker
+    }
+  }
+
   /** Zusammenhängender Block aus E-Wänden und Verbrauchern (Lampe, Ventilator, Laser, Peltier, Elektromagnet; 8er-Nachbarschaft):
    *  Wird ein Teil bestromt, geht der ganze Block an – der Zustand „an“ überträgt sich auf alle Nachbarn und hat Vorrang (kein Ausschalten durch Nachbarn). */
   ewOpenBlock(start: number, stamp = this.frame * 2, v = V_BAT) {
     const { ew, ewOpen, ewStamp, ewStack: st, w, h, type, life } = this;
-    if (ew[start]) ewOpen[start] = 60; else if (POWERED[type[start]]) { life[start] = Math.max(life[start], 6); this.volt[start] = v; }
+    if (ew[start]) ewOpen[start] = 2; else if (POWERED[type[start]]) { life[start] = Math.max(life[start], 2); this.volt[start] = v; }
     if (ewStamp[start] === stamp) return; // Block wurde in diesem Schritt schon geschaltet
     st.length = 0; st.push(start); ewStamp[start] = stamp;
     while (st.length) {
       const i = st.pop()!;
-      if (ew[i]) ewOpen[i] = 60; else { life[i] = Math.max(life[i], 6); this.volt[i] = v; }
+      if (ew[i]) ewOpen[i] = 2; else { life[i] = Math.max(life[i], 2); this.volt[i] = v; }
       const x = i % w, y = (i / w) | 0;
       for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) {
         const nx = x + dx, ny = y + dy;
@@ -2107,6 +2161,7 @@ export class Sim {
         } else if (t === SPRK) { cr = 255; cg = 255; cb = 170; }
         else if (st === S_ENERGY) { cr = base[0]; cg = base[1]; cb = base[2]; }
         else if (t === ID.NEON && life[i] > 0) { cr = 255; cg = 80; cb = 60; }
+        else if (this.pwr[i] && E[t].conductor) { cr += 26; cg += 22; cb += 6; } // stromführender Leiter glüht leicht
         else if (E[t].conductor && life[i] > 0) { cr += 40; cg += 40; }
         else if (t === SWCH && this.ctype[i] === 1) { cr = 150; cg = 230; cb = 90; }
         else if (t === PIPE && this.pc[i]) { const pt = this.pc[i], g2 = pt === FRZN || pt === MELT || pt === VAPR || pt === PWDR || pt === DSTG; const pcol = variant(g2 ? this.pcc[i] : pt, shade[i]); cr = pcol[0] * 0.8 + 15; cg = pcol[1] * 0.8 + 15; cb = pcol[2] * 0.8 + 15; }
