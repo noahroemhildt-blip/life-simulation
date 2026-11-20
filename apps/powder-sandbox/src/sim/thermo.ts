@@ -51,7 +51,7 @@ const REPOSE: Record<string, number> = {
   SAND: 34, SALT: 33, SNOW: 38, DUST: 40, ASH: 40, GUNP: 35, THRM: 35, POLO: 35, NWAS: 35, BORN: 38,
   MGNS: 40, PHOS: 35, SULF: 38, GRVL: 40, CLAY: 36, CMNT: 35, GYPS: 36,
   // Biogas-Kette: breiig-nasse Pulver, fast flache Böschung
-  DPLT: 3, SILA: 3, SLRY: 3, FERM: 3, DIGE: 3,
+  DPLT: 3, SILA: 3, SLRY: 3, HYDL: 3, ACDS: 3, FERM: 3, DIGE: 3,
 };
 export const DEFAULT_REPOSE = 36;
 export function reposeOf(key: string): number { return REPOSE[key] ?? DEFAULT_REPOSE; }
