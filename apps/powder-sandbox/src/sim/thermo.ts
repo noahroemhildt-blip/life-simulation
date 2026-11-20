@@ -50,6 +50,8 @@ export function cpOf(key: string, phase: number): number {
 const REPOSE: Record<string, number> = {
   SAND: 34, SALT: 33, SNOW: 38, DUST: 40, ASH: 40, GUNP: 35, THRM: 35, POLO: 35, NWAS: 35, BORN: 38,
   MGNS: 40, PHOS: 35, SULF: 38, GRVL: 40, CLAY: 36, CMNT: 35, GYPS: 36,
+  // Biogas-Kette: breiig-nasse Pulver, fast flache Böschung
+  DPLT: 3, SILA: 3, SLRY: 3, FERM: 3, DIGE: 3,
 };
 export const DEFAULT_REPOSE = 36;
 export function reposeOf(key: string): number { return REPOSE[key] ?? DEFAULT_REPOSE; }
@@ -62,7 +64,8 @@ export function reposeOf(key: string): number { return REPOSE[key] ?? DEFAULT_RE
 export function toppleParams(angleDeg: number): { k: number; D: number } {
   const t = Math.tan((angleDeg * Math.PI) / 180);
   let best = { k: 2, D: 1 }, bestErr = Infinity;
-  for (let k = 2; k <= 8; k++) {
+  const kmax = angleDeg < 10 ? 16 : 8; // sehr flache Böschungen brauchen eine längere Messstrecke
+  for (let k = 2; k <= kmax; k++) {
     const D = Math.round(k * t);
     if (D < 1 || D >= k) continue;
     const err = Math.abs(D / k - t);
