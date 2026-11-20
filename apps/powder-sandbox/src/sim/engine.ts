@@ -644,15 +644,15 @@ export class Sim {
     const d = (T - 38) / 20, act = Math.exp(-d * d); // 1 bei 38 °C, ≈0,53 bei 22 °C
     const wet = t === ID.SLRY || t === ID.FERM || this.wet[i] > 20 ? 2 : 1;
     if (t === ID.FERM) {
-      if (rnd() < 0.06 * act) { // Biogas: Methan und CO₂ im Verhältnis 3 : 2
+      if (rnd() < 0.006 * act) { // Biogas: Methan und CO₂ im Verhältnis 3 : 2
         const ch4 = GAS_OF[ID.GAS], co2 = GAS_OF[ID.CO2];
         if (ch4 >= 0) this.gf.add(x, y - 1, ch4, 0.27, T);
         if (co2 >= 0) this.gf.add(x, y - 1, co2, 0.18, T);
       }
-      if (rnd() < 0.004 * act) this.change(i, 'DIGE');
+      if (rnd() < 0.0008 * act) this.change(i, 'DIGE');
       return;
     }
-    const rate = t === ID.SLRY ? 0.02 : t === ID.SILA ? 0.01 : 0.014; // Gülle am schnellsten, Silage, tote Pflanze
+    const rate = t === ID.SLRY ? 0.004 : t === ID.SILA ? 0.002 : 0.0028; // Gülle am schnellsten, Silage, tote Pflanze
     if (rnd() < rate * act * wet) this.change(i, 'FERM');
   }
 
