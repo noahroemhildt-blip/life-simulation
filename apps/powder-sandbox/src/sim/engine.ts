@@ -90,10 +90,10 @@ const COH = E.map((e) => COHESION[e.key] ?? 0);
  *  Ruhende Feststoffe und Pulver (Haufen, Gestein) schlafen ein und kosten dann nichts, bis etwas sie weckt. */
 const ALIVE = new Uint8Array(E.length);
 E.forEach((e, i) => { const st = STATE[i]; if (st === S_GAS || st === S_LIQUID || st === S_ENERGY || e.decay || e.selfHeat || e.heater) ALIVE[i] = 1; });
-for (const k of ['FIRE', 'SPRK', 'CLNE', 'PIPE', 'INST', 'TSNS', 'PSNS', 'LSNS', 'BTRY', 'SALT', 'ACID', 'PLNT', 'LAVA', 'MELT', 'SODM', 'LITH', 'DEUT', 'CAUS', 'CMNT', 'PSCN', 'NSCN', 'SWCH', 'VAPR', 'DSTG', 'ALGA', 'DPLT', 'TREE', 'TBUD', 'LAMP', 'FAN', 'LASR', 'SOLR', 'TCPL', 'PELT', 'EMAG', 'IRNP', 'SILA', 'SLRY', 'FERM', 'DIGE'] as const) if (ID[k] !== undefined) ALIVE[ID[k]] = 1;
+for (const k of ['FIRE', 'SPRK', 'CLNE', 'PIPE', 'INST', 'TSNS', 'PSNS', 'LSNS', 'BTRY', 'SALT', 'ACID', 'PLNT', 'LAVA', 'MELT', 'SODM', 'LITH', 'DEUT', 'CAUS', 'CMNT', 'PSCN', 'NSCN', 'SWCH', 'VAPR', 'DSTG', 'ALGA', 'DPLT', 'TREE', 'TBUD', 'LAMP', 'FAN', 'LASR', 'SOLR', 'TCPL', 'PELT', 'EMAG', 'IRNP', 'SILA', 'SLRY', 'HYDL', 'ACDS', 'FERM', 'DIGE'] as const) if (ID[k] !== undefined) ALIVE[ID[k]] = 1;
 /** Lebewesen (Pflanze, Alge, Totpflanze, Baumsamen, Baumknospe): eigene Wachstums-/Zerfallsregeln in lifeStep() */
 const LIFEK = new Uint8Array(E.length);
-for (const k of ['PLNT', 'ALGA', 'DPLT', 'TREE', 'TBUD', 'SILA', 'SLRY', 'FERM']) LIFEK[ID[k]] = 1;
+for (const k of ['PLNT', 'ALGA', 'DPLT', 'TREE', 'TBUD', 'SILA', 'SLRY', 'HYDL', 'ACDS', 'FERM']) LIFEK[ID[k]] = 1;
 /** 8 Richtungen im Uhrzeigersinn ab oben (0 = oben, 2 = rechts, 4 = unten, 6 = links) */
 const BDX = [0, 1, 1, 1, 0, -1, -1, -1], BDY = [-1, -1, 0, 1, 1, 1, 0, -1];
 const RN_DX = new Int8Array([-1, 0, 1, -1, 1, -1, 0, 1]), RN_DY = new Int8Array([-1, -1, -1, 0, 0, 1, 1, 1]);
@@ -597,7 +597,7 @@ export class Sim {
       if (rnd() < 0.5) { const n = this.randNeighbor(x, y); if (n >= 0 && type[n] === ID.WATR && this.algaSpot(n)) { this.change(n, 'ALGA'); this.moved[n] = this.frame; } }
       return;
     }
-    if (t === ID.DPLT || t === ID.SILA || t === ID.SLRY || t === ID.FERM) { this.ferment(i, x, y, t); return; }
+    if (t === ID.DPLT || t === ID.SILA || t === ID.SLRY || t === ID.HYDL || t === ID.ACDS || t === ID.FERM) { this.ferment(i, x, y, t); return; }
     if (t === ID.TREE) {
       if (rnd() > 0.02 || y < 4 || y + 1 >= h || !this.isGround(i + w)) return;
       for (let k = 1; k <= 3; k++) if (type[i - k * w]) return; // Platz nach oben
@@ -636,13 +636,19 @@ export class Sim {
   }
 
   /** Anaerobe Vergärung (vereinfacht): Aktivität folgt einer Glockenkurve um 38 °C (mesophil), unter ~10 °C und über ~62 °C ruht der Prozess.
-   *  Jedes Pixel wechselt zufällig und einzeln in die nächste Stufe: tote Pflanze / Silage / Gülle → Gärsubstrat → Gärrest.
+   *  Tote Pflanze und Gülle werden sofort zu Silage; danach wechselt jedes Pixel zufällig und einzeln: Silage → Hydrolysat → Säuremaische → Gärsubstrat → Gärrest.
    *  Das Gärsubstrat gast Biogas aus: ca. 60 % Methan + 40 % CO₂ als Gasfeld-Mischung. */
   ferment(i: number, x: number, y: number, t: number) {
+    if (t === ID.DPLT || t === ID.SLRY) { this.change(i, 'SILA'); return; } // Eingangsstoffe werden sofort zu Silage
     const T = this.temp[i];
     if (T < 10 || T > 62) return;
     const d = (T - 38) / 20, act = Math.exp(-d * d); // 1 bei 38 °C, ≈0,53 bei 22 °C
-    const wet = t === ID.SLRY || t === ID.FERM || this.wet[i] > 20 ? 2 : 1;
+    const wet = this.wet[i] > 20 ? 2 : 1;
+    if (t === ID.ACDS) { // Versäuerung setzt etwas CO₂ frei
+      if (rnd() < 0.002 * act) { const co2 = GAS_OF[ID.CO2]; if (co2 >= 0) this.gf.add(x, y - 1, co2, 0.18, T); }
+      if (rnd() < 0.003 * act) this.change(i, 'FERM');
+      return;
+    }
     if (t === ID.FERM) {
       if (rnd() < 0.006 * act) { // Biogas: Methan und CO₂ im Verhältnis 3 : 2
         const ch4 = GAS_OF[ID.GAS], co2 = GAS_OF[ID.CO2];
@@ -652,8 +658,8 @@ export class Sim {
       if (rnd() < 0.0008 * act) this.change(i, 'DIGE');
       return;
     }
-    const rate = t === ID.SLRY ? 0.004 : t === ID.SILA ? 0.002 : 0.0028; // Gülle am schnellsten, Silage, tote Pflanze
-    if (rnd() < rate * act * wet) this.change(i, 'FERM');
+    if (t === ID.HYDL) { if (rnd() < 0.003 * act) this.change(i, 'ACDS'); return; }
+    if (rnd() < 0.002 * act * wet) this.change(i, 'HYDL'); // Silage
   }
 
   ignite(i: number, x: number, y: number) {
