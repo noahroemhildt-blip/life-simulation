@@ -123,7 +123,7 @@ export const ELEMENTS: ElementDef[] = [
   // ── Elektronik
   { key: 'WIRE', name: 'Copper', desc: '8960 kg/m³ · λ 400 · melts at 1085 °C', cat: 'electronic', state: 'solid', color: [205, 120, 60], temp: 22, rho: [8960, 8020, 5], k: [400, 160, 0.03], melt: 1085, boil: 2562, conductor: true, hvap: 300, crit: 7350, absorber: 0.04 },
   { key: 'BTRY', name: 'Battery', desc: 'Constantly emits sparks into conductors', cat: 'electronic', state: 'solid', color: [80, 200, 120], temp: 22, rho: [3000, 2800, 3], k: [1, 0.8, 0.03], melt: 1300, boil: 2500 },
-  { key: 'SPRK', name: 'Spark', desc: 'Paint onto metal to trigger current', cat: 'electronic', state: 'solid', color: [255, 255, 160], temp: 22, tool: true },
+  { key: 'SPRK', name: 'Spark', desc: 'Paint onto a conductor: switches its whole network on for a moment', cat: 'electronic', state: 'solid', color: [255, 255, 160], temp: 22, tool: true },
 
   // ── Neue Stoffe
   { key: 'GOLD', name: 'Gold', desc: '19300 kg/m³ · λ 318 · melts at 1064 °C, conducts electricity', cat: 'electronic', state: 'solid', color: [235, 190, 60], temp: 22, rho: [19300, 17310, 7], k: [318, 105, 0.03], melt: 1064, boil: 2856, conductor: true, hvap: 324, crit: 6977, absorber: 0.1 },

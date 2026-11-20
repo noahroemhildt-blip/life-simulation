@@ -2158,11 +2158,10 @@ export class Sim {
         if (t === ID.FIRE) {
           const bb = blackbody(temp[i]);
           cr = bb[0]; cg = bb[1] + v * 15; cb = bb[2];
-        } else if (t === SPRK) { cr = 255; cg = 255; cb = 170; }
+        } else if (t === SPRK) { cr = cr * 0.86 + 255 * 0.14; cg = cg * 0.86 + 228 * 0.14; cb = cb * 0.86 + 150 * 0.14; } // Funke = Leiter unter Strom: gleiches leichtes Warmleuchten wie das Netz, kein gelber Fremdkörper mehr
         else if (st === S_ENERGY) { cr = base[0]; cg = base[1]; cb = base[2]; }
         else if (t === ID.NEON && life[i] > 0) { cr = 255; cg = 80; cb = 60; }
-        else if (this.pwr[i] && E[t].conductor) { cr += 26; cg += 22; cb += 6; } // stromführender Leiter glüht leicht
-        else if (E[t].conductor && life[i] > 0) { cr += 40; cg += 40; }
+        else if (this.pwr[i] && E[t].conductor) { cr = cr * 0.86 + 255 * 0.14; cg = cg * 0.86 + 228 * 0.14; cb = cb * 0.86 + 150 * 0.14; } // jeder stromführende Leiter verschiebt seine Farbe leicht ins Warme
         else if (t === SWCH && this.ctype[i] === 1) { cr = 150; cg = 230; cb = 90; }
         else if (t === PIPE && this.pc[i]) { const pt = this.pc[i], g2 = pt === FRZN || pt === MELT || pt === VAPR || pt === PWDR || pt === DSTG; const pcol = variant(g2 ? this.pcc[i] : pt, shade[i]); cr = pcol[0] * 0.8 + 15; cg = pcol[1] * 0.8 + 15; cb = pcol[2] * 0.8 + 15; }
         else if (t === CLNE && this.ctype[i]) { const cc = E[this.ctype[i]].color; cr = cr * 0.75 + cc[0] * 0.25; cg = cg * 0.75 + cc[1] * 0.25; cb = cb * 0.75 + cc[2] * 0.25; }
