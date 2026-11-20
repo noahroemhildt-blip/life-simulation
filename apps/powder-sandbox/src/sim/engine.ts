@@ -1592,7 +1592,7 @@ export class Sim {
         continue;
       }
       if (tj === INST) { if (src !== NSCN) this.life[j] = 10; continue; }
-      if (POWERED[tj]) { this.life[j] = 6; this.volt[j] = v; continue; }
+      if (POWERED[tj]) { this.ewOpenBlock(j, this.frame * 2, v); continue; }
       if (DEVICE[tj]) continue;
       if ((tj === ID.WATR || tj === ID.SLTW) && rnd() < 0.25) { this.electrolyse(j, nx, ny, tj); continue; }
       if (src === NSCN && tj === PSCN) continue; // Diode: kein Rückfluss N → P
@@ -1786,21 +1786,22 @@ export class Sim {
     }
   }
 
-  /** E-Wand: Der Zustand überträgt sich auf den gesamten zusammenhängenden Block (8er-Nachbarschaft) – ein Funke öffnet alles */
-  ewOpenBlock(start: number, stamp = this.frame * 2) {
-    const { ew, ewOpen, ewStamp, ewStack: st, w, h } = this;
-    ewOpen[start] = 60;
-    if (ewStamp[start] === stamp) return; // Block wurde in diesem Schritt schon geöffnet
+  /** Zusammenhängender Block aus E-Wänden und Verbrauchern (Lampe, Ventilator, Laser, Peltier, Elektromagnet; 8er-Nachbarschaft):
+   *  Wird ein Teil bestromt, geht der ganze Block an – der Zustand „an“ überträgt sich auf alle Nachbarn und hat Vorrang (kein Ausschalten durch Nachbarn). */
+  ewOpenBlock(start: number, stamp = this.frame * 2, v = V_BAT) {
+    const { ew, ewOpen, ewStamp, ewStack: st, w, h, type, life } = this;
+    if (ew[start]) ewOpen[start] = 60; else if (POWERED[type[start]]) { life[start] = Math.max(life[start], 6); this.volt[start] = v; }
+    if (ewStamp[start] === stamp) return; // Block wurde in diesem Schritt schon geschaltet
     st.length = 0; st.push(start); ewStamp[start] = stamp;
     while (st.length) {
       const i = st.pop()!;
-      ewOpen[i] = 60;
+      if (ew[i]) ewOpen[i] = 60; else { life[i] = Math.max(life[i], 6); this.volt[i] = v; }
       const x = i % w, y = (i / w) | 0;
       for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) {
         const nx = x + dx, ny = y + dy;
         if (nx < 0 || ny < 0 || nx >= w || ny >= h) continue;
         const j = ny * w + nx;
-        if (ew[j] && ewStamp[j] !== stamp) { ewStamp[j] = stamp; st.push(j); }
+        if (ewStamp[j] !== stamp && (ew[j] || POWERED[type[j]])) { ewStamp[j] = stamp; st.push(j); }
       }
     }
   }
