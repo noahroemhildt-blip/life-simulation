@@ -90,10 +90,10 @@ const COH = E.map((e) => COHESION[e.key] ?? 0);
  *  Ruhende Feststoffe und Pulver (Haufen, Gestein) schlafen ein und kosten dann nichts, bis etwas sie weckt. */
 const ALIVE = new Uint8Array(E.length);
 E.forEach((e, i) => { const st = STATE[i]; if (st === S_GAS || st === S_LIQUID || st === S_ENERGY || e.decay || e.selfHeat || e.heater) ALIVE[i] = 1; });
-for (const k of ['FIRE', 'SPRK', 'CLNE', 'PIPE', 'INST', 'TSNS', 'PSNS', 'LSNS', 'BTRY', 'SALT', 'ACID', 'PLNT', 'LAVA', 'MELT', 'SODM', 'LITH', 'DEUT', 'CAUS', 'CMNT', 'PSCN', 'NSCN', 'SWCH', 'VAPR', 'DSTG', 'ALGA', 'DPLT', 'TREE', 'TBUD', 'LAMP', 'FAN', 'LASR', 'SOLR', 'TCPL', 'PELT', 'EMAG', 'IRNP'] as const) if (ID[k] !== undefined) ALIVE[ID[k]] = 1;
+for (const k of ['FIRE', 'SPRK', 'CLNE', 'PIPE', 'INST', 'TSNS', 'PSNS', 'LSNS', 'BTRY', 'SALT', 'ACID', 'PLNT', 'LAVA', 'MELT', 'SODM', 'LITH', 'DEUT', 'CAUS', 'CMNT', 'PSCN', 'NSCN', 'SWCH', 'VAPR', 'DSTG', 'ALGA', 'DPLT', 'TREE', 'TBUD', 'LAMP', 'FAN', 'LASR', 'SOLR', 'TCPL', 'PELT', 'EMAG', 'IRNP', 'SILA', 'SLRY', 'FERM', 'DIGE'] as const) if (ID[k] !== undefined) ALIVE[ID[k]] = 1;
 /** Lebewesen (Pflanze, Alge, Totpflanze, Baumsamen, Baumknospe): eigene Wachstums-/Zerfallsregeln in lifeStep() */
 const LIFEK = new Uint8Array(E.length);
-for (const k of ['PLNT', 'ALGA', 'DPLT', 'TREE', 'TBUD']) LIFEK[ID[k]] = 1;
+for (const k of ['PLNT', 'ALGA', 'DPLT', 'TREE', 'TBUD', 'SILA', 'SLRY', 'FERM']) LIFEK[ID[k]] = 1;
 /** 8 Richtungen im Uhrzeigersinn ab oben (0 = oben, 2 = rechts, 4 = unten, 6 = links) */
 const BDX = [0, 1, 1, 1, 0, -1, -1, -1], BDY = [-1, -1, 0, 1, 1, 1, 0, -1];
 const RN_DX = new Int8Array([-1, 0, 1, -1, 1, -1, 0, 1]), RN_DY = new Int8Array([-1, -1, -1, 0, 0, 1, 1, 1]);
@@ -595,10 +595,7 @@ export class Sim {
       if (rnd() < 0.5) { const n = this.randNeighbor(x, y); if (n >= 0 && type[n] === ID.WATR && this.algaSpot(n)) { this.change(n, 'ALGA'); this.moved[n] = this.frame; } }
       return;
     }
-    if (t === ID.DPLT) {
-      if (rnd() < (this.wet[i] > 20 ? 0.003 : 0.0006)) this.change(i, rnd() < 0.14 ? 'OIL' : 'SAND');
-      return;
-    }
+    if (t === ID.DPLT || t === ID.SILA || t === ID.SLRY || t === ID.FERM) { this.ferment(i, x, y, t); return; }
     if (t === ID.TREE) {
       if (rnd() > 0.02 || y < 4 || y + 1 >= h || !this.isGround(i + w)) return;
       for (let k = 1; k <= 3; k++) if (type[i - k * w]) return; // Platz nach oben
@@ -634,6 +631,30 @@ export class Sim {
       }
       const nj = ny * w + nx; this.place(nj, ID.TBUD, temp); this.life[nj] = L - 1; this.ctype[nj] = d | (depth << 3); this.moved[nj] = this.frame;
     }
+  }
+
+  /** Anaerobe Vergärung (vereinfacht): Aktivität folgt einer Glockenkurve um 38 °C (mesophil), unter ~10 °C und über ~60 °C ruht der Prozess.
+   *  Schritte in die nächste Phase und die Methanabgabe sind zufällig: Silage/Gülle → Gärsubstrat (gast Methan aus) → Gärrest; tote Pflanze gärt langsam direkt zu Methan. */
+  ferment(i: number, x: number, y: number, t: number) {
+    const T = this.temp[i];
+    if (T < 10 || T > 62) return;
+    const d = (T - 38) / 14, act = Math.exp(-d * d); // 1 bei 38 °C, ≈0,27 bei 22 °C
+    const wet = STATE[t] === S_LIQUID || this.wet[i] > 20 ? 2 : 1;
+    const emit = (p: number) => {
+      if (rnd() >= p) return false;
+      const j = this.randNeighbor(x, y);
+      if (j >= 0 && !this.type[j]) { this.place(j, ID.GAS, T); this.moved[j] = this.frame; return true; }
+      return false;
+    };
+    if (t === ID.SILA) { if (rnd() < 0.0015 * act * wet) this.change(i, 'FERM'); return; }
+    if (t === ID.SLRY) { if (rnd() < 0.003 * act) this.change(i, 'FERM'); return; }
+    if (t === ID.FERM) {
+      emit(0.012 * act);
+      if (rnd() < 0.0006 * act) this.change(i, 'DIGE');
+      return;
+    }
+    // tote Pflanze: langsame Fermentation zu Methan, danach bleibt Gärrest
+    if (emit(0.0025 * act * wet) && rnd() < 0.3) this.change(i, 'DIGE');
   }
 
   ignite(i: number, x: number, y: number) {
