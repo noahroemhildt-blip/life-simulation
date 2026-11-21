@@ -55,6 +55,8 @@ const GAS_SMKE = 0, GAS_CO2 = 1;
 const TRANSPARENT = new Set([ID.GLAS, ID.WATR, ID.ICE, ID.SLTW, ID.HEVW]);
 /** Energieskalierung: Kernspaltung setzt ~1,7·10⁷-mal mehr Energie pro kg frei als TNT (≈80 TJ/kg vs. 4,6 MJ/kg).
  *  Wirkung wird mit der vierten Wurzel komprimiert (≈64×), damit beides sichtbar bleibt, ohne alles zu sprengen. */
+/** Biogas-Portionen (je 0,45 Einheiten Methan + CO₂), die ein Gärsubstrat-Pixel abgeben muss, bevor es zu Gärrest wird */
+const FERM_GAS_NEEDED = 5;
 const CHEM_P = 4; // bar je MJ/kg und Pixel
 const FISSION_SCALE = Math.pow(80e6 / 4.6, 0.25); // ≈ 64
 const FISSION_P = 4.6 * CHEM_P * FISSION_SCALE; // ≈ 150 bar je Spaltung
@@ -650,12 +652,14 @@ export class Sim {
       return;
     }
     if (t === ID.FERM) {
+      // life = Zähler der bisher abgegebenen Biogas-Portionen; erst nach FERM_GAS_NEEDED Portionen kann das Pixel zu Gärrest werden
       if (rnd() < 0.006 * act) { // Biogas: Methan und CO₂ im Verhältnis 3 : 2
         const ch4 = GAS_OF[ID.GAS], co2 = GAS_OF[ID.CO2];
         if (ch4 >= 0) this.gf.add(x, y - 1, ch4, 0.27, T);
         if (co2 >= 0) this.gf.add(x, y - 1, co2, 0.18, T);
+        if (this.life[i] < 255) this.life[i]++;
       }
-      if (rnd() < 0.0008 * act) this.change(i, 'DIGE');
+      if (this.life[i] >= FERM_GAS_NEEDED && rnd() < 0.01 * act) this.change(i, 'DIGE');
       return;
     }
     if (t === ID.HYDL) { if (rnd() < 0.003 * act) this.change(i, 'ACDS'); return; }
