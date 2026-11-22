@@ -2077,6 +2077,7 @@ export class Sim {
     const t = ID[key];
     this.wakeRect(cx - r - 1, cy - r - 1, cx + r + 1, cy + r + 1);
     if (key === 'PIPE') { this.paintPipe(cx, cy, r, wind); return; }
+    if (key === 'WALL' || key === 'EWAL') { this.paintWallCells(cx, cy, r, key); return; }
     if (key === 'BOLT') { if (this.frame - this.lastBolt > 10) { this.lastBolt = this.frame; this.lightning(cx, cy); } return; }
     if ((t === FAN || t === LASR) && wind && (wind.dx || wind.dy)) { const l = Math.hypot(wind.dx, wind.dy); this.devDx = wind.dx / l; this.devDy = wind.dy / l; }
     for (let dy = -r; dy <= r; dy++) for (let dx = -r; dx <= r; dx++) {
@@ -2087,8 +2088,7 @@ export class Sim {
       const cur = this.type[i];
       switch (key) {
         case 'BOLT': break;
-        case 'ERAS': this.type[i] = 0; this.ew[i] = 0; this.pc[i] = 0; this.pnext[i] = -1; this.pprev[i] = 0; break;
-        case 'EWAL': if (!this.ew[i]) { this.ew[i] = 1; this.ewOpen[i] = 0; this.ewList.push(i); } break;
+        case 'ERAS': if (cur === ID.WALL || this.ew[i]) this.clearWallCell(x >> CSH, y >> CSH); this.type[i] = 0; this.ew[i] = 0; this.pc[i] = 0; this.pnext[i] = -1; this.pprev[i] = 0; break;
         case 'PIPE': if (!cur) { this.place(i, PIPE); this.linkPipe(i); } else if (cur === PIPE && this.lastPipe !== i) { if (this.lastPipe >= 0) this.linkPipe(i); else this.lastPipe = i; } break;
         case 'HEAT': if (cur === TSNS || cur === PSNS) this.thr[i] += cur === TSNS ? 2 : 0.05; else if (cur && cur !== ID.WALL) this.temp[i] = Math.min(9000, this.temp[i] + 25); else if (!cur) this.hv[this.cell(x, y)] += 2; break;
         case 'COOL': if (cur === TSNS || cur === PSNS) this.thr[i] -= cur === TSNS ? 2 : 0.05; else if (cur && cur !== ID.WALL) this.temp[i] = Math.max(-273, this.temp[i] - 25); else if (!cur) this.hv[this.cell(x, y)] -= 2; break;
@@ -2100,6 +2100,50 @@ export class Sim {
             if (!cur && !(this.ew[i] && !this.ewOpen[i])) this.gf.add(x, y, GAS_OF[t], 0.25 + 1.2 * Math.pow(Math.max(0, 1 - Math.hypot(dx, dy) / (r + 1)), 0.8), E[t].temp);
           } else if (!cur && (r < 2 || rnd() < 0.6 || STATE[t] === S_SOLID)) { this.place(i, t); if (t === FAN || t === LASR) { this.pvx[i] = this.devDx; this.pvy[i] = this.devDy; } if (LOGIC[t]) this.ctype[i] = this.ruleId(rule ?? defaultRule(E[t].key as any)); }
       }
+    }
+  }
+
+  /** Mauern liegen im Raster des Luftgitters (wie in TPT): eine Mauerzelle ist immer eine ganze Luftzelle (CELL×CELL Pixel).
+   *  Der Pinsel markiert alle Zellen, die er berührt; vorhandenes Material in der Zelle wird entfernt. */
+  paintWallCells(cx: number, cy: number, r: number, key: 'WALL' | 'EWAL') {
+    const cells = new Set<number>();
+    for (let dy = -r; dy <= r; dy++) for (let dx = -r; dx <= r; dx++) {
+      if (dx * dx + dy * dy > r * r + r * 0.6) continue;
+      const x = cx + dx, y = cy + dy;
+      if (x < 0 || y < 0 || x >= this.w || y >= this.h) continue;
+      cells.add((y >> CSH) * this.cw + (x >> CSH));
+    }
+    for (const c of cells) this.fillWallCell(c % this.cw, (c / this.cw) | 0, key);
+  }
+  fillWallCell(gx: number, gy: number, key: 'WALL' | 'EWAL') {
+    const x0 = gx * CELL, y0 = gy * CELL, x1 = Math.min(this.w, x0 + CELL), y1 = Math.min(this.h, y0 + CELL);
+    for (let y = y0; y < y1; y++) for (let x = x0; x < x1; x++) {
+      const i = y * this.w + x;
+      this.type[i] = 0; this.ew[i] = 0; this.ewOpen[i] = 0; this.pc[i] = 0; this.pnext[i] = -1; this.pprev[i] = 0;
+      if (key === 'WALL') { this.place(i, ID.WALL); this.shade[i] = x === x0 || y === y0 ? 96 : 150; } // heller Kern, dunkle Zellfugen
+      else { this.ew[i] = 1; this.ewList.push(i); this.chg[this.chk(i)] = 1; }
+    }
+  }
+  /** Ältere Spielstände: Mauer-/E-Wand-Pixel, die eine Luftzelle nur teilweise füllen, werden auf die ganze Zelle ergänzt */
+  snapWalls() {
+    const wall = new Set<number>(), ewc = new Set<number>();
+    for (let i = 0; i < this.type.length; i++) {
+      if (!this.type[i] && !this.ew[i]) continue;
+      const c = (((i / this.w) | 0) >> CSH) * this.cw + ((i % this.w) >> CSH);
+      if (this.type[i] === ID.WALL) wall.add(c);
+      if (this.ew[i]) ewc.add(c);
+    }
+    for (const c of wall) this.fillWallCell(c % this.cw, (c / this.cw) | 0, 'WALL');
+    for (const c of ewc) if (!wall.has(c)) this.fillWallCell(c % this.cw, (c / this.cw) | 0, 'EWAL');
+    this.ewList = []; for (let i = 0; i < this.ew.length; i++) if (this.ew[i]) this.ewList.push(i);
+  }
+  clearWallCell(gx: number, gy: number) {
+    const x0 = gx * CELL, y0 = gy * CELL, x1 = Math.min(this.w, x0 + CELL), y1 = Math.min(this.h, y0 + CELL);
+    for (let y = y0; y < y1; y++) for (let x = x0; x < x1; x++) {
+      const i = y * this.w + x;
+      if (this.type[i] === ID.WALL) this.type[i] = 0;
+      this.ew[i] = 0; this.ewOpen[i] = 0;
+      this.chg[this.chk(i)] = 1;
     }
   }
 

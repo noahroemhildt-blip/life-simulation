@@ -287,6 +287,7 @@ export function loadSnapshot(snap: unknown): { sim: Sim; skipped: number } {
   let count = 0;
   sim.ewList = [];
   for (let i = 0; i < n; i++) { if (sim.type[i]) count++; if (sim.ew[i]) sim.ewList.push(i); }
+  sim.snapWalls();
   sim.count = count + rc;
   sim.frame = Number.isInteger(g.frame) && g.frame >= 0 ? g.frame : 0;
   sim.wakeAll();
