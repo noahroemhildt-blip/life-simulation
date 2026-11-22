@@ -27,8 +27,12 @@ const GLOW = 3; // Auflösung des Gas-Leuchtpuffers (Pixel pro Zelle)
 const GLOW_DECAY = 0.93 * 0.93, GLOW_GAIN = 1.93;
 const rnd = Math.random;
 
+/** Gas als Pixel mit Menge: ein Pixel trägt `amt` Portionen (UNIT = 1,0 alte Feldeinheit). Teilung nur ab 2·AMIN → darunter verdünnt sich das Gas nicht weiter. */
+const UNIT = 16, AMAX = 48, AMIN = 2;
+const PGX = [1, -1, 0, 0, 1, 1, -1, -1], PGY = [0, 0, 1, -1, 1, -1, 1, -1];
 const S_NONE = 0, S_POWDER = 1, S_LIQUID = 2, S_GAS = 3, S_SOLID = 4, S_ENERGY = 5;
 const STATE = E.map((e) => ({ none: S_NONE, powder: S_POWDER, liquid: S_LIQUID, gas: S_GAS, solid: S_SOLID, energy: S_ENERGY })[e.state]);
+const PIXG = new Uint8Array(E.length); for (const k of ['SMKE', 'CO2', 'GAS', 'OXYG', 'HYDR']) PIXG[ID[k]] = 1;
 const PH = E.map((e) => (e.state === 'gas' ? 2 : e.state === 'liquid' ? 1 : 0));
 const SUBID = E.map((e) => ID[e.sub ?? e.key]);
 const FRZN = ID.FRZN, MELT = ID.MELT, VAPR = ID.VAPR, SPRK = ID.SPRK, PWDR = ID.PWDR, DSTG = ID.DSTG;
@@ -195,7 +199,7 @@ export class Sim {
   temp: Float32Array; life: Int16Array; moved: Uint32Array;
   pvx: Float32Array; pvy: Float32Array;
   /** Latente Energie (K): bisher aufgenommene/abgegebene Schmelzwärme; Feuchte (0..255) feuchter Pulver */
-  lat: Float32Array; wet: Uint8Array;
+  lat: Float32Array; wet: Uint8Array; amt: Uint8Array;
   cw: number; ch: number;
   pres: Float32Array; vx: Float32Array; vy: Float32Array; hv: Float32Array;
   opv: Float32Array; ovx: Float32Array; ovy: Float32Array; ohv: Float32Array;
@@ -238,7 +242,7 @@ export class Sim {
     this.type = new Uint8Array(n); this.ctype = new Uint8Array(n); this.shade = new Uint8Array(n);
     this.temp = new Float32Array(n).fill(AMBIENT); this.life = new Int16Array(n); this.moved = new Uint32Array(n);
     this.pvx = new Float32Array(n); this.pvy = new Float32Array(n);
-    this.lat = new Float32Array(n); this.wet = new Uint8Array(n);
+    this.lat = new Float32Array(n); this.wet = new Uint8Array(n); this.amt = new Uint8Array(n);
     this.volt = new Float32Array(n); this.thr = new Float32Array(n); this.pc = new Uint8Array(n); this.pcc = new Uint8Array(n); this.pct = new Float32Array(n);
     this.pnext = new Int32Array(n).fill(-1); this.pprev = new Uint8Array(n); this.ew = new Uint8Array(n); this.ewOpen = new Int16Array(n); this.ewStamp = new Int32Array(n); this.pwr = new Uint8Array(n); this.drv = new Int32Array(n); this.lreg = new Uint32Array(n); this.netStamp = new Int32Array(n);
     this.cw = Math.ceil(w / CELL); this.ch = Math.ceil(h / CELL);
@@ -321,7 +325,7 @@ export class Sim {
     const e = E[t];
     if (STATE[t] === S_ENERGY) { const a = rnd() * Math.PI * 2, v = t === PHOT ? 6 : t === NEUT ? 3.5 : t === ELEC ? 2 : 3; this.spawnE(t, i % this.w, (i / this.w) | 0, Math.cos(a) * v, Math.sin(a) * v); return; }
     const fresh = !this.type[i] || STATE[this.type[i]] === S_GAS || STATE[t] === S_GAS;
-    this.type[i] = t;
+    this.type[i] = t; this.amt[i] = PIXG[t] ? UNIT : 0;
     this.chg[this.chk(i)] = 1;
     this.temp[i] = temp ?? e.temp;
     this.life[i] = e.life ? Math.round(e.life * (0.6 + rnd() * 0.8)) : 0;
@@ -368,6 +372,7 @@ export class Sim {
     f = pvy[a]; pvy[a] = pvy[b]; pvy[b] = f;
     f = this.lat[a]; this.lat[a] = this.lat[b]; this.lat[b] = f;
     s = this.wet[a]; this.wet[a] = this.wet[b]; this.wet[b] = s;
+    s = this.amt[a]; this.amt[a] = this.amt[b]; this.amt[b] = s;
     // Leere Zelle: keine Reste (latente Energie/Feuchte) des vorherigen Teilchens behalten
     if (!type[a]) { this.lat[a] = 0; this.wet[a] = 0; }
     if (!type[b]) { this.lat[b] = 0; this.wet[b] = 0; }
@@ -653,7 +658,7 @@ export class Sim {
     const d = (T - 38) / 20, act = Math.exp(-d * d); // 1 bei 38 °C, ≈0,53 bei 22 °C
     const wet = this.wet[i] > 20 ? 2 : 1;
     if (t === ID.ACDS) { // Versäuerung setzt etwas CO₂ frei
-      if (rnd() < 0.002 * act) { const co2 = GAS_OF[ID.CO2]; if (co2 >= 0) this.gf.add(x, y - 1, co2, 0.18, T); }
+      if (rnd() < 0.002 * act) { const co2 = GAS_OF[ID.CO2]; if (co2 >= 0) this.pgAdd(x, y - 1, co2, 0.18, T); }
       if (rnd() < 0.003 * act) this.change(i, 'FERM');
       return;
     }
@@ -661,8 +666,8 @@ export class Sim {
       // life = Zähler der bisher abgegebenen Biogas-Portionen; erst nach FERM_GAS_NEEDED Portionen kann das Pixel zu Gärrest werden
       if (rnd() < 0.006 * act) { // Biogas: Methan und CO₂ im Verhältnis 3 : 2
         const ch4 = GAS_OF[ID.GAS], co2 = GAS_OF[ID.CO2];
-        if (ch4 >= 0) this.gf.add(x, y - 1, ch4, 0.27, T);
-        if (co2 >= 0) this.gf.add(x, y - 1, co2, 0.18, T);
+        if (ch4 >= 0) this.pgAdd(x, y - 1, ch4, 0.27, T);
+        if (co2 >= 0) this.pgAdd(x, y - 1, co2, 0.18, T);
         if (this.life[i] < 255) this.life[i]++;
       }
       if (this.life[i] >= FERM_GAS_NEEDED && rnd() < 0.01 * act) this.change(i, 'DIGE');
@@ -1140,7 +1145,7 @@ export class Sim {
     this.pres[c] = Math.min(MAX_P, this.pres[c] + vf * EXPAND);
     if (target < 0) return true;
     // Gasfeld: das Flüssigkeitspixel wird zu viel Gasvolumen in der Zelle (Verdrängung über Druck und Ausdehnung des Felds)
-    if (fg >= 0 && GAS_OF[this.type[i]] === fg) { this.type[i] = 0; this.gf.add(x, y, fg, volGas(sid), Tg); return true; }
+    if (fg >= 0 && GAS_OF[this.type[i]] === fg) { this.type[i] = 0; this.pgAdd(x, y, fg, volGas(sid), Tg); return true; }
     // zusätzliche Dampfteilchen verdrängen die Umgebung
     const extra = Math.min(free - 1, EXTRA[sid]);
     for (let k = 0; k < extra; k++) {
@@ -1199,10 +1204,13 @@ export class Sim {
   update(i: number, x: number, y: number, t: number) {
     const { type, temp, life } = this;
 
-    // Rauch und CO₂ leben im Konzentrationsfeld: jedes entstehende Gaspixel geht als Menge 1 in seine Zelle über
-    // (reaktive Gase bleiben Pixel, solange Flamme, Funke, Lava … daneben ist oder sie selbst zündheiß sind)
-    const gsp = GAS_OF[t];
-    if (gsp >= 0 && !(GAS_SPECIES[gsp].rx && (temp[i] > GAS_SPECIES[gsp].burn || this.gf.reactorAt(this, x, y)))) { this.gf.add(x, y, gsp, 1, temp[i]); type[i] = 0; return; }
+    // Einfache Gase (Rauch, CO₂, Methan, H₂, O₂) sind Pixel mit Menge: sie gleichen sich mit Nachbarn aus und teilen sich nur bis zum Mindestwert
+    // (übrige Feldgase werden bei Bedarf weiterhin ins Konzentrationsfeld aufgenommen)
+    if (PIXG[t]) { if (this.pgStep(i, x, y, t)) return; }
+    else {
+      const gsp = GAS_OF[t];
+      if (gsp >= 0 && !(GAS_SPECIES[gsp].rx && (temp[i] > GAS_SPECIES[gsp].burn || this.gf.reactorAt(this, x, y)))) { this.pgAdd(x, y, gsp, 1, temp[i]); type[i] = 0; return; }
+    }
 
     if (t === SPRK) {
       if (--life[i] <= 0) { type[i] = this.ctype[i] || ID.METL; this.ctype[i] = type[i] === SWCH ? 1 : 0; life[i] = 6; this.volt[i] = 0; }
@@ -1277,9 +1285,9 @@ export class Sim {
 
     if (S.flammable && temp[i] > (S.burnTemp ?? 400)) { this.ignite(i, x, y); return; }
     if (LIFEK[t]) { this.lifeStep(i, x, y, t); if (type[i] !== t) return; }
-    if (t === ID.FIRE && this.gf.active && this.gf.at(GAS_CO2, x, y) > 0.4 && rnd() < 0.2) { this.gf.take(GAS_CO2, x, y, 0.1); type[i] = 0; return; } // CO₂ erstickt Flammen
-    if (t === ID.PLNT && this.gf.active && rnd() < 0.01 && this.gf.at(GAS_CO2, x, y) > 0.3) { // Photosynthese
-      this.gf.take(GAS_CO2, x, y, 0.5);
+    if (t === ID.FIRE && this.pgAt(GAS_CO2, x, y) > 0.4 && rnd() < 0.2) { this.pgTake(GAS_CO2, x, y, 0.1); type[i] = 0; return; } // CO₂ erstickt Flammen
+    if (t === ID.PLNT && rnd() < 0.01 && this.pgAt(GAS_CO2, x, y) > 0.3) { // Photosynthese
+      this.pgTake(GAS_CO2, x, y, 0.5);
       const m = this.randNeighbor(x, y);
       if (m >= 0 && !type[m]) this.place(m, ID.OXYG, temp[i]);
     }
@@ -1293,8 +1301,8 @@ export class Sim {
       this.pvy[i] -= rnd() * 0.05;
       // Ruß: Flammen blasen Rauch ins Konzentrationsfeld – Brennstoff-Flammen (Holz, Öl, Kohle …) deutlich mehr als Gasflammen
       // Flammengas ins Feld: die Flamme ist eine heiße, dichte Gaswolke, die sich selbst ausbreitet und umliegendes Material aufheizt
-      if (this.gf.gw && rnd() < 0.6 && this.gf.at(GAS_FLAM, x, y) < 5) this.gf.add(x, y - 1, GAS_FLAM, this.ctype[i] ? 0.5 : 0.35, Math.max(700, temp[i]));
-      if (this.gf.gw && rnd() < (this.ctype[i] ? 0.16 : 0.07) && this.gf.at(GAS_SMKE, x, y) < 7) this.gf.add(x, y - 1, GAS_SMKE, this.ctype[i] ? 1.1 : 0.7, Math.max(250, temp[i] * 0.5));
+      if (this.gf.gw && rnd() < 0.6 && this.pgAt(GAS_FLAM, x, y) < 5) this.pgAdd(x, y - 1, GAS_FLAM, this.ctype[i] ? 0.5 : 0.35, Math.max(700, temp[i]));
+      if (this.gf.gw && rnd() < (this.ctype[i] ? 0.16 : 0.07) && this.pgAt(GAS_SMKE, x, y) < 7) this.pgAdd(x, y - 1, GAS_SMKE, this.ctype[i] ? 1.1 : 0.7, Math.max(250, temp[i] * 0.5));
     }
     if (n >= 0 && this.react(i, x, y, t, n)) return;
 
@@ -1307,7 +1315,7 @@ export class Sim {
       this.pvy[i] -= buoy * 0.08; // gilt auch für Flammen: sie steigen nur durch Auftrieb
       if (t === ID.FIRE) temp[i] -= (temp[i] - this.hv[c]) * 0.035; // Strahlungsabkühlung – Flammenspitzen glühen dunkelrot aus
       // Verdünnung: vereinzelter Rauch löst sich in der Luft auf
-      if (t === ID.SMKE && rnd() < 0.02 && this.conc(x, y) < 0.15) { type[i] = 0; return; }
+      
     }
 
     // Aufliegende Körner (darunter etwas Festes) liegen im Windschatten des Haufens: Wind wird knapp darüber gemessen,
@@ -1635,7 +1643,7 @@ export class Sim {
     const T = this.temp[j], h2 = GAS_OF[ID.HYDR];
     const other = tj === ID.SLTW ? GAS_OF[ID.CHLR] : GAS_OF[ID.OXYG];
     const sp = rnd() < 0.667 ? h2 : other;
-    if (sp >= 0) this.gf.add(x, y, sp, 0.35, T);
+    if (sp >= 0) this.pgAdd(x, y, sp, 0.35, T);
     if (rnd() < 0.06) this.type[j] = 0; // Wasser wird verbraucht
   }
 
@@ -2097,7 +2105,7 @@ export class Sim {
         default:
           if (GAS_OF[t] >= 0) {
             // Gas wird weich ins Feld gemalt (kein Zufall, Dichte fällt zum Rand ab): in vorhandenes Gas gemalt verdichtet es sich
-            if (!cur && !(this.ew[i] && !this.ewOpen[i])) this.gf.add(x, y, GAS_OF[t], 0.25 + 1.2 * Math.pow(Math.max(0, 1 - Math.hypot(dx, dy) / (r + 1)), 0.8), E[t].temp);
+            if (!cur && !(this.ew[i] && !this.ewOpen[i])) this.pgAdd(x, y, GAS_OF[t], 0.25 + 1.2 * Math.pow(Math.max(0, 1 - Math.hypot(dx, dy) / (r + 1)), 0.8), E[t].temp);
           } else if (!cur && (r < 2 || rnd() < 0.6 || STATE[t] === S_SOLID)) { this.place(i, t); if (t === FAN || t === LASR) { this.pvx[i] = this.devDx; this.pvy[i] = this.devDy; } if (LOGIC[t]) this.ctype[i] = this.ruleId(rule ?? defaultRule(E[t].key as any)); }
       }
     }
@@ -2226,7 +2234,8 @@ export class Sim {
       const i = y * w + x, t = type[i];
       if (!t || t === ID.FIRE || STATE[t] !== S_GAS) continue;
       const c = this.color(i, t), o = (((y / GLOW) | 0) * gw + ((x / GLOW) | 0)) * 4;
-      gasTmp[o] += c[0]; gasTmp[o + 1] += c[1]; gasTmp[o + 2] += c[2]; gasTmp[o + 3] += 1;
+      const wgt = PIXG[t] ? Math.min(2, (this.amt[i] || UNIT) / UNIT) : 1;
+      gasTmp[o] += c[0] * wgt; gasTmp[o + 1] += c[1] * wgt; gasTmp[o + 2] += c[2] * wgt; gasTmp[o + 3] += wgt;
     }
     for (let pass = 0; pass < 2; pass++) {
       const src = pass ? gas : gasTmp, dst = pass ? gasTmp : gas;
@@ -2381,7 +2390,7 @@ export class Sim {
     for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
       const a = y * this.w + x, b = y * o.w + x;
       this.type[a] = o.type[b]; this.ctype[a] = o.ctype[b]; this.shade[a] = o.shade[b]; this.temp[a] = o.temp[b];
-      this.life[a] = o.life[b]; this.pvx[a] = o.pvx[b]; this.pvy[a] = o.pvy[b]; this.lat[a] = o.lat[b]; this.wet[a] = o.wet[b];
+      this.life[a] = o.life[b]; this.pvx[a] = o.pvx[b]; this.pvy[a] = o.pvy[b]; this.lat[a] = o.lat[b]; this.wet[a] = o.wet[b]; this.amt[a] = o.amt[b];
       this.volt[a] = o.volt[b]; this.thr[a] = o.thr[b]; this.pc[a] = o.pc[b]; this.pcc[a] = o.pcc[b]; this.pct[a] = o.pct[b];
       this.pprev[a] = o.pprev[b]; this.ew[a] = o.ew[b]; this.ewOpen[a] = o.ewOpen[b];
       if (o.ew[b]) this.ewList.push(a);
@@ -2397,6 +2406,82 @@ export class Sim {
     this.setRules(o.rules);
     this.gf.copyFrom(o.gf);
     this.wakeAll();
+  }
+
+
+  /** Gas als Pixel: `amount` (alte Feldeinheiten, 1 = ein volles Pixel) in/um (x,y) ablegen; andere Gase bleiben im Feld */
+  pgAdd(x: number, y: number, sp: number, amount: number, T: number) {
+    const eid = GAS_SPECIES[sp].eid;
+    if (!PIXG[eid]) { this.gf.add(x, y, sp, amount, T); return; }
+    let left = Math.max(1, Math.round(amount * UNIT));
+    const { w, h, type, amt } = this;
+    for (let k = 0; k < 14 && left > 0; k++) {
+      const r = k === 0 ? 0 : k < 6 ? 1 : k < 10 ? 2 : 3;
+      const nx = x + (r ? ((rnd() * (2 * r + 1)) | 0) - r : 0), ny = y + (r ? ((rnd() * (2 * r + 1)) | 0) - r : 0);
+      if (nx < 0 || ny < 0 || nx >= w || ny >= h) continue;
+      const j = ny * w + nx;
+      if (this.ew[j] && !this.ewOpen[j]) continue;
+      if (!type[j]) { const n = Math.min(left, AMAX); this.place(j, eid, T); amt[j] = n; left -= n; }
+      else if (type[j] === eid) { const cur = amt[j] || UNIT, n = Math.min(left, AMAX - cur); if (n > 0) { amt[j] = cur + n; this.temp[j] += (T - this.temp[j]) * n / (cur + n); left -= n; this.chg[this.chk(j)] = 1; } }
+    }
+  }
+  /** Menge eines Gases (alte Feldeinheiten) in der 3×3-Umgebung */
+  pgAt(sp: number, x: number, y: number) {
+    const eid = GAS_SPECIES[sp].eid;
+    if (!PIXG[eid]) return this.gf.at(sp, x, y);
+    let n = 0;
+    for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) {
+      const nx = x + dx, ny = y + dy;
+      if (nx < 0 || ny < 0 || nx >= this.w || ny >= this.h) continue;
+      const j = ny * this.w + nx;
+      if (this.type[j] === eid) n += this.amt[j] || UNIT;
+    }
+    return n / UNIT;
+  }
+  pgTake(sp: number, x: number, y: number, amount: number) {
+    const eid = GAS_SPECIES[sp].eid;
+    if (!PIXG[eid]) return this.gf.take(sp, x, y, amount);
+    let left = Math.round(amount * UNIT);
+    for (let dy = -1; dy <= 1 && left > 0; dy++) for (let dx = -1; dx <= 1 && left > 0; dx++) {
+      const nx = x + dx, ny = y + dy;
+      if (nx < 0 || ny < 0 || nx >= this.w || ny >= this.h) continue;
+      const j = ny * this.w + nx;
+      if (this.type[j] !== eid) continue;
+      const a = this.amt[j] || UNIT, n = Math.min(a, left);
+      left -= n; if (a - n <= 0) this.type[j] = 0; else this.amt[j] = a - n;
+    }
+    return (Math.round(amount * UNIT) - left) / UNIT;
+  }
+  /** Ein Schritt eines Gaspixels: Ausgleich mit gleichem Gas, Teilung in freie Zellen nur ab 2·AMIN, Rauch löst sich vereinzelt auf. true = Pixel entfernt */
+  pgStep(i: number, x: number, y: number, t: number) {
+    const { type, amt, w, h } = this;
+    let a = amt[i]; if (!a) a = amt[i] = UNIT;
+    if (t === ID.SMKE && a <= AMIN && rnd() < 0.012) { type[i] = 0; return true; }
+    const d = (rnd() * 8) | 0, dx = PGX[d], dy = PGY[d];
+    const nx = x + dx, ny = y + dy;
+    if ((!dx && !dy) || nx < 0 || ny < 0 || nx >= w || ny >= h) return false;
+    const j = ny * w + nx, tj = type[j];
+    if (tj === t) {
+      const b = amt[j] || UNIT, df = a - b;
+      if (df >= 2) { const m = Math.min(df >> 1, AMAX - b); if (m > 0) { amt[i] = a - m; amt[j] = b + m; } }
+    } else if (!tj && a >= 2 * AMIN && rnd() < 0.4 && !(this.ew[j] && !this.ewOpen[j])) {
+      const half = a >> 1;
+      this.place(j, t, this.temp[i]); amt[j] = half; amt[i] = a - half;
+      this.pvx[j] = this.pvx[i]; this.pvy[j] = this.pvy[i]; this.moved[j] = this.frame;
+    }
+    return false;
+  }
+  /** Altes Gasfeld (Spielstände) in Pixel umwandeln */
+  convertFieldGas() {
+    const gf = this.gf;
+    GAS_SPECIES.forEach((sp, k) => {
+      if (!PIXG[sp.eid]) return;
+      for (let c = 0; c < gf.gw * gf.gh; c++) {
+        const v = gf.conc[k][c];
+        if (v > 0.05) { gf.conc[k][c] = 0; this.pgAdd((c % gf.gw) * 2 + 1, (((c / gf.gw) | 0) * 2) + 1, k, v, gf.temp[c]); }
+      }
+    });
+    gf.rebuild();
   }
 
   /** Lokale Gaskonzentration (0..1) in der 5x5-Umgebung – verdünntes Gas wird durchsichtig */
@@ -2435,7 +2520,7 @@ export class Sim {
       info = (info ? info + ' · ' : '') + `${solid ? 'melting' : 'freezing'} ${Math.min(99, Math.round((100 * this.lat[i]) / need))}%`;
     }
     if (this.ew[i]) info = (info ? info + ' · ' : '') + (this.ewOpen[i] ? 'E-wall open' : 'E-wall closed');
-    if (this.gf.active) GAS_SPECIES.forEach((sp, k) => { const v = this.gf.at(k, x, y); if (v > 0.05) info += (info ? ' · ' : '') + `${E[sp.eid].name.toLowerCase()} ${v.toFixed(1)}`; });
+    if (this.gf.active) GAS_SPECIES.forEach((sp, k) => { const v = this.pgAt(k, x, y); if (v > 0.05) info += (info ? ' · ' : '') + `${E[sp.eid].name.toLowerCase()} ${v.toFixed(1)}`; });
     return { key, temp: t ? this.temp[i] : this.hv[c], pressure: this.sample(this.pres, x, y), density: this.dens(i), info };
   }
 }
