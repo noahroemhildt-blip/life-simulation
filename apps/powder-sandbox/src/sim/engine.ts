@@ -733,10 +733,10 @@ export class Sim {
       // aber ein starker Druckimpuls muss auch durch Gas oder Flüssigkeit nach oben wirken.
       // Das verhindert, dass unter Druck stehendes Material aus dem Blickfeld „einfriert“.
       const pressurePush = dir < 0 ? this.pvy[a] < -0.08 : this.pvy[a] > 0.08;
-      if (pressurePush && (!tb || sb === S_GAS || sb === S_LIQUID)) {
-        if (sb === S_LIQUID) return rnd() < 0.75;
-        return true;
-      }
+      if (pressurePush && (!tb || sb === S_GAS)) return true;
+      // Durch Flüssigkeit nur bei kräftigem Stoß und nur für einen ANDEREN Stoff: Flüssigkeit, die in die gleiche Flüssigkeit „drückt“,
+      // würde nur Pixel tauschen und echte Fließbewegung blockieren (Wasser wirkte dadurch zäh).
+      if (pressurePush && sb === S_LIQUID && this.type[a] !== tb && Math.abs(this.pvy[a]) > 0.6) return rnd() < 0.75;
       if (dir > 0 ? da <= db : da >= db) return false;
       // In Flüssigkeiten: Sink-/Steiggeschwindigkeit ∝ relativem Dichteunterschied
       if (sb === S_LIQUID) return rnd() < Math.min(1, 0.04 + Math.abs(da - db) / db * 2);
