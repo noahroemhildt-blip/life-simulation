@@ -1,3 +1,4 @@
+import { Rule } from '../sim/logic';
 import { useEffect, useRef, useState } from 'react';
 import { Sim, View } from '../sim/engine';
 import { downloadSnapshot, resetExportMemory } from '../sim/exportState';
@@ -13,6 +14,8 @@ const STEP_BUDGET_MS = 13;
 
 export interface Controls {
   selected: string;
+  /** Einstellung des ausgewählten Logik-Bauteils, gilt für neu gemalte Pixel */
+  logicRule?: Rule;
   size: number;
   paused: boolean;
   view: View;
@@ -103,7 +106,7 @@ export default function SimCanvas({ controls, onStatus, onSize, onNotice }: {
       const steps = Math.max(1, Math.abs(dx), Math.abs(dy));
       for (let s = 1; s <= steps; s++) {
         const px = Math.round(pointer.lx + (dx * s) / steps), py = Math.round(pointer.ly + (dy * s) / steps);
-        sim.paint(px, py, r, key, { dx, dy });
+        sim.paint(px, py, r, key, { dx, dy }, c.logicRule);
       }
       pointer.lx = pointer.x; pointer.ly = pointer.y;
     };

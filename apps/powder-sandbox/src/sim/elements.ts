@@ -1,5 +1,5 @@
 export type State = 'none' | 'powder' | 'liquid' | 'gas' | 'solid' | 'energy';
-export type Category = 'powder' | 'liquid' | 'gas' | 'solid' | 'explosive' | 'electronic' | 'nuclear' | 'tools' | 'life';
+export type Category = 'powder' | 'liquid' | 'gas' | 'solid' | 'explosive' | 'electronic' | 'logic' | 'nuclear' | 'tools' | 'life';
 
 /** Stoffdaten pro Aggregatzustand: Index 0 = fest, 1 = flüssig, 2 = gasförmig (Gas-Dichte bei 20 °C) */
 type Tri = [number?, number?, number?];
@@ -63,6 +63,7 @@ export const CATEGORIES: { id: Category; label: string }[] = [
   { id: 'life', label: 'Life' },
   { id: 'explosive', label: 'Explosive' },
   { id: 'electronic', label: 'Electronic' },
+  { id: 'logic', label: 'Logic' },
   { id: 'nuclear', label: 'Nuclear' },
   { id: 'tools', label: 'Tools' },
 ];
@@ -123,7 +124,7 @@ export const ELEMENTS: ElementDef[] = [
   // ── Elektronik
   { key: 'WIRE', name: 'Copper', desc: '8960 kg/m³ · λ 400 · melts at 1085 °C', cat: 'electronic', state: 'solid', color: [205, 120, 60], temp: 22, rho: [8960, 8020, 5], k: [400, 160, 0.03], melt: 1085, boil: 2562, conductor: true, hvap: 300, crit: 7350, absorber: 0.04 },
   { key: 'BTRY', name: 'Battery', desc: 'Constantly emits sparks into conductors', cat: 'electronic', state: 'solid', color: [80, 200, 120], temp: 22, rho: [3000, 2800, 3], k: [1, 0.8, 0.03], melt: 1300, boil: 2500 },
-  { key: 'SPRK', name: 'Spark', desc: 'Paint onto a conductor: switches its whole network on for a moment', cat: 'electronic', state: 'solid', color: [255, 255, 160], temp: 22, tool: true },
+  { key: 'SPRK', name: 'Power on', desc: 'Switches electronics on for a few steps · no heat, no ignition', cat: 'electronic', state: 'solid', color: [255, 255, 160], temp: 22, tool: true },
 
   // ── Neue Stoffe
   { key: 'GOLD', name: 'Gold', desc: '19300 kg/m³ · λ 318 · melts at 1064 °C, conducts electricity', cat: 'electronic', state: 'solid', color: [235, 190, 60], temp: 22, rho: [19300, 17310, 7], k: [318, 105, 0.03], melt: 1064, boil: 2856, conductor: true, hvap: 324, crit: 6977, absorber: 0.1 },
@@ -243,6 +244,10 @@ export const ELEMENTS: ElementDef[] = [
   { key: 'DIGE', name: 'Digestate', desc: 'Fermentation residue · nutrient-rich, almost black', cat: 'life', state: 'powder', color: [46, 38, 34], temp: 22, rho: [700, 1000, 1], k: [0.12, 0.2, 0.025], melt: 1200, boil: 1800, flammable: 0.06, burnTemp: 340 },
   { key: 'HYDL', name: 'Hydrolysate', desc: 'Stage 1 · bacteria break biomass down into sugars and fatty acids → acidified mash', cat: 'life', state: 'powder', color: [152, 176, 60], temp: 22, rho: [700, 1000, 1], k: [0.12, 0.2, 0.025], melt: 1200, boil: 1800, flammable: 0.2, burnTemp: 300 },
   { key: 'ACDS', name: 'Acidified mash', desc: 'Stage 2 · acid formation, releases a little CO₂ → fermenting substrate', cat: 'life', state: 'powder', color: [208, 188, 70], temp: 22, rho: [700, 1000, 1], k: [0.12, 0.2, 0.025], melt: 1200, boil: 1800, flammable: 0.15, burnTemp: 310 },
+  { key: 'IF', name: 'IF', desc: 'Configurable condition (temperature, pressure, voltage, touch …, with AND / OR) · sends a power signal when true · set it up in the panel below', cat: 'logic', state: 'solid', color: [130, 90, 210], temp: 22, rho: [2500, 2500, 1], k: [1.2, 1.2, 0.025], melt: 1500, boil: 3000 },
+  { key: 'TIMR', name: 'Timer', desc: 'Clock · sends a power signal on and off every N steps', cat: 'logic', state: 'solid', color: [60, 170, 210], temp: 22, rho: [2500, 2500, 1], k: [1.2, 1.2, 0.025], melt: 1500, boil: 3000 },
+  { key: 'DLAY', name: 'Delay', desc: 'Passes the input signal on N steps later', cat: 'logic', state: 'solid', color: [220, 130, 190], temp: 22, rho: [2500, 2500, 1], k: [1.2, 1.2, 0.025], melt: 1500, boil: 3000 },
+  { key: 'NOT', name: 'NOT', desc: 'Sends a power signal while its input is not powered', cat: 'logic', state: 'solid', color: [210, 80, 90], temp: 22, rho: [2500, 2500, 1], k: [1.2, 1.2, 0.025], melt: 1500, boil: 3000 },
   { key: 'FLAM', name: 'Flame gas', desc: 'Burning gas cloud (internal field species)', cat: 'gas', state: 'gas', color: [255, 150, 50], temp: 1000, rho: [1800, 1500, 1.2], k: [0.2, 0.15, 0.08], hidden: true },
 ];
 

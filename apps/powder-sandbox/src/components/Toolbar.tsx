@@ -2,6 +2,8 @@ import { Download, Mountain, Pause, Play, SkipForward, Trash2, Upload } from 'lu
 import { cn } from '@project/components/lib/utils';
 import { CATEGORIES, Category, ELEMENTS, COMMONNESS } from '../sim/elements';
 import { View } from '../sim/engine';
+import { LOGIC_KINDS, Rule } from '../sim/logic';
+import LogicPanel from './LogicPanel';
 
 const VIEWS: { id: View; label: string }[] = [
   { id: 'normal', label: 'N' },
@@ -12,6 +14,7 @@ const VIEWS: { id: View; label: string }[] = [
 interface Props {
   tab: Category; setTab: (c: Category) => void;
   selected: string; setSelected: (k: string) => void;
+  logicCfg: Record<string, Rule>; setLogicCfg: (kind: string, r: Rule) => void;
   size: number; setSize: (n: number) => void;
   paused: boolean; togglePause: () => void;
   step: () => void; clear: () => void; exportSave: () => void; importSave: () => void;
@@ -70,6 +73,9 @@ export default function Toolbar(p: Props) {
           </button>
         )}
       </div>
+      {(LOGIC_KINDS as string[]).includes(p.selected) && (
+        <LogicPanel kind={p.selected} rule={p.logicCfg[p.selected]} onChange={(r) => p.setLogicCfg(p.selected, r)} />
+      )}
     </div>
   );
 }

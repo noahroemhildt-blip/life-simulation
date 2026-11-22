@@ -3,11 +3,13 @@ import SimCanvas, { Controls, Status } from './components/SimCanvas';
 import Toolbar from './components/Toolbar';
 import { Category } from './sim/elements';
 import { View } from './sim/engine';
+import { LOGIC_KINDS, Rule, defaultRule } from './sim/logic';
 import { parseSnapshotFile, SaveError } from './sim/exportState';
 
 export default function App() {
   const [tab, setTab] = useState<Category>('powder');
   const [selected, setSelected] = useState('SAND');
+  const [logicCfg, setLogicCfg] = useState<Record<string, Rule>>(() => Object.fromEntries(LOGIC_KINDS.map((k) => [k, defaultRule(k)])));
   const [size, setSizeState] = useState(4);
   const [paused, setPaused] = useState(false);
   const [view, setView] = useState<View>('normal');
@@ -18,7 +20,7 @@ export default function App() {
   const controls = useRef<Controls>({ selected, size, paused, view, stepOnce: false, clear: false, exportReq: false, importSim: null, generate: null });
   const fileRef = useRef<HTMLInputElement>(null);
 
-  useEffect(() => { Object.assign(controls.current, { selected, size, paused, view }); }, [selected, size, paused, view]);
+  useEffect(() => { Object.assign(controls.current, { selected, size, paused, view, logicRule: logicCfg[selected] }); }, [selected, size, paused, view, logicCfg]);
 
   const setSize = useCallback((n: number) => setSizeState(Math.max(1, Math.min(30, n))), []);
   const bumpSize = useCallback((d: number) => setSizeState((s) => Math.max(1, Math.min(30, s + d))), []);
@@ -81,6 +83,7 @@ export default function App() {
       <input ref={fileRef} type="file" accept=".gz,.json,application/json,application/gzip" className="hidden" onChange={onFile} />
       <SimCanvas controls={controls} onStatus={setStatus} onSize={bumpSize} onNotice={showNotice} />
       <Toolbar tab={tab} setTab={setTab} selected={selected} setSelected={setSelected}
+        logicCfg={logicCfg} setLogicCfg={(k, r) => setLogicCfg((c) => ({ ...c, [k]: r }))}
         size={size} setSize={setSize} paused={paused} togglePause={() => setPaused((p) => !p)}
         step={step} clear={clear} exportSave={exportSave} importSave={importSave} view={view} setView={setView}
         seed={seed} setSeed={setSeed} generate={generate} />

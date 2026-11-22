@@ -1,5 +1,6 @@
 import { ELEMENTS as E, ID } from './elements';
 import { GasField, GAS_OF, GAS_SPECIES, GAS_FLAM } from './gasfield';
+import { Rule, defaultRule, MAX_RULES, Cond, isBool, describe } from './logic';
 import { COHESION, CV_REF, FUEL, GAS_CV_FLOOR, cpOf, fusionK, reposeOf, toppleParams } from './thermo';
 
 // Luftsimulation nach dem Vorbild von The Powder Toy (src/simulation/Air.cpp):
@@ -34,12 +35,17 @@ const FRZN = ID.FRZN, MELT = ID.MELT, VAPR = ID.VAPR, SPRK = ID.SPRK, PWDR = ID.
 const GENERIC = [FRZN, MELT, VAPR];
 const CLNE = ID.CLNE, PIPE = ID.PIPE, SWCH = ID.SWCH, PSCN = ID.PSCN, NSCN = ID.NSCN, INST = ID.INST, TSNS = ID.TSNS, PSNS = ID.PSNS, LSNS = ID.LSNS;
 const V_BAT = 100; // Batteriespannung
+/** Haltezeit: ein Leiter bleibt nach dem letzten Strom noch so viele Schritte an (verhindert Flackern des Signals) */
+const HOLD = 4;
 const LAMP = ID.LAMP, FAN = ID.FAN, LASR = ID.LASR, SOLR = ID.SOLR, TCPL = ID.TCPL, PELT = ID.PELT, EMAG = ID.EMAG, IRNP = ID.IRNP;
 /** Strom-Bauteile: Verbraucher (werden durch Funken eingeschaltet) und Erzeuger */
 const DEVICE = new Uint8Array(E.length);
 for (const k of [LAMP, FAN, LASR, SOLR, TCPL, PELT, EMAG]) DEVICE[k] = 1;
 const POWERED = new Uint8Array(E.length);
 for (const k of [LAMP, FAN, LASR, PELT, EMAG]) POWERED[k] = 1;
+/** Logik-Bauteile: lesen benachbarte Netze und speisen bei wahrer Bedingung eigene Signale ein */
+const LOGIC = new Uint8Array(E.length);
+for (const k of ['IF', 'TIMR', 'DLAY', 'NOT']) LOGIC[ID[k]] = 1;
 /** Spezifischer Widerstand relativ zu Silber (≈ ρ / 1,6·10⁻⁸ Ω·m) */
 const RES_KEY: Record<string, number> = {
   SLVR: 1, WIRE: 1.06, GOLD: 1.5, ALUM: 1.7, MGNS: 2.8, SODM: 3, ZINC: 3.7, TUNG: 3.4, CADM: 4.6, LITH: 5.8, METL: 6.1, TIN: 7, BRNZ: 9,
@@ -222,7 +228,7 @@ export class Sim {
   pipeLanes: Int32Array = new Int32Array(64).fill(-1); pipeDx = 1; pipeDy = 0;
   ewStamp: Int32Array = new Int32Array(0); ewStack: number[] = [];
   /** Stromnetz: pwr = Bauteil/Leiter führt gerade Strom (Zustand entsteht jeden Schritt neu → ohne Quelle sofort aus) */
-  pwr: Uint8Array = new Uint8Array(0); pwrList: number[] = []; netStamp: Int32Array = new Int32Array(0); netStack: number[] = [];
+  pwr: Uint8Array = new Uint8Array(0); drv: Int32Array = new Int32Array(0); lreg: Uint32Array = new Uint32Array(0); rules: Rule[] = [defaultRule('IF')]; ruleIdx = new Map<string, number>(); pwrList: number[] = []; netStamp: Int32Array = new Int32Array(0); netStack: number[] = [];
   /** Gas als Konzentrationsfeld (Rauch, CO₂) */
   gf: GasField;
 
@@ -234,7 +240,7 @@ export class Sim {
     this.pvx = new Float32Array(n); this.pvy = new Float32Array(n);
     this.lat = new Float32Array(n); this.wet = new Uint8Array(n);
     this.volt = new Float32Array(n); this.thr = new Float32Array(n); this.pc = new Uint8Array(n); this.pcc = new Uint8Array(n); this.pct = new Float32Array(n);
-    this.pnext = new Int32Array(n).fill(-1); this.pprev = new Uint8Array(n); this.ew = new Uint8Array(n); this.ewOpen = new Int16Array(n); this.ewStamp = new Int32Array(n); this.pwr = new Uint8Array(n); this.netStamp = new Int32Array(n);
+    this.pnext = new Int32Array(n).fill(-1); this.pprev = new Uint8Array(n); this.ew = new Uint8Array(n); this.ewOpen = new Int16Array(n); this.ewStamp = new Int32Array(n); this.pwr = new Uint8Array(n); this.drv = new Int32Array(n); this.lreg = new Uint32Array(n); this.netStamp = new Int32Array(n);
     this.cw = Math.ceil(w / CELL); this.ch = Math.ceil(h / CELL);
     const cn = this.cw * this.ch;
     this.pres = new Float32Array(cn); this.vx = new Float32Array(cn); this.vy = new Float32Array(cn);
@@ -257,7 +263,7 @@ export class Sim {
     this.lat.fill(0); this.wet.fill(0);
     this.type.fill(0); this.life.fill(0); this.temp.fill(AMBIENT); this.pvx.fill(0); this.pvy.fill(0);
     this.en = 0; this.pres.fill(0); this.vx.fill(0); this.vy.fill(0); this.hv.fill(AMBIENT); this.block.fill(0); this.glow.fill(0);
-    this.pc.fill(0); this.pnext.fill(-1); this.pprev.fill(0); this.ew.fill(0); this.ewOpen.fill(0); this.ewList = []; this.pwr.fill(0); this.pwrList.length = 0;
+    this.pc.fill(0); this.pnext.fill(-1); this.pprev.fill(0); this.ew.fill(0); this.ewOpen.fill(0); this.ewList = []; this.pwr.fill(0); this.drv.fill(0); this.lreg.fill(0); this.pwrList.length = 0;
     this.ccnt.fill(0); this.wakeAll(); this.gf.clear();
   }
 
@@ -1580,8 +1586,6 @@ export class Sim {
     if (x < this.w - 1 && E[this.sub(j + 1)].conductor) nb++;
     if (y > 0 && E[this.sub(j - this.w)].conductor) nb++;
     if (y < this.h - 1 && E[this.sub(j + this.w)].conductor) nb++;
-    const I = v / V_BAT;
-    this.temp[j] += 0.5 * RES[sid] * I * I * (4 / (1 + nb)) + (E[sid].heater ?? 0) * 0.3;
     this.moved[j] = this.frame;
   }
 
@@ -1604,7 +1608,6 @@ export class Sim {
       if (tj === INST) { if (src !== NSCN) this.life[j] = 10; continue; }
       if (POWERED[tj]) { this.ewOpenBlock(j, this.frame * 2, v); continue; }
       if (DEVICE[tj]) continue;
-      if ((tj === ID.WATR || tj === ID.SLTW) && rnd() < 0.25) { this.electrolyse(j, nx, ny, tj); continue; }
       if (src === NSCN && tj === PSCN) continue; // Diode: kein Rückfluss N → P
       const ej = E[tj];
       if (tj === ID.NEON) { this.life[j] = 12; continue; }
@@ -1612,7 +1615,7 @@ export class Sim {
       if (semi && this.life[j] === 0) {
         const nv = v - RES[tj] * 0.05; // Spannungsabfall je Pixel nach Materialwiderstand
         if (nv > 1) this.sparkAt(j, nv);
-      } else if (E[this.sub(j)].flammable) this.ignite(j, nx, ny);
+      }
     }
   }
 
@@ -1796,54 +1799,150 @@ export class Sim {
     }
   }
 
+  /** Regeltabelle: gibt die Nummer einer Regel zurück (gleiche Regeln teilen sich einen Eintrag) */
+  ruleId(r: Rule): number {
+    const k = JSON.stringify(r), got = this.ruleIdx.get(k);
+    if (got !== undefined) return got;
+    if (this.rules.length >= MAX_RULES) return this.rules.length - 1;
+    this.rules.push(r); this.ruleIdx.set(k, this.rules.length - 1);
+    return this.rules.length - 1;
+  }
+  setRules(rs: Rule[]) { this.rules = rs.length ? rs.slice(0, MAX_RULES) : [defaultRule('IF')]; this.ruleIdx = new Map(this.rules.map((r, i) => [JSON.stringify(r), i])); }
+
+  /** Eingang eines Logik-Bauteils: Nachbarleiter, die unter Strom stehen und NICHT von diesem Bauteil selbst gespeist werden */
+  logicInput(i: number, x: number, y: number) {
+    let on = false, v = 0;
+    for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) {
+      const nx = x + dx, ny = y + dy;
+      if ((!dx && !dy) || nx < 0 || ny < 0 || nx >= this.w || ny >= this.h) continue;
+      const j = ny * this.w + nx;
+      if (this.pwr[j] > 0 && this.drv[j] !== i + 1 && !LOGIC[this.type[j]]) { on = true; if (this.volt[j] > v) v = this.volt[j]; }
+    }
+    return { on, v };
+  }
+
+  logicCond(c: Cond, i: number, x: number, y: number, inp: { on: boolean; v: number }): boolean {
+    if (isBool(c.src)) {
+      let state = false;
+      if (c.src === 'powered') state = inp.on;
+      else { // touch
+        const want = ID[c.key ?? ''];
+        for (let dy = -1; dy <= 1 && !state; dy++) for (let dx = -1; dx <= 1; dx++) {
+          const nx = x + dx, ny = y + dy;
+          if ((!dx && !dy) || nx < 0 || ny < 0 || nx >= this.w || ny >= this.h) continue;
+          const j = ny * this.w + nx, tj = this.type[j];
+          if (tj && (tj === want || this.sub(j) === want)) { state = true; break; }
+        }
+      }
+      return c.op === '!=' ? state !== c.val : state === c.val;
+    }
+    let num = 0;
+    const cell = this.cell(x, y);
+    switch (c.src) {
+      case 'temp': num = this.temp[i]; break;
+      case 'pressure': num = this.pres[cell]; break;
+      case 'volt': num = inp.v; break;
+      case 'airspeed': num = Math.hypot(this.vx[cell], this.vy[cell]); break;
+      case 'neighbors':
+        for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) {
+          const nx = x + dx, ny = y + dy;
+          if ((!dx && !dy) || nx < 0 || ny < 0 || nx >= this.w || ny >= this.h) continue;
+          if (this.type[ny * this.w + nx]) num++;
+        }
+        break;
+      case 'wet':
+        for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) {
+          const nx = x + dx, ny = y + dy;
+          if ((!dx && !dy) || nx < 0 || ny < 0 || nx >= this.w || ny >= this.h) continue;
+          const wv = (this.wet[ny * this.w + nx] / 255) * 100; if (wv > num) num = wv;
+        }
+        break;
+    }
+    const v = c.val as number;
+    switch (c.op) { case '>': return num > v; case '<': return num < v; case '>=': return num >= v; case '<=': return num <= v; case '=': return Math.abs(num - v) < 0.5; default: return Math.abs(num - v) >= 0.5; }
+  }
+
+  /** Ein Logik-Bauteil auswerten: true = es sendet gerade ein Signal */
+  logicEval(i: number): boolean {
+    const x = i % this.w, y = (i / this.w) | 0, r = this.rules[this.ctype[i]] ?? this.rules[0];
+    const inp = this.logicInput(i, x, y);
+    switch (r.kind) {
+      case 'NOT': return !inp.on;
+      case 'DLAY': { const reg = (((this.lreg[i] << 1) | (inp.on ? 1 : 0)) >>> 0); this.lreg[i] = reg; return ((reg >>> (r.n - 1)) & 1) === 1; }
+      case 'TIMR': { const t = (this.thr[i] + 1) % (2 * r.n); this.thr[i] = t; return t < r.n; }
+      default: {
+        let res = this.logicCond(r.a, i, x, y, inp);
+        if (r.join && r.b) res = r.join === 'and' ? res && this.logicCond(r.b, i, x, y, inp) : res || this.logicCond(r.b, i, x, y, inp);
+        return res;
+      }
+    }
+  }
+
   /** Stromnetz: Jeder zusammenhängende Verbund (8er-Nachbarschaft) aus Leitern, Verbrauchern, E-Wänden und geschlossenen Schaltern ist entweder AN oder AUS.
-   *  AN, sobald er eine Quelle berührt (Batterie oder ein Funke von Sensor/Solarzelle/Spark-Werkzeug). Der Zustand gilt sofort im ganzen Verbund,
-   *  ohne Quelle ist er im nächsten Schritt wieder aus – keine laufenden Funken, keine Verzögerung. */
+   *  Quellen: Batterie, „Power on“-Funke, wahre Logik-Bauteile (jede mit eigener Spannung; die höchste Spannung gewinnt). Der Zustand gilt sofort im ganzen
+   *  Verbund und bleibt nach dem letzten Strom noch HOLD Schritte bestehen (kein Flackern). Funken schalten nur ein: sie heizen und zünden nichts. */
   netStep() {
-    const { type, pwr, pwrList, w, h, ew, life, ctype } = this;
-    // Zustand des letzten Schritts löschen: wer keinen Strom mehr bekommt, ist sofort aus (E-Wand zu, Verbraucher aus)
-    for (let k = 0; k < pwrList.length; k++) { const q = pwrList[k]; pwr[q] = 0; if (ew[q]) this.ewOpen[q] = 0; else if (POWERED[type[q]]) life[q] = 0; }
-    pwrList.length = 0;
+    const { type, pwr, pwrList, w, h, ew, life, ctype, drv, volt } = this;
+    // 1) Haltezeit herunterzählen: wer keinen Strom mehr bekommt, geht erst nach HOLD Schritten aus
+    let m = 0;
+    for (let k = 0; k < pwrList.length; k++) {
+      const q = pwrList[k];
+      if (pwr[q] > 1) { pwr[q]--; pwrList[m++] = q; if (ew[q]) this.ewOpen[q] = 2; else if (POWERED[type[q]]) life[q] = 2; }
+      else { pwr[q] = 0; drv[q] = 0; if (ew[q]) this.ewOpen[q] = 0; else if (POWERED[type[q]]) life[q] = 0; }
+    }
+    pwrList.length = m;
     const stamp = this.frame, ns = this.netStamp, st = this.netStack;
     st.length = 0;
     const isNode = (j: number) => { const t = type[j]; return ew[j] === 1 || (t !== 0 && (t === SPRK || E[t].conductor || POWERED[t] || (t === SWCH && ctype[j] === 1))); };
-    // Quellen suchen
+    // 2) Quellen sammeln
+    const sIdx: number[] = [], sV: number[] = [], sKind: number[] = []; // Art: 0 Batterie/Logik, 1 Funke
     const n = w * h;
     for (let i = 0; i < n; i++) {
       const t = type[i];
-      if (t !== ID.BTRY && t !== SPRK) continue;
-      const x = i % w, y = (i / w) | 0;
-      if (t === SPRK && ns[i] !== stamp) { ns[i] = stamp; st.push(i); }
+      if (t === 0) continue;
+      if (t === ID.BTRY) { sIdx.push(i); sV.push(V_BAT); sKind.push(0); }
+      else if (t === SPRK) { sIdx.push(i); sV.push(volt[i]); sKind.push(1); }
+      else if (LOGIC[t]) {
+        const on = this.logicEval(i);
+        life[i] = on ? 1 : 0;
+        if (on) { sIdx.push(i); sV.push((this.rules[ctype[i]] ?? this.rules[0]).out); sKind.push(0); }
+      }
+    }
+    if (!sIdx.length) return;
+    const order = sIdx.map((_, k) => k).sort((a, b) => sV[b] - sV[a]); // höchste Spannung zuerst
+    for (const k of order) {
+      const si = sIdx[k], v = sV[k], fromSpark = sKind[k] === 1, x0 = si % w, y0 = (si / w) | 0;
+      if (fromSpark && ns[si] !== stamp) { ns[si] = stamp; st.push(si); }
       for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) {
-        const nx = x + dx, ny = y + dy;
+        const nx = x0 + dx, ny = y0 + dy;
         if ((!dx && !dy) || nx < 0 || ny < 0 || nx >= w || ny >= h) continue;
         const j = ny * w + nx;
         if (ns[j] !== stamp && isNode(j)) { ns[j] = stamp; st.push(j); }
       }
-    }
-    if (!st.length) return;
-    while (st.length) {
-      const i = st.pop()!;
-      pwr[i] = 1; pwrList.push(i);
-      const t = type[i], x = i % w, y = (i / w) | 0;
-      let nb = 0;
-      for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) {
-        const nx = x + dx, ny = y + dy;
-        if ((!dx && !dy) || nx < 0 || ny < 0 || nx >= w || ny >= h) continue;
-        const j = ny * w + nx, tj = type[j];
-        if (isNode(j)) { nb++; if (ns[j] !== stamp) { ns[j] = stamp; st.push(j); } continue; }
-        if (!tj) continue;
-        // Berührung mit nicht leitenden Nachbarn
-        if (tj === INST) { life[j] = 10; continue; }
-        if (tj === ID.NEON) { life[j] = 12; continue; }
-        if ((tj === ID.WATR || tj === ID.SLTW) && rnd() < 0.02) { this.electrolyse(j, nx, ny, tj); continue; }
-        const ej = E[tj];
-        if (ej.semiconductor !== undefined && this.temp[j] > ej.semiconductor || tj === ID.PSCN || tj === ID.NSCN) { if (life[j] === 0 && t !== SPRK) this.sparkAt(j, V_BAT); continue; }
-        if (ej.flammable && rnd() < 0.02) this.ignite(j, nx, ny);
+      while (st.length) {
+        const i = st.pop()!;
+        if (!pwr[i]) pwrList.push(i);
+        pwr[i] = HOLD; volt[i] = v; drv[i] = si + 1;
+        const t = type[i], x = i % w, y = (i / w) | 0;
+        let nb = 0;
+        for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) {
+          const nx = x + dx, ny = y + dy;
+          if ((!dx && !dy) || nx < 0 || ny < 0 || nx >= w || ny >= h) continue;
+          const j = ny * w + nx, tj = type[j];
+          if (isNode(j)) { nb++; if (ns[j] !== stamp) { ns[j] = stamp; st.push(j); } continue; }
+          if (!tj) continue;
+          if (tj === INST) { life[j] = 10; continue; }
+          if (tj === ID.NEON) { life[j] = 12; continue; }
+          if (fromSpark) continue; // Funken schalten nur Elektronik ein
+          if ((tj === ID.WATR || tj === ID.SLTW) && rnd() < 0.02) { this.electrolyse(j, nx, ny, tj); continue; }
+          const ej = E[tj];
+          if (ej.semiconductor !== undefined && this.temp[j] > ej.semiconductor || tj === ID.PSCN || tj === ID.NSCN) { if (life[j] === 0 && t !== SPRK) this.sparkAt(j, V_BAT); continue; }
+          if (ej.flammable && rnd() < 0.02) this.ignite(j, nx, ny);
+        }
+        if (ew[i]) { this.ewOpen[i] = 2; continue; }
+        if (POWERED[t]) { life[i] = 2; continue; }
+        if (!fromSpark && t !== SPRK && E[t].conductor) this.temp[i] += 0.08 * RES[t] * (8 / (1 + nb)) + (E[t].heater ?? 0) * 0.07; // Joule-Wärme, dünne Leiter heizen stärker
       }
-      if (ew[i]) { this.ewOpen[i] = 2; continue; }
-      if (POWERED[t]) { life[i] = 2; this.volt[i] = V_BAT; continue; }
-      if (t !== SPRK && E[t].conductor) this.temp[i] += 0.08 * RES[t] * (8 / (1 + nb)) + (E[t].heater ?? 0) * 0.07; // Joule-Wärme, dünne Leiter heizen stärker
     }
   }
 
@@ -1974,7 +2073,7 @@ export class Sim {
     }
   }
 
-  paint(cx: number, cy: number, r: number, key: string, wind?: { dx: number; dy: number }) {
+  paint(cx: number, cy: number, r: number, key: string, wind?: { dx: number; dy: number }, rule?: Rule) {
     const t = ID[key];
     this.wakeRect(cx - r - 1, cy - r - 1, cx + r + 1, cy + r + 1);
     if (key === 'PIPE') { this.paintPipe(cx, cy, r, wind); return; }
@@ -1994,12 +2093,12 @@ export class Sim {
         case 'HEAT': if (cur === TSNS || cur === PSNS) this.thr[i] += cur === TSNS ? 2 : 0.05; else if (cur && cur !== ID.WALL) this.temp[i] = Math.min(9000, this.temp[i] + 25); else if (!cur) this.hv[this.cell(x, y)] += 2; break;
         case 'COOL': if (cur === TSNS || cur === PSNS) this.thr[i] -= cur === TSNS ? 2 : 0.05; else if (cur && cur !== ID.WALL) this.temp[i] = Math.max(-273, this.temp[i] - 25); else if (!cur) this.hv[this.cell(x, y)] -= 2; break;
         case 'WIND': if (wind) { const f = 1 - Math.sqrt(dx * dx + dy * dy) / (r + 1); const c = this.cell(x, y); const k = 0.04 * f / (CELL * CELL) * 4; this.vx[c] = Math.max(-MAX_P, Math.min(MAX_P, this.vx[c] + wind.dx * k)); this.vy[c] = Math.max(-MAX_P, Math.min(MAX_P, this.vy[c] + wind.dy * k)); this.pres[c] += (Math.abs(wind.dx) + Math.abs(wind.dy)) * k * 0.05; } break;
-        case 'SPRK': if (this.ew[i]) this.ewOpenBlock(i, this.frame * 2 + 1); if (cur === CLNE) this.life[i] = 30; else if (cur && E[cur].conductor && this.life[i] === 0) this.sparkAt(i, V_BAT); break;
+        case 'SPRK': if (this.ew[i]) this.ewOpenBlock(i, this.frame * 2 + 1); if (cur === CLNE) this.life[i] = 30; else if (cur && E[cur].conductor && this.life[i] === 0) this.sparkAt(i, V_BAT); else if (POWERED[cur]) this.ewOpenBlock(i, this.frame * 2 + 1); break;
         default:
           if (GAS_OF[t] >= 0) {
             // Gas wird weich ins Feld gemalt (kein Zufall, Dichte fällt zum Rand ab): in vorhandenes Gas gemalt verdichtet es sich
             if (!cur && !(this.ew[i] && !this.ewOpen[i])) this.gf.add(x, y, GAS_OF[t], 0.25 + 1.2 * Math.pow(Math.max(0, 1 - Math.hypot(dx, dy) / (r + 1)), 0.8), E[t].temp);
-          } else if (!cur && (r < 2 || rnd() < 0.6 || STATE[t] === S_SOLID)) { this.place(i, t); if (t === FAN || t === LASR) { this.pvx[i] = this.devDx; this.pvy[i] = this.devDy; } }
+          } else if (!cur && (r < 2 || rnd() < 0.6 || STATE[t] === S_SOLID)) { this.place(i, t); if (t === FAN || t === LASR) { this.pvx[i] = this.devDx; this.pvy[i] = this.devDy; } if (LOGIC[t]) this.ctype[i] = this.ruleId(rule ?? defaultRule(E[t].key as any)); }
       }
     }
   }
@@ -2144,7 +2243,7 @@ export class Sim {
           out32[i] = 0xff000000 | (q8(b) << 16) | (q8(g) << 8) | q8(r);
           continue;
         }
-        if (FASTCOL[t] && temp[i] <= 450 && !(wet[i] && STATE[t] === S_POWDER) && !(LIFECOL[t] && life[i] > 0)) {
+        if (FASTCOL[t] && temp[i] <= 450 && !(wet[i] && STATE[t] === S_POWDER) && !(LIFECOL[t] && life[i] > 0) && !this.pwr[i]) {
           const sh = shade[i], p = VTAB[t * 256 + sh] || vfill(t, sh);
           if (!glowD[gci]) { out32[i] = p; continue; }
           this.glowAt(x, y, gc);
@@ -2165,14 +2264,15 @@ export class Sim {
         if (t === ID.FIRE) {
           const bb = blackbody(temp[i]);
           cr = bb[0]; cg = bb[1] + v * 15; cb = bb[2];
-        } else if (t === SPRK) { cr = cr * 0.6 + 255 * 0.4 + 12; cg = cg * 0.6 + 215 * 0.4 + 8; cb = cb * 0.6 + 120 * 0.4; } // Funke = Leiter unter Strom: gleiches leichtes Warmleuchten wie das Netz, kein gelber Fremdkörper mehr
+        } else if (t === SPRK) { cr = cr * 0.3 + 255 * 0.7; cg = cg * 0.3 + 225 * 0.7; cb = cb * 0.3 + 140 * 0.7; } // Funke = Leiter unter Strom: gleiches leichtes Warmleuchten wie das Netz, kein gelber Fremdkörper mehr
         else if (st === S_ENERGY) { cr = base[0]; cg = base[1]; cb = base[2]; }
         else if (t === ID.NEON && life[i] > 0) { cr = 255; cg = 80; cb = 60; }
-        else if (this.pwr[i] && E[t].conductor) { cr = cr * 0.6 + 255 * 0.4 + 12; cg = cg * 0.6 + 215 * 0.4 + 8; cb = cb * 0.6 + 120 * 0.4; } // jeder stromführende Leiter verschiebt seine Farbe leicht ins Warme
+        else if (this.pwr[i] && E[t].conductor) { cr = cr * 0.3 + 255 * 0.7; cg = cg * 0.3 + 225 * 0.7; cb = cb * 0.3 + 140 * 0.7; } // jeder stromführende Leiter verschiebt seine Farbe leicht ins Warme
         else if (t === SWCH && this.ctype[i] === 1) { cr = 150; cg = 230; cb = 90; }
         else if (t === PIPE && this.pc[i]) { const pt = this.pc[i], g2 = pt === FRZN || pt === MELT || pt === VAPR || pt === PWDR || pt === DSTG; const pcol = variant(g2 ? this.pcc[i] : pt, shade[i]); cr = pcol[0] * 0.8 + 15; cg = pcol[1] * 0.8 + 15; cb = pcol[2] * 0.8 + 15; }
         else if (t === CLNE && this.ctype[i]) { const cc = E[this.ctype[i]].color; cr = cr * 0.75 + cc[0] * 0.25; cg = cg * 0.75 + cc[1] * 0.25; cb = cb * 0.75 + cc[2] * 0.25; }
         else if ((t === TSNS || t === PSNS || t === LSNS) && life[i] > 0) { cr += 50; cg += 50; cb += 30; }
+        else if (LOGIC[t] && life[i] > 0) { cr = cr * 0.35 + 255 * 0.65; cg = cg * 0.35 + 255 * 0.65; cb = cb * 0.35 + 220 * 0.65; }
         else if (t === LAMP && life[i] > 0) { cr = 255; cg = 240; cb = 200; }
         else if (POWERED[t] && life[i] > 0) { cr += 45; cg += 45; cb += 45; }
         if (this.wet[i] && st === S_POWDER) { const k = 1 - 0.42 * (this.wet[i] / 255); cr *= k; cg *= k; cb *= k; } // nasses Pulver ist dunkler
@@ -2250,6 +2350,7 @@ export class Sim {
       this.pres[a] = o.pres[b]; this.vx[a] = o.vx[b]; this.vy[a] = o.vy[b]; this.hv[a] = o.hv[b];
     }
     for (let k = 0; k < o.en; k++) if (o.ex[k] < this.w && o.ey[k] < this.h) this.spawnE(o.et[k], o.ex[k] | 0, o.ey[k] | 0, o.evx[k], o.evy[k]);
+    this.setRules(o.rules);
     this.gf.copyFrom(o.gf);
     this.wakeAll();
   }
@@ -2280,6 +2381,7 @@ export class Sim {
     else if (t === TSNS) info = `Threshold ${this.thr[i].toFixed(0)} °C`;
     else if (t === PSNS) info = `Threshold ${this.thr[i].toFixed(2)} bar`;
     else if (POWERED[t]) info = this.life[i] > 0 ? `powered ${this.volt[i].toFixed(0)} V` : 'off';
+    else if (LOGIC[t]) info = `${describe(this.rules[this.ctype[i]] ?? this.rules[0])} · ${this.life[i] > 0 ? 'ON' : 'off'}`;
     else if (t === SWCH) info = this.ctype[i] ? 'on' : 'off';
     else if (t === CLNE) info = this.ctype[i] ? `clones ${E[this.ctype[i]].name}` : 'empty';
     else if (t === PIPE && this.pc[i]) info = `contains ${E[this.pc[i]].name}`;
@@ -2375,7 +2477,7 @@ function pattern(key: string, x: number, y: number): number {
 /** Schnellpfad-Farbtabelle: Feststoffe, Pulver und Flüssigkeiten ohne Sonderfarbe lesen ihre Farbe als fertig gepackten 32-Bit-Wert (0xAABBGGRR) */
 const FASTCOL = new Uint8Array(E.length), LIFECOL = new Uint8Array(E.length);
 {
-  const special = new Set<number>([ID.FIRE, SPRK, FRZN, MELT, VAPR, PWDR, DSTG, ID.LAVA, ID.SWCH, ID.PIPE, ID.CLNE]);
+  const special = new Set<number>([ID['IF'], ID.TIMR, ID.DLAY, ID['NOT'], ID.FIRE, SPRK, FRZN, MELT, VAPR, PWDR, DSTG, ID.LAVA, ID.SWCH, ID.PIPE, ID.CLNE]);
   E.forEach((e, k) => {
     const st = STATE[k];
     FASTCOL[k] = (st === S_SOLID || st === S_POWDER || st === S_LIQUID) && !special.has(k) ? 1 : 0;

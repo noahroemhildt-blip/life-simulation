@@ -1,3 +1,4 @@
+import { Rule, sanitizeRule } from './logic';
 import { ELEMENTS } from './elements';
 import { GAS_SPECIES } from './gasfield';
 import { CELL, Sim } from './engine';
@@ -62,6 +63,8 @@ export function buildSnapshot(sim: Sim) {
     },
     /** Element id (index) -> key, so type/ctype ids stay readable */
     elements: ELEMENTS.map((e) => e.key),
+    /** Regeltabelle der Logik-Bauteile (ctype eines Logik-Pixels = Index) */
+    logicRules: sim.rules,
     /** Per pixel, row-major (index = y * width + x) */
     pixels: {
       type: f('uint8', sim.type), ctype: f('uint8', sim.ctype), shade: f('uint8', sim.shade),
@@ -232,6 +235,7 @@ export function loadSnapshot(snap: unknown): { sim: Sim; skipped: number } {
   sim.volt.set(decode(px.volt, 'float32', n, 'pixels.volt'));
   sim.thr.set(decode(px.thr, 'float32', n, 'pixels.thr'));
   sim.pct.set(decode(px.pct, 'float32', n, 'pixels.pct'));
+  if (Array.isArray(s.logicRules)) { const keys = new Set(ELEMENTS.map((e) => e.key)); sim.setRules(s.logicRules.map((r: unknown) => sanitizeRule(r, keys)).filter((r: Rule | null): r is Rule => !!r)); }
   sim.pprev.set(decode(px.pprev, 'uint8', n, 'pixels.pprev'));
   sim.ew.set(decode(px.ew, 'uint8', n, 'pixels.ew'));
   sim.ewOpen.set(decode(px.ewOpen, 'int16', n, 'pixels.ewOpen'));
