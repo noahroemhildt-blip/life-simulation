@@ -32,7 +32,10 @@ const UNIT = 16, AMAX = 48, AMIN = 2;
 const PGX = [1, -1, 0, 0, 1, 1, -1, -1], PGY = [0, 0, 1, -1, 1, -1, 1, -1];
 const S_NONE = 0, S_POWDER = 1, S_LIQUID = 2, S_GAS = 3, S_SOLID = 4, S_ENERGY = 5;
 const STATE = E.map((e) => ({ none: S_NONE, powder: S_POWDER, liquid: S_LIQUID, gas: S_GAS, solid: S_SOLID, energy: S_ENERGY })[e.state]);
-const PIXG = new Uint8Array(E.length); for (const k of ['SMKE', 'CO2', 'GAS', 'OXYG', 'HYDR']) PIXG[ID[k]] = 1;
+const PIXG = new Uint8Array(E.length); for (const k of ['SMKE', 'CO2', 'GAS', 'OXYG', 'HYDR', 'NITG', 'HELI', 'AMMO', 'CHLR', 'NEON', 'PROP', 'BUTN', 'ARGN']) PIXG[ID[k]] = 1;
+/** Zündgrenzen (Volumenanteil Brenngas in Luft, untere/obere): außerhalb zündet das Gemisch nicht (zu mager bzw. zu fett). Ein Pixel mit CFULL Portionen = 100 % reines Gas. */
+const CFULL = 32;
+const FLAM_LIM: Record<string, [number, number]> = { GAS: [0.05, 0.15], HYDR: [0.04, 0.75], PROP: [0.021, 0.095], BUTN: [0.018, 0.084], AMMO: [0.15, 0.28] };
 const PH = E.map((e) => (e.state === 'gas' ? 2 : e.state === 'liquid' ? 1 : 0));
 const SUBID = E.map((e) => ID[e.sub ?? e.key]);
 const FRZN = ID.FRZN, MELT = ID.MELT, VAPR = ID.VAPR, SPRK = ID.SPRK, PWDR = ID.PWDR, DSTG = ID.DSTG;
@@ -682,6 +685,10 @@ export class Sim {
     const S = E[this.sub(i)];
     if (t === ID.THRM) { this.setPhase(i, ID.METL, 1, 2700); return; }
     if (STATE[t] === S_GAS && S.flammable) {
+      if (PIXG[t]) { // Zündgrenzen: nur ein Gemisch zwischen unterer und oberer Grenze zündet
+        const lim = FLAM_LIM[S.key] ?? [0.03, 0.5], f = Math.max(this.pgFrac(x, y, t), (this.amt[i] || UNIT) / CFULL); // Umgebung bzw. das Pixel selbst (Wolkenrand)
+        if (f < lim[0] || f > lim[1]) return;
+      }
       // Brennendes Gas: Flamme + heißes Reaktionsgas (CO₂ bzw. Wasserdampf); die Expansion erzeugt einen Druckpuls und erwärmt die Luft
       const old = this.temp[i];
       const q = Math.min(3, (this.amt[i] || UNIT) / UNIT); // Menge im Pixel: mehr Gas = stärkerer Druckpuls, mehr Wärme, mehr Reaktionsprodukt
@@ -1268,7 +1275,7 @@ export class Sim {
 
     if (st === S_POWDER && COH[this.sub(i)] > 0) this.wetStep(i, n);
 
-    if (this.phaseChange(i, t)) return;
+    if ((!PIXG[t] || (this.amt[i] || UNIT) >= UNIT || rnd() < (this.amt[i] || UNIT) / UNIT) && this.phaseChange(i, t)) return; // dünnes Gas kondensiert seltener (Menge ≙ Anteil eines Flüssigkeitspixels)
 
     const pr = st === S_SOLID ? this.load(x, y) : Math.abs(this.pres[c]);
     if (pr > MIN_STRENGTH) { // kleinste Materialfestigkeit überhaupt: darunter kann nichts brechen → strength() gar nicht erst berechnen
@@ -2428,6 +2435,17 @@ export class Sim {
       else if (type[j] === eid) { const cur = amt[j] || UNIT, n = Math.min(left, AMAX - cur); if (n > 0) { amt[j] = cur + n; this.temp[j] += (T - this.temp[j]) * n / (cur + n); left -= n; this.chg[this.chk(j)] = 1; } }
     }
   }
+  /** Volumenanteil des Gases t in der 3×3-Umgebung (Luft füllt den Rest) */
+  pgFrac(x: number, y: number, t: number) {
+    let n = 0;
+    for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) {
+      const nx = x + dx, ny = y + dy;
+      if (nx < 0 || ny < 0 || nx >= this.w || ny >= this.h) continue;
+      const j = ny * this.w + nx;
+      if (this.type[j] === t) n += this.amt[j] || UNIT;
+    }
+    return n / (9 * CFULL);
+  }
   /** Menge eines Gases (alte Feldeinheiten) in der 3×3-Umgebung */
   pgAt(sp: number, x: number, y: number) {
     const eid = GAS_SPECIES[sp].eid;
@@ -2523,6 +2541,7 @@ export class Sim {
       info = (info ? info + ' · ' : '') + `${solid ? 'melting' : 'freezing'} ${Math.min(99, Math.round((100 * this.lat[i]) / need))}%`;
     }
     if (this.ew[i]) info = (info ? info + ' · ' : '') + (this.ewOpen[i] ? 'E-wall open' : 'E-wall closed');
+    if (PIXG[this.type[i]]) info = (info ? info + ' · ' : '') + `${this.amt[i] || UNIT} Portionen · ${(Math.max(this.pgFrac(x, y, this.type[i]), (this.amt[i] || UNIT) / CFULL) * 100).toFixed(0)} % Gas`;
     if (this.gf.active) GAS_SPECIES.forEach((sp, k) => { const v = this.pgAt(k, x, y); if (v > 0.05) info += (info ? ' · ' : '') + `${E[sp.eid].name.toLowerCase()} ${v.toFixed(1)}`; });
     return { key, temp: t ? this.temp[i] : this.hv[c], pressure: this.sample(this.pres, x, y), density: this.dens(i), info };
   }
