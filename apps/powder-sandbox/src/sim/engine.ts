@@ -28,11 +28,11 @@ const GLOW_DECAY = 0.93 * 0.93, GLOW_GAIN = 1.93;
 const rnd = Math.random;
 
 /** Gas als Pixel mit Menge: ein Pixel trägt `amt` Portionen (UNIT = 1,0 alte Feldeinheit). Teilung nur ab 2·AMIN → darunter verdünnt sich das Gas nicht weiter. */
-const UNIT = 16, AMAX = 48, AMIN = 2;
+const UNIT = 16, AMAX = 250, AMIN = 2;
 const PGX = [1, -1, 0, 0, 1, 1, -1, -1], PGY = [0, 0, 1, -1, 1, -1, 1, -1];
 const S_NONE = 0, S_POWDER = 1, S_LIQUID = 2, S_GAS = 3, S_SOLID = 4, S_ENERGY = 5;
 const STATE = E.map((e) => ({ none: S_NONE, powder: S_POWDER, liquid: S_LIQUID, gas: S_GAS, solid: S_SOLID, energy: S_ENERGY })[e.state]);
-const PIXG = new Uint8Array(E.length); for (const k of ['SMKE', 'CO2', 'GAS', 'OXYG', 'HYDR', 'NITG', 'HELI', 'AMMO', 'CHLR', 'NEON', 'PROP', 'BUTN', 'ARGN']) PIXG[ID[k]] = 1;
+const PIXG = new Uint8Array(E.length); for (const k of ['SMKE', 'CO2', 'GAS', 'OXYG', 'HYDR', 'NITG', 'HELI', 'AMMO', 'CHLR', 'NEON', 'PROP', 'BUTN', 'ARGN', 'STEM']) PIXG[ID[k]] = 1;
 /** Zündgrenzen (Volumenanteil Brenngas in Luft, untere/obere): außerhalb zündet das Gemisch nicht (zu mager bzw. zu fett). Ein Pixel mit CFULL Portionen = 100 % reines Gas. */
 const CFULL = 32;
 const FLAM_LIM: Record<string, [number, number]> = { GAS: [0.05, 0.15], HYDR: [0.04, 0.75], PROP: [0.021, 0.095], BUTN: [0.018, 0.084], AMMO: [0.15, 0.28] };
@@ -192,7 +192,9 @@ E.forEach((e, i) => {
  */
 export const volCfg = { exponent: 0.5, cap: 80 };
 const volGas = (sid: number) => Math.min(volCfg.cap, Math.max(1, Math.pow(VF[sid], volCfg.exponent)));
-/** Gasart im Feld, in die ein Stoff beim Verdampfen übergeht (−1: bleibt Teilchen) */
+/** Gaspixel-Menge je Flüssigkeitspixel (stärker gestaucht als im Feld, damit Sieden nicht Hunderte Pixel erzeugt) */
+const VPX = 4;
+/** Gasart, in die ein Stoff beim Verdampfen übergeht (−1: bleibt Teilchen) */
 const FIELDG = new Int8Array(E.length).fill(-1);
 E.forEach((e, i) => { const s = i === ID.SLTW ? ID.WATR : i, f = E[s].forms?.[2]; const g = f ? ID[f] : STATE[s] === S_GAS ? s : -1; if (g >= 0) FIELDG[i] = GAS_OF[g]; });
 
@@ -1135,6 +1137,28 @@ export class Sim {
     return false;
   }
 
+  /** Gasmenge (alte Einheiten) eines verdampften Flüssigkeitspixels */
+  volOf(sid: number) { const v = volGas(sid), fg = FIELDG[sid]; return fg >= 0 && PIXG[GAS_SPECIES[fg].eid] ? Math.min(v, VPX) : v; }
+  /** Kondensation eines Gaspixels: gibt je Schritt einen Teil seiner Menge ab; je `volOf` Einheiten entsteht im Mittel ein Flüssigkeits-/Feststoffpixel in einer freien Nachbarzelle. true = Pixel entfernt */
+  pgCondense(i: number, x: number, y: number, t: number) {
+    const sid = SUBID[t], S = E[sid];
+    if (S.boil === undefined) return false;
+    const c = this.cell(x, y), T = this.temp[i], P = Math.max(0.01, 1 + this.pres[c] * P_ATM), tb = this.boilAt(sid, P);
+    if (!(T < tb && T < TCRIT[sid] - 273.15)) return false;
+    const a = this.amt[i] || UNIT;
+    const dmf = a * Math.min(1, (tb - T) / 10 + 0.02) * 0.5; let dm = Math.floor(dmf); if (rnd() < dmf - dm) dm++; // ganzzahlig, im Mittel exakt
+    if (dm <= 0) return false;
+    const j = this.randNeighbor(x, y);
+    if (j < 0 || this.type[j] || (this.ew[j] && !this.ewOpen[j])) return false; // ohne freie Nachbarzelle kein Kondensat → auch kein Gasverlust (Massenerhaltung)
+    if (rnd() < Math.min(dm, a) / (this.volOf(sid) * UNIT)) {
+      this.hv[c] += HVAP[sid] * 0.4 * 0.2;
+      this.setPhase(j, sid, S.melt !== undefined && T < S.melt - 1 ? 0 : 1, Math.min(tb - 0.5, T + HVAP[sid] * 0.2));
+    }
+    if (dm >= a) { this.type[i] = 0; return true; }
+    this.amt[i] = a - dm;
+    return false;
+  }
+
   evaporate(i: number, x: number, y: number, c: number, sid: number, T: number, tb: number) {
     const vf = VF[sid];
     const fg = FIELDG[sid];
@@ -1153,7 +1177,7 @@ export class Sim {
     this.pres[c] = Math.min(MAX_P, this.pres[c] + vf * EXPAND);
     if (target < 0) return true;
     // Gasfeld: das Flüssigkeitspixel wird zu viel Gasvolumen in der Zelle (Verdrängung über Druck und Ausdehnung des Felds)
-    if (fg >= 0 && GAS_OF[this.type[i]] === fg) { this.type[i] = 0; this.pgAdd(x, y, fg, volGas(sid), Tg); return true; }
+    if (fg >= 0 && GAS_OF[this.type[i]] === fg) { this.type[i] = 0; this.pgAdd(x, y, fg, this.volOf(sid), Tg); return true; }
     // zusätzliche Dampfteilchen verdrängen die Umgebung
     const extra = Math.min(free - 1, EXTRA[sid]);
     for (let k = 0; k < extra; k++) {
@@ -1176,7 +1200,7 @@ export class Sim {
     if (S.boil === undefined) return 0;
     const c = this.cell(px, py), P = Math.max(0.01, 1 + this.pres[c] * P_ATM), tb = this.boilAt(sid, P);
     if (!(T < tb && T < TCRIT[sid] - 273.15)) return 0;
-    const per = volGas(sid);
+    const per = this.volOf(sid);
     // Gas wird stetig entnommen; das Flüssigkeitspixel entsteht zufällig mit passender Häufigkeit (im Mittel masseerhaltend)
     const dm = Math.min(m, m * Math.min(1, (tb - T) / 10 + 0.02) * 0.5), nLiq = dm / per;
     let k = Math.floor(nLiq); if (rnd() < nLiq - k) k++;
@@ -1275,7 +1299,7 @@ export class Sim {
 
     if (st === S_POWDER && COH[this.sub(i)] > 0) this.wetStep(i, n);
 
-    if ((!PIXG[t] || (this.amt[i] || UNIT) >= UNIT || rnd() < (this.amt[i] || UNIT) / UNIT) && this.phaseChange(i, t)) return; // dünnes Gas kondensiert seltener (Menge ≙ Anteil eines Flüssigkeitspixels)
+    if (PIXG[t] ? this.pgCondense(i, x, y, t) : this.phaseChange(i, t)) return;
 
     const pr = st === S_SOLID ? this.load(x, y) : Math.abs(this.pres[c]);
     if (pr > MIN_STRENGTH) { // kleinste Materialfestigkeit überhaupt: darunter kann nichts brechen → strength() gar nicht erst berechnen
@@ -2425,8 +2449,9 @@ export class Sim {
     if (!PIXG[eid]) { this.gf.add(x, y, sp, amount, T); return; }
     let left = Math.max(1, Math.round(amount * UNIT));
     const { w, h, type, amt } = this;
-    for (let k = 0; k < 14 && left > 0; k++) {
-      const r = k === 0 ? 0 : k < 6 ? 1 : k < 10 ? 2 : 3;
+    const tries = 14 + Math.ceil(left / AMAX) * 4;
+    for (let k = 0; k < tries && left > 0; k++) {
+      const r = k === 0 ? 0 : Math.min(8, 1 + (k >> 2));
       const nx = x + (r ? ((rnd() * (2 * r + 1)) | 0) - r : 0), ny = y + (r ? ((rnd() * (2 * r + 1)) | 0) - r : 0);
       if (nx < 0 || ny < 0 || nx >= w || ny >= h) continue;
       const j = ny * w + nx;
