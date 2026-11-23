@@ -1,5 +1,5 @@
 import { Rule, sanitizeRule } from './logic';
-import { ELEMENTS } from './elements';
+import { ELEMENTS, ID } from './elements';
 import { GAS_SPECIES } from './gasfield';
 import { CELL, Sim } from './engine';
 
@@ -237,6 +237,7 @@ export function loadSnapshot(snap: unknown): { sim: Sim; skipped: number } {
   sim.pct.set(decode(px.pct, 'float32', n, 'pixels.pct'));
   if (Array.isArray(s.logicRules)) { const keys = new Set(ELEMENTS.map((e) => e.key)); sim.setRules(s.logicRules.map((r: unknown) => sanitizeRule(r, keys)).filter((r: Rule | null): r is Rule => !!r)); }
   sim.pprev.set(decode(px.pprev, 'uint8', n, 'pixels.pprev'));
+  for (let i = 0; i < n; i++) if (sim.type[i] === ID.PIPE) { sim.pprev[i] = 0; sim.pnext[i] = -1; } // ältere Spielstände: Rohrketten-Zeiger/-Flags gelten im neuen Rohrsystem nicht
   sim.ew.set(decode(px.ew, 'uint8', n, 'pixels.ew'));
   sim.ewOpen.set(decode(px.ewOpen, 'int16', n, 'pixels.ewOpen'));
   // optional (nicht in älteren Speicherständen): Schmelzwärme-Fortschritt und Feuchte

@@ -225,10 +225,8 @@ export class Sim {
   /** Elektronik: Spannung des Funkens, Sensor-Schwellwert, Rohrinhalt/-verbindung, E-Wand-Overlay */
   volt: Float32Array; thr: Float32Array; pc: Uint8Array; pcc: Uint8Array; pct: Float32Array;
   pnext: Int32Array; pprev: Uint8Array; ew: Uint8Array; ewOpen: Int16Array; ewList: number[] = [];
-  lastPipe = -1;
   devDx = 1; devDy = 0; lastBolt = -100;
   /** Rohr-Spuren (eine je Bahn der Pinselbreite), Zeichenrichtung */
-  pipeLanes: Int32Array = new Int32Array(64).fill(-1); pipeDx = 1; pipeDy = 0;
   ewStamp: Int32Array = new Int32Array(0); ewStack: number[] = [];
   /** Stromnetz: pwr = Bauteil/Leiter führt gerade Strom (Zustand entsteht jeden Schritt neu → ohne Quelle sofort aus) */
   pwr: Uint8Array = new Uint8Array(0); drv: Int32Array = new Int32Array(0); lreg: Uint32Array = new Uint32Array(0); rules: Rule[] = [defaultRule('IF')]; ruleIdx = new Map<string, number>(); pwrList: number[] = []; netStamp: Int32Array = new Int32Array(0); netStack: number[] = [];
@@ -1789,51 +1787,84 @@ export class Sim {
     this.moved[j] = this.frame;
   }
 
-  /** Rohr: Inhalt wandert je Bild ein Pixel in Zeichenrichtung; Anfang saugt an, Ende gibt aus */
+  /** Rohr wie in TPT: ein Pixel trägt ein Teilchen (pc/pcc/pct) und reicht es je Bild an einen freien Nachbar-Rohrpixel gleichen Kanals weiter,
+   *  nie zurück zur Quelle (pnext = Herkunft, −1 = von außen aufgenommen). Offene Rohrpixel saugen angrenzende Teilchen/Gas auf;
+   *  steckt das Teilchen fest und kam aus dem Rohr, wird es in eine freie Nachbarzelle ausgegeben (danach saugt dieses Pixel eine Weile nicht). */
   pipeStep(i: number, x: number, y: number) {
-    const { pc, pnext, type, w, h } = this;
+    const { pc, pnext, pprev, type, w, h } = this;
+    const ch = pprev[i];
+    if ((this.frame & 3) === 0) this.pipeChannelCheck(i, x, y);
     if (pc[i]) {
-      const n = pnext[i];
-      if (n >= 0) {
-        if (type[n] === PIPE && !pc[n] && this.moved[n] !== this.frame) {
-          pc[n] = pc[i]; this.pcc[n] = this.pcc[i]; this.pct[n] = this.pct[i]; pc[i] = 0; this.moved[n] = this.frame;
-        }
+      if (this.moved[i] === this.frame) return;
+      const from = pnext[i];
+      let cand = -1, nc = 0;
+      for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) {
+        const nx = x + dx, ny = y + dy;
+        if ((!dx && !dy) || nx < 0 || ny < 0 || nx >= w || ny >= h) continue;
+        const j = ny * w + nx;
+        if (j !== from && type[j] === PIPE && pprev[j] === ch && !pc[j] && this.moved[j] !== this.frame && ++nc && rnd() * nc < 1) cand = j;
+      }
+      if (cand >= 0) {
+        pc[cand] = pc[i]; this.pcc[cand] = this.pcc[i]; this.pct[cand] = this.pct[i]; pnext[cand] = i; this.moved[cand] = this.frame; pc[i] = 0;
         return;
       }
-      for (let k = 0; k < 8; k++) {
-        const j = this.randNeighbor(x, y);
-        if (j < 0 || type[j] || (this.ew[j] && !this.ewOpen[j])) continue;
-        this.place(j, pc[i], this.pct[i]); this.ctype[j] = this.pcc[i]; this.moved[j] = this.frame; pc[i] = 0;
-        return;
+      if (from >= 0) { // kam aus dem Rohr, kein Weg weiter → am offenen Ende ausgeben
+        for (let k = 0; k < 8; k++) {
+          const j = this.randNeighbor(x, y);
+          if (j < 0 || type[j] || (this.ew[j] && !this.ewOpen[j])) continue;
+          this.place(j, pc[i], this.pct[i]); this.ctype[j] = this.pcc[i]; this.moved[j] = this.frame; pc[i] = 0;
+          this.life[i] = 255; // Ausgabeende: saugt vorerst nicht
+          return;
+        }
       }
       return;
     }
-    if (this.pprev[i] || this.moved[i] === this.frame) return;
+    if (this.life[i] > 0) { this.life[i]--; return; }
+    if (this.moved[i] === this.frame) return;
+    let open = -1;
     for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) {
       const nx = x + dx, ny = y + dy;
       if ((!dx && !dy) || nx < 0 || ny < 0 || nx >= w || ny >= h) continue;
       const j = ny * w + nx, tj = type[j], st = STATE[tj];
-      if (!tj || (st !== S_POWDER && st !== S_LIQUID && st !== S_GAS) || this.moved[j] === this.frame) continue;
-      pc[i] = tj; this.pcc[i] = this.ctype[j]; this.pct[i] = this.temp[j]; type[j] = 0; this.moved[i] = this.frame;
+      if (!tj) { if (open < 0 && !(this.ew[j] && !this.ewOpen[j])) open = j; continue; }
+      if ((st !== S_POWDER && st !== S_LIQUID && st !== S_GAS) || this.moved[j] === this.frame) continue;
+      pc[i] = tj; this.pcc[i] = this.ctype[j]; this.pct[i] = this.temp[j]; pnext[i] = -1; type[j] = 0; this.moved[i] = this.frame;
       return;
     }
-    // Offener Anfang (freie Nachbarzelle): saugt Gas aus dem Konzentrationsfeld an und zieht die Luft zu sich
-    let open = -1;
-    for (const [dx, dy] of PIPE_DIRS) {
-      const nx = x + dx, ny = y + dy;
-      if (nx < 0 || ny < 0 || nx >= w || ny >= h) continue;
-      const j = ny * w + nx;
-      if (!type[j] && !(this.ew[j] && !this.ewOpen[j])) { open = j; break; }
-    }
     if (open < 0) return;
+    // offenes Pixel zieht die Luft zu sich und saugt Gas aus dem Konzentrationsfeld an
     const c = this.cell(x, y); this.pres[c] = Math.max(this.pres[c] - 0.06, -MAX_P);
     if (!this.gf.active) return;
     const ox = open % w, oy = (open / w) | 0;
     let best = -1, bv = 0.12;
     for (let k = 0; k < GAS_SPECIES.length; k++) { const v = this.gf.at(k, ox, oy); if (v > bv) { bv = v; best = k; } }
-    if (best >= 0) {
-      const took = this.gf.take(best, ox, oy, 1);
-      if (took > 0.05) { pc[i] = GAS_SPECIES[best].eid; this.pcc[i] = 0; this.pct[i] = this.temp[i]; this.moved[i] = this.frame; }
+    if (best >= 0 && this.gf.take(best, ox, oy, 1) > 0.05) { pc[i] = GAS_SPECIES[best].eid; this.pcc[i] = 0; this.pct[i] = this.temp[i]; pnext[i] = -1; this.moved[i] = this.frame; }
+  }
+
+  /** Kanäle wie in TPT: ein bestromtes PSCN (rot), INST (grün) oder NSCN (blau) am Rohr färbt das ganze zusammenhängende Rohr ein */
+  pipeChannelCheck(i: number, x: number, y: number) {
+    for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) {
+      const nx = x + dx, ny = y + dy;
+      if ((!dx && !dy) || nx < 0 || ny < 0 || nx >= this.w || ny >= this.h) continue;
+      const j = ny * this.w + nx, t = this.type[j];
+      if ((t === PSCN || t === INST || t === NSCN) && this.pwr[j] > 0) {
+        const ch = t === PSCN ? 1 : t === INST ? 2 : 3;
+        if (this.pprev[i] !== ch) this.floodPipe(i, ch);
+        return;
+      }
+    }
+  }
+  floodPipe(i: number, ch: number) {
+    const stack = [i], w = this.w;
+    this.pprev[i] = ch;
+    while (stack.length) {
+      const q = stack.pop()!, qx = q % w, qy = (q / w) | 0;
+      for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) {
+        const nx = qx + dx, ny = qy + dy;
+        if ((!dx && !dy) || nx < 0 || ny < 0 || nx >= w || ny >= this.h) continue;
+        const j = ny * w + nx;
+        if (this.type[j] === PIPE && this.pprev[j] !== ch) { this.pprev[j] = ch; stack.push(j); }
+      }
     }
   }
 
@@ -2016,8 +2047,10 @@ export class Sim {
     this.ewList.length = alive;
   }
 
-  /** Rücksetzen beim Absetzen des Pinsels: nächster Strich beginnt ein neues Rohr */
-  /** Rohrhülle wie in TPT: um jedes gemalte Rohrpixel wächst Ziegel in die freien Nachbarzellen – das Rohr ist geschlossen, bis man Hülle/Rohr wegnimmt */
+  /** (früher: neuer Strich = neues Rohr; im TPT-System nicht mehr nötig) */
+  resetPipe() { /* nichts */ }
+
+  /** Rohrhülle: um jedes gemalte Rohrpixel wächst Ziegel in die freien Nachbarzellen – das Rohr ist geschlossen, bis man Hülle/Rohr wegnimmt (dort entsteht der Durchgang) */
   growShell(i: number) {
     const x = i % this.w, y = (i / this.w) | 0;
     for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) {
@@ -2028,62 +2061,28 @@ export class Sim {
       this.place(j, ID.BRCK); this.ctype[j] = SHELL;
     }
   }
-  /** Rohrpixel entfernen: Vorgänger wird Ende, Nachfolger Anfang → an der Lücke beginnt/endet der Durchgang */
-  unlinkPipe(i: number) {
-    const x = i % this.w, y = (i / this.w) | 0;
-    for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) {
-      const nx = x + dx, ny = y + dy;
-      if ((!dx && !dy) || nx < 0 || ny < 0 || nx >= this.w || ny >= this.h) continue;
-      const j = ny * this.w + nx;
-      if (this.type[j] === PIPE && this.pnext[j] === i) this.pnext[j] = -1;
-    }
-    const n = this.pnext[i];
-    if (n >= 0 && this.type[n] === PIPE) this.pprev[n] = 0;
-    this.pnext[i] = -1; this.pprev[i] = 0; this.pc[i] = 0;
-  }
 
-  resetPipe() { this.lastPipe = -1; this.pipeLanes.fill(-1); }
-
-  /** Rohr in Pinselbreite: quer zur Zeichenrichtung liegen 2r+1 parallele Bahnen; jede Bahn ist eine eigene Pixelkette,
-   *  alle Bahnen saugen am Anfang an und geben am Ende aus → Durchsatz wächst mit der Breite */
-  paintPipe(cx: number, cy: number, r: number, wind?: { dx: number; dy: number }) {
+  /** Rohr malen: Pinselscheibe aus Rohrpixeln (ersetzt Hülle-Ziegel), danach wächst die Hülle um alle neuen Pixel; Nachbarn übernehmen den Kanal */
+  paintPipe(cx: number, cy: number, r: number) {
     r = Math.min(r, 31);
-    if (wind && (wind.dx || wind.dy)) { const l = Math.hypot(wind.dx, wind.dy); this.pipeDx = wind.dx / l; this.pipeDy = wind.dy / l; }
-    const px = -this.pipeDy, py = this.pipeDx; // Querrichtung
-    const lanes = this.pipeLanes, w = this.w;
-    for (let o = -r; o <= r; o++) {
-      const x = Math.round(cx + px * o), y = Math.round(cy + py * o);
-      if (x < 0 || y < 0 || x >= w || y >= this.h) continue;
-      const i = y * w + x, cur = this.type[i], ln = o + 32;
-      const shell = cur === ID.BRCK && this.ctype[i] === SHELL;
-      if (r === 0) {
-        // schmales Rohr: wie bisher (verlängert auch ein vorhandenes Rohrende)
-        if (!cur || shell) { this.place(i, PIPE); this.linkPipe(i); this.growShell(i); } else if (cur === PIPE && this.lastPipe !== i) { if (this.lastPipe >= 0) this.linkPipe(i); else this.lastPipe = i; }
-        continue;
-      }
-      if (cur && cur !== PIPE && !shell) continue;
-      if (!cur || shell) { this.place(i, PIPE); this.growShell(i); }
-      const from = lanes[ln];
-      if (from >= 0 && from !== i && this.type[from] === PIPE && this.pnext[from] < 0 && Math.abs(from % w - x) <= 1 && Math.abs(((from / w) | 0) - y) <= 1) { this.pnext[from] = i; this.pprev[i] = 1; }
-      lanes[ln] = i;
-    }
-  }
-
-  linkPipe(i: number) {
-    const x = i % this.w, y = (i / this.w) | 0, lp = this.lastPipe;
-    const adj = (a: number) => Math.abs(a % this.w - x) <= 1 && Math.abs(((a / this.w) | 0) - y) <= 1;
-    let from = -1;
-    if (lp >= 0 && lp !== i && this.type[lp] === PIPE && this.pnext[lp] < 0 && adj(lp)) from = lp;
-    else if (lp < 0) {
-      for (let dy = -1; dy <= 1 && from < 0; dy++) for (let dx = -1; dx <= 1; dx++) {
-        const nx = x + dx, ny = y + dy;
-        if ((!dx && !dy) || nx < 0 || ny < 0 || nx >= this.w || ny >= this.h) continue;
+    const placed: number[] = [];
+    for (let dy = -r; dy <= r; dy++) for (let dx = -r; dx <= r; dx++) {
+      if (dx * dx + dy * dy > r * r + r) continue;
+      const x = cx + dx, y = cy + dy;
+      if (x < 0 || y < 0 || x >= this.w || y >= this.h) continue;
+      const i = y * this.w + x, cur = this.type[i];
+      if (cur && !(cur === ID.BRCK && this.ctype[i] === SHELL)) continue;
+      this.place(i, PIPE); placed.push(i);
+      let ch = 0;
+      for (let ey = -1; ey <= 1 && !ch; ey++) for (let ex = -1; ex <= 1; ex++) {
+        const nx = x + ex, ny = y + ey;
+        if (nx < 0 || ny < 0 || nx >= this.w || ny >= this.h) continue;
         const j = ny * this.w + nx;
-        if (this.type[j] === PIPE && this.pnext[j] < 0) { from = j; break; }
+        if (j !== i && this.type[j] === PIPE && this.pprev[j]) { ch = this.pprev[j]; break; }
       }
+      this.pprev[i] = ch;
     }
-    if (from >= 0 && this.pnext[i] !== from) { this.pnext[from] = i; this.pprev[i] = 1; }
-    this.lastPipe = i;
+    for (const i of placed) this.growShell(i);
   }
 
   move(i: number, x: number, y: number, st: number, t: number) {
@@ -2140,7 +2139,7 @@ export class Sim {
   paint(cx: number, cy: number, r: number, key: string, wind?: { dx: number; dy: number }, rule?: Rule) {
     const t = ID[key];
     this.wakeRect(cx - r - 1, cy - r - 1, cx + r + 1, cy + r + 1);
-    if (key === 'PIPE') { this.paintPipe(cx, cy, r, wind); return; }
+    if (key === 'PIPE') { this.paintPipe(cx, cy, r); return; }
     if (key === 'BOLT') { if (this.frame - this.lastBolt > 10) { this.lastBolt = this.frame; this.lightning(cx, cy); } return; }
     if ((t === FAN || t === LASR) && wind && (wind.dx || wind.dy)) { const l = Math.hypot(wind.dx, wind.dy); this.devDx = wind.dx / l; this.devDy = wind.dy / l; }
     for (let dy = -r; dy <= r; dy++) for (let dx = -r; dx <= r; dx++) {
@@ -2151,9 +2150,9 @@ export class Sim {
       const cur = this.type[i];
       switch (key) {
         case 'BOLT': break;
-        case 'ERAS': if (cur === PIPE) this.unlinkPipe(i); this.type[i] = 0; this.ew[i] = 0; this.pc[i] = 0; this.pnext[i] = -1; this.pprev[i] = 0; break;
+        case 'ERAS': this.type[i] = 0; this.ew[i] = 0; this.pc[i] = 0; this.pnext[i] = -1; this.pprev[i] = 0; break;
         case 'EWAL': if (!this.ew[i]) { this.ew[i] = 1; this.ewOpen[i] = 0; this.ewList.push(i); } break;
-        case 'PIPE': if (!cur) { this.place(i, PIPE); this.linkPipe(i); } else if (cur === PIPE && this.lastPipe !== i) { if (this.lastPipe >= 0) this.linkPipe(i); else this.lastPipe = i; } break;
+        case 'PIPE': if (!cur) this.place(i, PIPE); break;
         case 'HEAT': if (cur === TSNS || cur === PSNS) this.thr[i] += cur === TSNS ? 2 : 0.05; else if (cur && cur !== ID.WALL) this.temp[i] = Math.min(9000, this.temp[i] + 25); else if (!cur) this.hv[this.cell(x, y)] += 2; break;
         case 'COOL': if (cur === TSNS || cur === PSNS) this.thr[i] -= cur === TSNS ? 2 : 0.05; else if (cur && cur !== ID.WALL) this.temp[i] = Math.max(-273, this.temp[i] - 25); else if (!cur) this.hv[this.cell(x, y)] -= 2; break;
         case 'WIND': if (wind) { const f = 1 - Math.sqrt(dx * dx + dy * dy) / (r + 1); const c = this.cell(x, y); const k = 0.04 * f / (CELL * CELL) * 4; this.vx[c] = Math.max(-MAX_P, Math.min(MAX_P, this.vx[c] + wind.dx * k)); this.vy[c] = Math.max(-MAX_P, Math.min(MAX_P, this.vy[c] + wind.dy * k)); this.pres[c] += (Math.abs(wind.dx) + Math.abs(wind.dy)) * k * 0.05; } break;
@@ -2334,6 +2333,7 @@ export class Sim {
         else if (this.pwr[i] && E[t].conductor) { cr = cr * 0.3 + 255 * 0.7; cg = cg * 0.3 + 225 * 0.7; cb = cb * 0.3 + 140 * 0.7; } // jeder stromführende Leiter verschiebt seine Farbe leicht ins Warme
         else if (t === SWCH && this.ctype[i] === 1) { cr = 150; cg = 230; cb = 90; }
         else if (t === PIPE && this.pc[i]) { const pt = this.pc[i], g2 = pt === FRZN || pt === MELT || pt === VAPR || pt === PWDR || pt === DSTG; const pcol = variant(g2 ? this.pcc[i] : pt, shade[i]); cr = pcol[0] * 0.8 + 15; cg = pcol[1] * 0.8 + 15; cb = pcol[2] * 0.8 + 15; }
+        if (t === PIPE && this.pprev[i]) { const k = this.pprev[i]; cr = cr * 0.75 + (k === 1 ? 70 : 0); cg = cg * 0.75 + (k === 2 ? 70 : 0); cb = cb * 0.75 + (k === 3 ? 70 : 0); }
         else if (t === CLNE && this.ctype[i]) { const cc = E[this.ctype[i]].color; cr = cr * 0.75 + cc[0] * 0.25; cg = cg * 0.75 + cc[1] * 0.25; cb = cb * 0.75 + cc[2] * 0.25; }
         else if ((t === TSNS || t === PSNS || t === LSNS) && life[i] > 0) { cr += 50; cg += 50; cb += 30; }
         else if (LOGIC[t] && life[i] > 0) { cr = cr * 0.35 + 255 * 0.65; cg = cg * 0.35 + 255 * 0.65; cb = cb * 0.35 + 220 * 0.65; }
@@ -2448,7 +2448,7 @@ export class Sim {
     else if (LOGIC[t]) info = `${describe(this.rules[this.ctype[i]] ?? this.rules[0])} · ${this.life[i] > 0 ? 'ON' : 'off'}`;
     else if (t === SWCH) info = this.ctype[i] ? 'on' : 'off';
     else if (t === CLNE) info = this.ctype[i] ? `clones ${E[this.ctype[i]].name}` : 'empty';
-    else if (t === PIPE && this.pc[i]) info = `contains ${E[this.pc[i]].name}`;
+    else if (t === PIPE) info = (this.pc[i] ? `contains ${E[this.pc[i]].name}` : 'pipe') + (this.pprev[i] ? ` · channel ${['', 'red', 'green', 'blue'][this.pprev[i]]}` : '');
     if (t && this.wet[i] > 0 && STATE[t] === S_POWDER) info = (info ? info + ' · ' : '') + `wet ${Math.round((this.wet[i] / 255) * 100)}%`;
     if (t && this.lat[i] > 0.5) {
       const sid = this.sub(i), solid = PH[t] === 0, need = solid ? FUS_MELT[sid] : FUS_FREEZE[sid];
