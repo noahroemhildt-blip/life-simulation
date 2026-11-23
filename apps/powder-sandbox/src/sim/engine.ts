@@ -684,10 +684,11 @@ export class Sim {
     if (STATE[t] === S_GAS && S.flammable) {
       // Brennendes Gas: Flamme + heißes Reaktionsgas (CO₂ bzw. Wasserdampf); die Expansion erzeugt einen Druckpuls und erwärmt die Luft
       const old = this.temp[i];
-      this.blast(x, y, (S.explosive || 1) * CHEM_P * gasBurn.p);
-      this.hv[this.cell(x, y)] += (S.explosive || 1) * 3;
+      const q = Math.min(3, (this.amt[i] || UNIT) / UNIT); // Menge im Pixel: mehr Gas = stärkerer Druckpuls, mehr Wärme, mehr Reaktionsprodukt
+      this.blast(x, y, (S.explosive || 1) * CHEM_P * gasBurn.p * q);
+      this.hv[this.cell(x, y)] += (S.explosive || 1) * 3 * q;
       this.place(i, ID.FIRE, Math.max(old, S.key === 'HYDR' ? 1300 : 1000));
-      this.life[i] = 28 + ((rnd() * 40) | 0); // Gasflammen sind kurz und zucken
+      this.life[i] = Math.round((28 + ((rnd() * 40) | 0)) * (0.6 + 0.4 * q)); // Gasflammen sind kurz und zucken, größere Mengen brennen länger
       this.ctype[i] = 0;
       // Kettenreaktion: brennbare Gas-Nachbarn im Umkreis 2 werden sofort über ihre Zündtemperatur gehoben → Flammenfront rast durch die Wolke
       for (let dy = -2; dy <= 2; dy++) for (let dx = -2; dx <= 2; dx++) {
@@ -697,7 +698,7 @@ export class Sim {
         if (tn && STATE[tn] === S_GAS && E[this.sub(nj)].flammable) this.temp[nj] = Math.max(this.temp[nj], (E[this.sub(nj)].burnTemp ?? 540) + 150);
       }
       const j = this.randNeighbor(x, y);
-      if (j >= 0 && !this.type[j] && rnd() < 0.5) this.place(j, S.key === 'HYDR' ? ID.STEM : ID.CO2, 600);
+      this.pgAdd(x, y - 1, GAS_OF[S.key === 'HYDR' ? ID.STEM : ID.CO2], (S.key === 'HYDR' ? 1.0 : 0.9) * q, 600); // Verbrennungsprodukt: gleiche Menge wie verbrannt
       return;
     }
     if (S.explosive) { this.detonate(i, x, y, S.explosive); return; }
@@ -2233,7 +2234,9 @@ export class Sim {
     for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
       const i = y * w + x, t = type[i];
       if (!t || t === ID.FIRE || STATE[t] !== S_GAS) continue;
-      const c = this.color(i, t), o = (((y / GLOW) | 0) * gw + ((x / GLOW) | 0)) * 4;
+      const c = this.color(i, t).slice(), o = (((y / GLOW) | 0) * gw + ((x / GLOW) | 0)) * 4;
+      const dk = t === ID.SMKE ? 1 - 0.4 * Math.min(1, (this.amt[i] || UNIT) / UNIT) : 1; // dichter Rauch ist dunkler
+      c[0] *= dk; c[1] *= dk; c[2] *= dk;
       const wgt = PIXG[t] ? Math.min(2, (this.amt[i] || UNIT) / UNIT) : 1;
       gasTmp[o] += c[0] * wgt; gasTmp[o + 1] += c[1] * wgt; gasTmp[o + 2] += c[2] * wgt; gasTmp[o + 3] += wgt;
     }
