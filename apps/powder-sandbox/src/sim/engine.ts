@@ -1797,22 +1797,35 @@ export class Sim {
     if (pc[i]) {
       if (this.moved[i] === this.frame) return;
       const from = pnext[i];
-      let cand = -1, nc = 0;
+      // Flussrichtung: weg von der Herkunft; bevorzugt geradeaus weiter (Pfad), sonst zufällig unter den freien Nachbarn
+      const fx = from >= 0 ? x - (from % w) : 0, fy = from >= 0 ? y - ((from / w) | 0) : 0;
+      let cand = -1, nc = 0, bestDot = -9, bestN = 0;
       for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) {
         const nx = x + dx, ny = y + dy;
         if ((!dx && !dy) || nx < 0 || ny < 0 || nx >= w || ny >= h) continue;
         const j = ny * w + nx;
-        if (j !== from && type[j] === PIPE && pprev[j] === ch && !pc[j] && this.moved[j] !== this.frame && ++nc && rnd() * nc < 1) cand = j;
+        if (j === from || type[j] !== PIPE || pprev[j] !== ch || pc[j] || this.moved[j] === this.frame) continue;
+        nc++;
+        const dot = dx * fx + dy * fy;
+        if (dot > bestDot) { bestDot = dot; bestN = 1; cand = j; }
+        else if (dot === bestDot && rnd() * ++bestN < 1) cand = j;
       }
       if (cand >= 0) {
         pc[cand] = pc[i]; this.pcc[cand] = this.pcc[i]; this.pct[cand] = this.pct[i]; pnext[cand] = i; this.moved[cand] = this.frame; pc[i] = 0;
         return;
       }
       if (from >= 0) { // kam aus dem Rohr, kein Weg weiter → am offenen Ende ausgeben
-        for (let k = 0; k < 8; k++) {
-          const j = this.randNeighbor(x, y);
-          if (j < 0 || type[j] || (this.ew[j] && !this.ewOpen[j])) continue;
-          this.place(j, pc[i], this.pct[i]); this.ctype[j] = this.pcc[i]; this.moved[j] = this.frame; pc[i] = 0;
+        let ej = -1, bd = -9, bn = 0; // Ausgabe bevorzugt in Flussrichtung (Strahl statt Streuung)
+        for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) {
+          const nx = x + dx, ny = y + dy;
+          if ((!dx && !dy) || nx < 0 || ny < 0 || nx >= w || ny >= h) continue;
+          const j = ny * w + nx;
+          if (type[j] || (this.ew[j] && !this.ewOpen[j])) continue;
+          const dot = dx * fx + dy * fy;
+          if (dot > bd) { bd = dot; bn = 1; ej = j; } else if (dot === bd && rnd() * ++bn < 1) ej = j;
+        }
+        if (ej >= 0) {
+          this.place(ej, pc[i], this.pct[i]); this.ctype[ej] = this.pcc[i]; this.moved[ej] = this.frame; pc[i] = 0;
           this.life[i] = 255; // Ausgabeende: saugt vorerst nicht
           return;
         }
@@ -1833,7 +1846,7 @@ export class Sim {
     }
     if (open < 0) return;
     // offenes Pixel zieht die Luft zu sich und saugt Gas aus dem Konzentrationsfeld an
-    const c = this.cell(x, y); this.pres[c] = Math.max(this.pres[c] - 0.06, -MAX_P);
+    const c = this.cell(x, y); this.pres[c] = Math.max(this.pres[c] - 0.01, -MAX_P);
     if (!this.gf.active) return;
     const ox = open % w, oy = (open / w) | 0;
     let best = -1, bv = 0.12;
