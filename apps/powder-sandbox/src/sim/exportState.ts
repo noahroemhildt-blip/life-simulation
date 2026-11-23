@@ -75,7 +75,7 @@ export function buildSnapshot(sim: Sim) {
       pprev: f('uint8', sim.pprev), pnext: f('int32', sim.pnext),
       ew: f('uint8', sim.ew), ewOpen: f('int16', sim.ewOpen),
       /** Schmelzwärme-Fortschritt (K) und Feuchte (0..255); fehlt in älteren Speicherständen */
-      latent: f('float32', sim.lat), wet: f('uint8', sim.wet),
+      latent: f('float32', sim.lat), wet: f('uint8', sim.wet), gasAmt: f('uint8', sim.amt),
     },
     /** Per air cell (airWidth x airHeight), row-major */
     air: {
@@ -240,6 +240,7 @@ export function loadSnapshot(snap: unknown): { sim: Sim; skipped: number } {
   sim.ew.set(decode(px.ew, 'uint8', n, 'pixels.ew'));
   sim.ewOpen.set(decode(px.ewOpen, 'int16', n, 'pixels.ewOpen'));
   // optional (nicht in älteren Speicherständen): Schmelzwärme-Fortschritt und Feuchte
+  if (px.gasAmt) sim.amt.set(decode(px.gasAmt, 'uint8', n, 'pixels.gasAmt'));
   if (px.latent) { const l = decode(px.latent, 'float32', n, 'pixels.latent'); for (let i = 0; i < n; i++) if (!Number.isFinite(l[i]) || l[i] < 0) l[i] = 0; sim.lat.set(l); }
   if (px.wet) sim.wet.set(decode(px.wet, 'uint8', n, 'pixels.wet'));
 
@@ -281,12 +282,14 @@ export function loadSnapshot(snap: unknown): { sim: Sim; skipped: number } {
     });
     if (gs.temperatureC) { const t = decode(gs.temperatureC, 'float32', gn, 'gas.temperatureC'); for (let i = 0; i < gn; i++) sim.gf.temp[i] = Number.isFinite(t[i]) ? t[i] : 22; }
     sim.gf.rebuild();
+    sim.convertFieldGas();
   }
 
   // Derived state
   let count = 0;
   sim.ewList = [];
   for (let i = 0; i < n; i++) { if (sim.type[i]) count++; if (sim.ew[i]) sim.ewList.push(i); }
+  sim.snapWalls();
   sim.count = count + rc;
   sim.frame = Number.isInteger(g.frame) && g.frame >= 0 ? g.frame : 0;
   sim.wakeAll();
