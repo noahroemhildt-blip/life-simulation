@@ -1,4 +1,5 @@
-import { Download, Mountain, Pause, Play, SkipForward, Trash2, Upload } from 'lucide-react';
+import { Brush, Circle, Download, Minus, Mountain, Pause, Play, SkipForward, Trash2, Upload, ZoomIn } from 'lucide-react';
+import { Tool } from './SimCanvas';
 import { cn } from '@project/components/lib/utils';
 import { CATEGORIES, Category, ELEMENTS, COMMONNESS } from '../sim/elements';
 import { View } from '../sim/engine';
@@ -12,6 +13,7 @@ const VIEWS: { id: View; label: string }[] = [
 ];
 
 interface Props {
+  tool: Tool; setTool: (t: Tool) => void; resetZoom: () => void;
   tab: Category; setTab: (c: Category) => void;
   selected: string; setSelected: (k: string) => void;
   logicCfg: Record<string, Rule>; setLogicCfg: (kind: string, r: Rule) => void;
@@ -37,6 +39,10 @@ export default function Toolbar(p: Props) {
           </button>
         ))}
         <div className="ml-auto flex shrink-0 items-center gap-1">
+          <Mini title="Brush (B)" onClick={() => p.setTool('brush')} active={p.tool === 'brush'}><Brush className="h-3.5 w-3.5" /></Mini>
+          <Mini title="Line (L): drag from start to end · right button erases" onClick={() => p.setTool('line')} active={p.tool === 'line'}><Minus className="h-3.5 w-3.5 -rotate-45" /></Mini>
+          <Mini title="Circle (O): drag from centre to edge · Shift = filled · right button erases" onClick={() => p.setTool('circle')} active={p.tool === 'circle'}><Circle className="h-3.5 w-3.5" /></Mini>
+          <Mini title="Magnifier (Z): click zooms in, right click zooms out, drag pans, wheel zooms · click this button again or press 0 = reset" onClick={() => (p.tool === 'zoom' ? p.resetZoom() : p.setTool('zoom'))} active={p.tool === 'zoom'}><ZoomIn className="h-3.5 w-3.5" /></Mini>
           <Mini title="Pause (Space)" onClick={p.togglePause} active={p.paused}>
             {p.paused ? <Play className="h-3.5 w-3.5" /> : <Pause className="h-3.5 w-3.5" />}
           </Mini>
