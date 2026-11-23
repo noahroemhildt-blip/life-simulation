@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import SimCanvas, { Controls, Status } from './components/SimCanvas';
+import SimCanvas, { Controls, Status, Tool } from './components/SimCanvas';
 import Toolbar from './components/Toolbar';
 import { Category } from './sim/elements';
 import { View } from './sim/engine';
@@ -10,6 +10,7 @@ export default function App() {
   const [tab, setTab] = useState<Category>('powder');
   const [selected, setSelected] = useState('SAND');
   const [logicCfg, setLogicCfg] = useState<Record<string, Rule>>(() => Object.fromEntries(LOGIC_KINDS.map((k) => [k, defaultRule(k)])));
+  const [tool, setTool] = useState<Tool>('brush');
   const [size, setSizeState] = useState(4);
   const [paused, setPaused] = useState(false);
   const [view, setView] = useState<View>('normal');
@@ -17,10 +18,10 @@ export default function App() {
   const [status, setStatus] = useState<Status>({ fps: 0, sps: 0, count: 0, probe: null });
   const [notice, setNotice] = useState('');
   const noticeTimer = useRef(0);
-  const controls = useRef<Controls>({ selected, size, paused, view, stepOnce: false, clear: false, exportReq: false, importSim: null, generate: null });
+  const controls = useRef<Controls>({ selected, tool, size, paused, view, stepOnce: false, clear: false, exportReq: false, importSim: null, generate: null });
   const fileRef = useRef<HTMLInputElement>(null);
 
-  useEffect(() => { Object.assign(controls.current, { selected, size, paused, view, logicRule: logicCfg[selected] }); }, [selected, size, paused, view, logicCfg]);
+  useEffect(() => { Object.assign(controls.current, { selected, tool, size, paused, view, logicRule: logicCfg[selected] }); }, [selected, tool, size, paused, view, logicCfg]);
 
   const setSize = useCallback((n: number) => setSizeState(Math.max(1, Math.min(30, n))), []);
   const bumpSize = useCallback((d: number) => setSizeState((s) => Math.max(1, Math.min(30, s + d))), []);
@@ -63,6 +64,11 @@ export default function App() {
       else if (k === '2') setView('heat');
       else if (k === '3') setView('pressure');
       else if (k === 'g') generate();
+      else if (k === 'b') setTool('brush');
+      else if (k === 'l') setTool('line');
+      else if (k === 'o') setTool('circle');
+      else if (k === 'z') setTool('zoom');
+      else if (k === '0') controls.current.zoomReset = true;
       else if (k === '[') bumpSize(-1);
       else if (k === ']') bumpSize(1);
     };
@@ -82,7 +88,7 @@ export default function App() {
       </div>
       <input ref={fileRef} type="file" accept=".gz,.json,application/json,application/gzip" className="hidden" onChange={onFile} />
       <SimCanvas controls={controls} onStatus={setStatus} onSize={bumpSize} onNotice={showNotice} />
-      <Toolbar tab={tab} setTab={setTab} selected={selected} setSelected={setSelected}
+      <Toolbar tool={tool} setTool={setTool} resetZoom={() => { controls.current.zoomReset = true; }} tab={tab} setTab={setTab} selected={selected} setSelected={setSelected}
         logicCfg={logicCfg} setLogicCfg={(k, r) => setLogicCfg((c) => ({ ...c, [k]: r }))}
         size={size} setSize={setSize} paused={paused} togglePause={() => setPaused((p) => !p)}
         step={step} clear={clear} exportSave={exportSave} importSave={importSave} view={view} setView={setView}
