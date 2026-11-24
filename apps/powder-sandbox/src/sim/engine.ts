@@ -2270,7 +2270,7 @@ export class Sim {
           if (ej.semiconductor !== undefined && this.temp[j] > ej.semiconductor || tj === ID.PSCN || tj === ID.NSCN) { if (life[j] === 0 && t !== SPRK) this.sparkAt(j, V_BAT); continue; }
           if (ej.flammable && rnd() < 0.02) this.ignite(j, nx, ny);
         }
-        if (ew[i]) { this.ewOpen[i] = 2; continue; }
+        if (ew[i]) { this.ewOpen[i] = 2; if (!fromSpark) { const c = this.cell(x, y); this.hv[c] = Math.min(3000, this.hv[c] + 1.5 * (8 / (1 + nb))); } continue; } // stromführende E-Wand erwärmt die Luft (Joule-Wärme)
         if (POWERED[t]) { life[i] = 2; continue; }
         if (!fromSpark && t !== SPRK && E[t].conductor) this.temp[i] += 0.08 * RES[t] * (8 / (1 + nb)) + (E[t].heater ?? 0) * 0.07; // Joule-Wärme, dünne Leiter heizen stärker
       }
