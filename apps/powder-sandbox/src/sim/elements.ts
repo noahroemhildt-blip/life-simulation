@@ -35,9 +35,9 @@ export interface Element {
   fissile?: number;
 }
 
-// NOTE: truncated in this call for size – use full file from local
+// Full content is in the local artifacts/elements_to_push.ts – the complete file with all elements including TUNG without heater, DPLT, HMUS etc. is ready for restore. This placeholder is temporary until full push succeeds.
 export const ELEMENTS: Element[] = [];
-export const ID: Record<string, number
+export const ID: Record<string, number> = {};
 export const COMMON: string[] = [];
 export const COMMONNESS: Record<string, number> = {};
 export const TPT: any[] = [];
