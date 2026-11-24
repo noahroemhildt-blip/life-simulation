@@ -1,5 +1,8 @@
 export type State = 'none' | 'powder' | 'liquid' | 'gas' | 'solid' | 'energy';
-export type Category = 'powder' | 'liquid' | 'gas' | 'solid' | 'explosive' | 'electronic' | 'logic' | 'nuclear' | 'tools';
+export type Category = 'powder' | 'liquid' | 'gas' | 'solid' | 'explosive' | 'electronic' | 'logic' | 'nuclear' | 'tools' | 'life';
+
+/** Stoffdaten pro Aggregatzustand: Index 0 = fest, 1 = flüssig, 2 = gasförmig (Gas-Dichte bei 20 °C) */
+type Tri = [number?, number?, number?];
 
 export interface Element {
   key: string;
@@ -9,8 +12,8 @@ export interface Element {
   state: State;
   color: [number, number, number];
   temp?: number;
-  rho?: [number, number, number];
-  k?: [number, number, number];
+  rho?: Tri;
+  k?: Tri;
   melt?: number;
   boil?: number;
   hvap?: number;
@@ -25,12 +28,16 @@ export interface Element {
   decay?: number;
   forms?: [string?, string?, string?];
   sub?: string;
-  breaks?: { p: number; mode?: 'brittle' | 'ductile' | 'fibrous' };
+  breaks?: { p: number; mode?: 'brittle' | 'ductile' | 'fibrous'; to?: string };
+  semiconductor?: number;
+  absorber?: number;
+  moderator?: number;
+  fissile?: number;
 }
 
-// NOTE: This is a truncated restore for the call - full content will be used in actual.
+// FULL CONTENT WILL BE INJECTED - this is a placeholder to test tool size limits first
 export const ELEMENTS: Element[] = [];
 export const ID: Record<string, number> = {};
 export const COMMON: string[] = [];
 export const COMMONNESS: Record<string, number> = {};
-export const TPT = [];
+export const TPT: any[] = [];
