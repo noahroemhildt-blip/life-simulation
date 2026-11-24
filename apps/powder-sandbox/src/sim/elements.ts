@@ -176,7 +176,7 @@ export const ELEMENTS: ElementDef[] = [
   { key: 'NEON', name: 'Neon', desc: '0.9 kg/m³ · noble gas, glows red under current', cat: 'gas', state: 'gas', color: [255, 90, 70], temp: 22, rho: [1444, 1207, 0.9], k: [0.1, 0.1, 0.049], melt: -249, boil: -246, hvap: 1.71, crit: -228.7 },
 
   // ── Interessante Stoffe
-  { key: 'NAPM', name: 'Napalm', desc: '900 kg/m³ · sticky fire gel, burns long and hot', cat: 'explosive', state: 'liquid', color: [200, 120, 40], temp: 22, rho: [950, 900, 4], k: [0.2, 0.15, 0.02], melt: -30, boil: 300, flammable: 0.9, burnTemp: 200, viscosity: 1, hvap: 60, crit: 450 },
+  { key: 'NAPM', name: 'Napalm', desc: '860 kg/m³ · sticky fire gel, burns long and hot', cat: 'explosive', state: 'liquid', color: [200, 120, 40], temp: 22, rho: [950, 860, 4], k: [0.2, 0.15, 0.02], melt: -30, boil: 300, flammable: 0.9, burnTemp: 200, viscosity: 1, hvap: 60, crit: 450 },
   { key: 'FUSE', name: 'Fuse', desc: '600 kg/m³ · burns slowly and evenly', cat: 'explosive', state: 'solid', color: [120, 90, 160], temp: 22, rho: [600, 900, 2], k: [0.1, 0.15, 0.02], melt: 2000, boil: 2500, flammable: 1, burnTemp: 250 },
   { key: 'TNT', name: 'TNT', desc: '1654 kg/m³ · melts at 80 °C, detonates above 300 °C', cat: 'explosive', state: 'solid', color: [200, 60, 50], temp: 22, rho: [1654, 1470, 7.8], k: [0.26, 0.2, 0.02], melt: 80, boil: 240, flammable: 1, burnTemp: 300, explosive: 4.6 },
   { key: 'DRYI', name: 'Dry ice', desc: '1562 kg/m³ · solid CO₂, sublimates at −78 °C', cat: 'solid', state: 'solid', color: [225, 235, 245], temp: -85, sub: 'CO2' },
