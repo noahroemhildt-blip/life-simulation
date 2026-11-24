@@ -1909,16 +1909,25 @@ export class Sim {
       let cur = i, cx = x, cy = y, prev = from, steps = 0;
       while (steps < PIPE_SPEED) {
         const dc = pd[cur], fx0 = prev >= 0 ? cx - (prev % w) : 0, fy0 = prev >= 0 ? cy - ((prev / w) | 0) : 0;
-        let cand = -1, bd = 65536, bdot = -9;
+        let cand = -1, bd = -1, bdot = -9;
         for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) {
           const nx = cx + dx, ny = cy + dy;
           if ((!dx && !dy) || nx < 0 || ny < 0 || nx >= w || ny >= h) continue;
           const j = ny * w + nx, dj = pd[j];
           if (dj <= dc || j === prev || type[j] !== PIPE || pprev[j] !== ch || pc[j] || this.moved[j] === this.frame || !this.pvis[j]) continue;
-          const dot = dx * fx0 + dy * fy0;
-          if (dj < bd || (dj === bd && dot > bdot)) { bd = dj; bdot = dot; cand = j; }
+          if (!this.pipeLeadsOn(j, ch)) continue; // Sackgassen-Pixel (Plateau im Abstandsfeld, z. B. Verzweigung) nie betreten
+          // Güte = Abstandsgewinn je Weglänge (Diagonale ist länger) → im geraden Rohr geradeaus statt Zickzack; bei Gleichstand Richtung beibehalten
+          const gain = (dj - dc) / (dx && dy ? 1.414 : 1), dot = dx * fx0 + dy * fy0;
+          if (gain > bd + 1e-6 || (Math.abs(gain - bd) <= 1e-6 && dot > bdot)) { bd = gain; bdot = dot; cand = j; }
         }
         if (cand < 0) break;
+        if (prev >= 0 && (fx0 || fy0)) { // Spur halten: ist der Nachbar geradeaus nur belegt, wird gewartet statt seitlich auszuweichen
+          const sx = cx + fx0, sy = cy + fy0;
+          if (sx >= 0 && sy >= 0 && sx < w && sy < h) {
+            const sj = sy * w + sx;
+            if (sj !== cand && type[sj] === PIPE && pprev[sj] === ch && pd[sj] > dc && (pc[sj] || this.moved[sj] === this.frame)) break;
+          }
+        }
         pc[cand] = pc[cur]; this.pcc[cand] = this.pcc[cur]; this.pct[cand] = this.pct[cur]; pnext[cand] = cur; this.moved[cand] = this.frame; pc[cur] = 0; this.ptr[cand] = 255; this.ptr[cur] = 255;
         prev = cur; cur = cand; cx = cur % w; cy = (cur / w) | 0; steps++;
       }
@@ -2078,6 +2087,17 @@ export class Sim {
       while (j.idx < j.q.length && this.pdist[j.q[j.idx]] <= j.ring) { if (this.type[j.q[j.idx]] === PIPE) this.pvis[j.q[j.idx]] = 1; j.idx++; }
       if (j.idx >= j.q.length) g.splice(k, 1);
     }
+  }
+
+  /** Führt das Rohrpixel weiter? (ein Nachbar mit größerem Abstand oder offenes Ende) */
+  pipeLeadsOn(j: number, ch: number): boolean {
+    const { pdist: pd, type, w, h } = this, x = j % w, y = (j / w) | 0, d = pd[j];
+    for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) {
+      const nx = x + dx, ny = y + dy; if ((!dx && !dy) || nx < 0 || ny < 0 || nx >= w || ny >= h) continue;
+      const k = ny * w + nx;
+      if (type[k] === PIPE && this.pprev[k] === ch && pd[k] > d) return true;
+    }
+    return this.pipeOpen(j);
   }
 
   /** Hat das Rohrpixel eine freie Nachbarzelle (offenes Ende)? */
