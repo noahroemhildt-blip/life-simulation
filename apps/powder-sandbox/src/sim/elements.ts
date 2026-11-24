@@ -247,6 +247,7 @@ export const ELEMENTS: ElementDef[] = [
   { key: 'IF', name: 'IF', desc: 'Configurable condition (temperature, pressure, voltage, touch …, with AND / OR) · sends a power signal when true · set it up in the panel below', cat: 'logic', state: 'solid', color: [130, 90, 210], temp: 22, rho: [2500, 2500, 1], k: [1.2, 1.2, 0.025], melt: 1500, boil: 3000 },
   { key: 'TIMR', name: 'Timer', desc: 'Clock · sends a power signal on and off every N steps', cat: 'logic', state: 'solid', color: [60, 170, 210], temp: 22, rho: [2500, 2500, 1], k: [1.2, 1.2, 0.025], melt: 1500, boil: 3000 },
   { key: 'DLAY', name: 'Delay', desc: 'Passes the input signal on N steps later', cat: 'logic', state: 'solid', color: [220, 130, 190], temp: 22, rho: [2500, 2500, 1], k: [1.2, 1.2, 0.025], melt: 1500, boil: 3000 },
+  { key: 'WIFI', name: 'WiFi', desc: 'Wireless · all WiFi blocks on the same channel are linked: if one receives power, all of them send', cat: 'logic', state: 'solid', color: [70, 200, 150], temp: 22, rho: [2500, 2500, 1], k: [1.2, 1.2, 0.025], melt: 1500, boil: 3000 },
   { key: 'NOT', name: 'NOT', desc: 'Sends a power signal while its input is not powered', cat: 'logic', state: 'solid', color: [210, 80, 90], temp: 22, rho: [2500, 2500, 1], k: [1.2, 1.2, 0.025], melt: 1500, boil: 3000 },
   { key: 'FLAM', name: 'Flame gas', desc: 'Burning gas cloud (internal field species)', cat: 'gas', state: 'gas', color: [255, 150, 50], temp: 1000, rho: [1800, 1500, 1.2], k: [0.2, 0.15, 0.08], hidden: true },
 ];

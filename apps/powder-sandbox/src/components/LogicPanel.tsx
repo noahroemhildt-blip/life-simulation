@@ -1,5 +1,5 @@
 import { ELEMENTS } from '../sim/elements';
-import { Cond, CondSrc, OPS, Rule, SOURCES, VOLTAGES, defaultCond, describe, isBool } from '../sim/logic';
+import { Cond, CondSrc, MAX_CHANNEL, OPS, Rule, SOURCES, VOLTAGES, defaultCond, describe, isBool } from '../sim/logic';
 
 const sel = 'h-6 rounded border border-border bg-background px-1 text-[11px] text-foreground';
 const MATERIALS = ELEMENTS.filter((e) => !e.hidden && e.cat !== 'tools' && e.cat !== 'logic');
@@ -70,6 +70,14 @@ export default function LogicPanel({ kind, rule, onChange }: { kind: string; rul
             <select className={sel} value={rule.n} onChange={(e) => onChange({ ...rule, n: Number(e.target.value) })}>
               {[1, 2, 5, 10, 20, 31].map((n) => <option key={n} value={n}>{n} steps</option>)}
             </select>
+          </>
+        )}
+        {kind === 'WIFI' && (
+          <>
+            <span className="text-[11px] text-muted-foreground">channel</span>
+            <input type="number" min={1} max={MAX_CHANNEL} className={sel + ' w-14 font-mono'} value={rule.n}
+              onChange={(e) => onChange({ ...rule, n: Math.max(1, Math.min(MAX_CHANNEL, Math.round(Number(e.target.value) || 1))) })} title="Channel (1–99): blocks on the same channel are linked" />
+            <span className="text-[11px] text-muted-foreground">powered input → all on channel send</span>
           </>
         )}
         {kind === 'NOT' && <span className="text-[11px] text-muted-foreground">while the input is not powered</span>}
