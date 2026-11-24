@@ -171,6 +171,7 @@ const FIBROUS = ['WOOD', 'PLNT', 'ALGA', 'TBUD', 'TREE'];
 const BREAK_CLS = new Uint8Array(E.length);
 E.forEach((e, k) => { const m = e.breaks?.mode; BREAK_CLS[k] = m === 'ductile' ? 1 : m === 'fibrous' ? 2 : m === 'brittle' ? 0 : DUCTILE.includes(e.key) ? 1 : FIBROUS.includes(e.key) ? 2 : 0; });
 const DMG_RATE = [255, 40, 150];
+const STRIPE = [[190, 70, 70], [70, 170, 90], [80, 110, 210]];
 /** Festigkeit je Stoff (Druckeinheiten), vorberechnet – gleicht strength() */
 const STR_T = new Float32Array(E.length);
 E.forEach((e, k) => { STR_T[k] = e.breaks ? e.breaks.p * (e.explosive ? 1 : 2.5) : 12 + RHO[k * 3] / 500; }); // Schaden je Schritt bei r − 0,6 = 1
@@ -233,7 +234,7 @@ export class Sim {
   count = 0;
   /** Elektronik: Spannung des Funkens, Sensor-Schwellwert, Rohrinhalt/-verbindung, E-Wand-Overlay */
   volt: Float32Array; thr: Float32Array; pc: Uint8Array; pcc: Uint8Array; pct: Float32Array; ptr: Uint8Array; dmg: Uint8Array; statQ: number[] = []; statMark: Int32Array = new Int32Array(0); statStamp = 0;
-  pnext: Int32Array; pprev: Uint8Array; pdist: Uint16Array; pdirDirty = false; pdQ: number[] = []; ew: Uint8Array; ewOpen: Int16Array; ewList: number[] = [];
+  pnext: Int32Array; pprev: Uint8Array; pdist: Uint16Array; pvis: Uint8Array; pstamp: Int32Array; pstampN = 0; pgrow: { q: number[]; idx: number; ring: number }[] = []; pdirDirty = false; pdQ: number[] = []; ew: Uint8Array; ewOpen: Int16Array; ewList: number[] = [];
   devDx = 1; devDy = 0; lastBolt = -100;
   /** Rohr-Spuren (eine je Bahn der Pinselbreite), Zeichenrichtung */
   ewStamp: Int32Array = new Int32Array(0); ewStack: number[] = [];
@@ -250,7 +251,7 @@ export class Sim {
     this.pvx = new Float32Array(n); this.pvy = new Float32Array(n);
     this.lat = new Float32Array(n); this.wet = new Uint8Array(n);
     this.volt = new Float32Array(n); this.thr = new Float32Array(n); this.pc = new Uint8Array(n); this.pcc = new Uint8Array(n); this.pct = new Float32Array(n); this.ptr = new Uint8Array(n); this.dmg = new Uint8Array(n); this.statMark = new Int32Array(n);
-    this.pnext = new Int32Array(n).fill(-1); this.pdist = new Uint16Array(n); this.pprev = new Uint8Array(n); this.ew = new Uint8Array(n); this.ewOpen = new Int16Array(n); this.ewStamp = new Int32Array(n); this.pwr = new Uint8Array(n); this.drv = new Int32Array(n); this.lreg = new Uint32Array(n); this.netStamp = new Int32Array(n);
+    this.pnext = new Int32Array(n).fill(-1); this.pdist = new Uint16Array(n); this.pvis = new Uint8Array(n); this.pstamp = new Int32Array(n); this.pprev = new Uint8Array(n); this.ew = new Uint8Array(n); this.ewOpen = new Int16Array(n); this.ewStamp = new Int32Array(n); this.pwr = new Uint8Array(n); this.drv = new Int32Array(n); this.lreg = new Uint32Array(n); this.netStamp = new Int32Array(n);
     this.cw = Math.ceil(w / CELL); this.ch = Math.ceil(h / CELL);
     const cn = this.cw * this.ch;
     this.pres = new Float32Array(cn); this.vx = new Float32Array(cn); this.vy = new Float32Array(cn);
@@ -273,7 +274,7 @@ export class Sim {
     this.lat.fill(0); this.wet.fill(0);
     this.type.fill(0); this.life.fill(0); this.temp.fill(AMBIENT); this.pvx.fill(0); this.pvy.fill(0);
     this.en = 0; this.pres.fill(0); this.vx.fill(0); this.vy.fill(0); this.hv.fill(AMBIENT); this.block.fill(0); this.glow.fill(0);
-    this.dmg.fill(0); this.statQ = []; this.ptr.fill(0); this.pc.fill(0); this.pnext.fill(-1); this.pdist.fill(0); this.pprev.fill(0); this.ew.fill(0); this.ewOpen.fill(0); this.ewList = []; this.pwr.fill(0); this.drv.fill(0); this.lreg.fill(0); this.pwrList.length = 0;
+    this.dmg.fill(0); this.statQ = []; this.ptr.fill(0); this.pc.fill(0); this.pnext.fill(-1); this.pdist.fill(0); this.pvis.fill(0); this.pstamp.fill(0); this.pgrow = []; this.pprev.fill(0); this.ew.fill(0); this.ewOpen.fill(0); this.ewList = []; this.pwr.fill(0); this.drv.fill(0); this.lreg.fill(0); this.pwrList.length = 0;
     this.ccnt.fill(0); this.wakeAll(); this.gf.clear();
   }
 
@@ -339,7 +340,7 @@ export class Sim {
     this.pvx[i] = 0; this.pvy[i] = 0;
     this.lat[i] = 0; this.wet[i] = 0; this.dmg[i] = 0;
     this.thr[i] = t === TSNS ? 100 : t === PSNS ? 2 : 0;
-    if (t !== PIPE) { if (this.pdist[i]) this.pdirDirty = true; this.pnext[i] = -1; this.pprev[i] = 0; this.pc[i] = 0; this.ptr[i] = 0; this.pdist[i] = 0; }
+    if (t !== PIPE) { if (this.pdist[i]) this.pdirDirty = true; this.pnext[i] = -1; this.pprev[i] = 0; this.pc[i] = 0; this.ptr[i] = 0; this.pdist[i] = 0; this.pvis[i] = 0; }
     // Neue Teilchen erhalten eine feste Musterung; bei Umwandlung (Bruch, Schmelzen) bleibt die Farbvariation erhalten
     if (fresh) this.shade[i] = pattern(e.key, i % this.w, (i / this.w) | 0);
   }
@@ -1053,6 +1054,7 @@ export class Sim {
     this.netStep();
     for (let k = 0; k < airCfg.substeps; k++) this.updateAir();
     this.gf.step(this);
+    this.growStripes();
     this.statics();
     const { w, h, type } = this;
     const l2r = this.frame % 2 === 0;
@@ -1884,13 +1886,14 @@ export class Sim {
   pipeStep(i: number, x: number, y: number) {
     const { pc, pnext, pprev, type, w, h } = this;
     const ch = pprev[i], pd = this.pdist;
-    if (this.pdirDirty) { this.pdirDirty = false; pd.fill(0); }
+    if (this.pdirDirty) { this.pdirDirty = false; pd.fill(0); this.pvis.fill(0); this.pgrow = []; }
     if ((this.frame & 3) === 0) this.pipeChannelCheck(i, x, y);
     if (this.ptr[i] > 0 && !pc[i]) this.ptr[i] = Math.max(0, this.ptr[i] - 4); // Spur des Flusses verblasst
     if (pc[i]) {
       if (this.moved[i] === this.frame) return;
       const from = pnext[i];
-      if (!pd[i]) this.floodDir(from >= 0 && type[from] === PIPE ? from : i, ch);
+      if (!pd[i]) { this.seedNet(i); if (!pd[i]) return; }
+      if (!this.pvis[i]) return; // Streifen ist noch nicht bis hierher gewachsen
       const di = pd[i];
       // Flussrichtung: weg von der Herkunft; bevorzugt geradeaus weiter (Pfad), sonst zufällig unter den freien Nachbarn
       const fx = from >= 0 ? x - (from % w) : 0, fy = from >= 0 ? y - ((from / w) | 0) : 0;
@@ -1899,7 +1902,7 @@ export class Sim {
         const nx = x + dx, ny = y + dy;
         if ((!dx && !dy) || nx < 0 || ny < 0 || nx >= w || ny >= h) continue;
         const j = ny * w + nx;
-        if (j === from || type[j] !== PIPE || pprev[j] !== ch || pc[j] || this.moved[j] === this.frame || pd[j] <= di) continue; // nur in Flussrichtung (Abstand zum Einlass wächst)
+        if (j === from || type[j] !== PIPE || pprev[j] !== ch || pc[j] || this.moved[j] === this.frame || !this.pvis[j] || pd[j] <= di) continue; // nur in Streifenrichtung
         nc++;
         const dot = dx * fx + dy * fy;
         if (dot > bestDot) { bestDot = dot; bestN = 1; cand = j; }
@@ -1929,7 +1932,8 @@ export class Sim {
     }
     if (this.life[i] > 0) { this.life[i]--; return; }
     if (this.moved[i] === this.frame) return;
-    if (pd[i] > 1) return; // nur das Einlassende saugt, alle anderen offenen Enden geben nur aus
+    if (!pd[i]) { if (this.pipeOpen(i)) this.seedNet(i); if (!pd[i]) return; }
+    if (!this.pvis[i] || pd[i] > 1) return; // nur der Anfang des Streifens saugt, alle anderen offenen Enden geben nur aus
     let open = -1;
     for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) {
       const nx = x + dx, ny = y + dy;
@@ -1937,7 +1941,7 @@ export class Sim {
       const j = ny * w + nx, tj = type[j], st = STATE[tj];
       if (!tj) { if (open < 0 && !(this.ew[j] && !this.ewOpen[j])) open = j; continue; }
       if ((st !== S_POWDER && st !== S_LIQUID && st !== S_GAS) || this.moved[j] === this.frame) continue;
-      if (!pd[i]) this.floodDir(i, ch); pc[i] = tj; this.pcc[i] = this.ctype[j]; this.pct[i] = this.temp[j]; pnext[i] = -1; type[j] = 0; this.moved[i] = this.frame; this.ptr[i] = 255;
+      pc[i] = tj; this.pcc[i] = this.ctype[j]; this.pct[i] = this.temp[j]; pnext[i] = -1; type[j] = 0; this.moved[i] = this.frame; this.ptr[i] = 255;
       return;
     }
     if (open < 0) return;
@@ -1964,7 +1968,7 @@ export class Sim {
     const ox = open % w, oy = (open / w) | 0;
     let best = -1, bv = 0.12;
     for (let k = 0; k < GAS_SPECIES.length; k++) { const v = this.gf.at(k, ox, oy); if (v > bv) { bv = v; best = k; } }
-    if (best >= 0 && this.gf.take(best, ox, oy, 1) > 0.05) { if (!pd[i]) this.floodDir(i, ch); pc[i] = GAS_SPECIES[best].eid; this.pcc[i] = 0; this.pct[i] = this.temp[i]; pnext[i] = -1; this.moved[i] = this.frame; }
+    if (best >= 0 && this.gf.take(best, ox, oy, 1) > 0.05) { pc[i] = GAS_SPECIES[best].eid; this.pcc[i] = 0; this.pct[i] = this.temp[i]; pnext[i] = -1; this.moved[i] = this.frame; }
   }
 
   /** Richtung wie in TPT: vom Einlass (Seed + offene Rohrpixel in 2 Zellen Umkreis = Abstand 1) breitet sich der Abstand durch das ganze Rohr aus;
@@ -1976,7 +1980,7 @@ export class Sim {
     for (let dy = -2; dy <= 2; dy++) for (let dx = -2; dx <= 2; dx++) {
       const nx = sx + dx, ny = sy + dy; if (nx < 0 || ny < 0 || nx >= w || ny >= h) continue;
       const j = ny * w + nx;
-      if (type[j] === PIPE && this.pprev[j] === ch && (j === seed || this.pipeOpen(j))) { pd[j] = 1; q.push(j); }
+      if (type[j] === PIPE && this.pprev[j] === ch && (j === seed || this.pipeOpen(j))) { pd[j] = 1; this.pvis[j] = 1; q.push(j); }
     }
     for (let k = 0; k < q.length; k++) {
       const c = q[k], cx = c % w, cy = (c / w) | 0, d = pd[c] + 1;
@@ -1985,6 +1989,32 @@ export class Sim {
         const j = ny * w + nx;
         if (type[j] === PIPE && this.pprev[j] === ch && (!pd[j])) { pd[j] = Math.min(d, 65535); q.push(j); }
       }
+    }
+    this.pgrow.push({ q: q.slice(), idx: 0, ring: 0 });
+  }
+
+  /** Streifen wachsen wie in TPT: der Anfang liegt am ältesten gemalten offenen Rohrende des Netzes, von dort wächst je 2 Bilder ein Ring weiter */
+  seedNet(i: number) {
+    const { type, w, h, pstamp, pprev } = this, ch = pprev[i], seen = new Set<number>([i]), st = [i];
+    let best = -1, bs = 1e18;
+    while (st.length) {
+      const c = st.pop()!, cx = c % w, cy = (c / w) | 0;
+      if (this.pipeOpen(c) && pstamp[c] < bs) { bs = pstamp[c]; best = c; }
+      for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) {
+        const nx = cx + dx, ny = cy + dy; if ((!dx && !dy) || nx < 0 || ny < 0 || nx >= w || ny >= h) continue;
+        const j = ny * w + nx;
+        if (type[j] === PIPE && pprev[j] === ch && !seen.has(j)) { seen.add(j); st.push(j); }
+      }
+    }
+    if (best >= 0) this.floodDir(best, ch);
+  }
+  growStripes() {
+    const g = this.pgrow; if (!g.length) return;
+    for (let k = g.length - 1; k >= 0; k--) {
+      const j = g[k];
+      if ((this.frame & 1) === 0) j.ring++;
+      while (j.idx < j.q.length && this.pdist[j.q[j.idx]] <= j.ring) { if (this.type[j.q[j.idx]] === PIPE) this.pvis[j.q[j.idx]] = 1; j.idx++; }
+      if (j.idx >= j.q.length) g.splice(k, 1);
     }
   }
 
@@ -2232,7 +2262,7 @@ export class Sim {
       if (x < 0 || y < 0 || x >= this.w || y >= this.h) continue;
       const i = y * this.w + x, cur = this.type[i];
       if (cur && !(cur === ID.BRCK && this.ctype[i] === SHELL)) continue;
-      this.place(i, PIPE); placed.push(i);
+      this.place(i, PIPE); placed.push(i); this.pstamp[i] = ++this.pstampN;
       let ch = 0;
       for (let ey = -1; ey <= 1 && !ch; ey++) for (let ex = -1; ex <= 1; ex++) {
         const nx = x + ex, ny = y + ey;
@@ -2501,10 +2531,10 @@ export class Sim {
           const k = this.pprev[i];
           cr = 60 + (k === 1 ? 110 : 0); cg = 62 + (k === 2 ? 110 : 0); cb = 66 + (k === 3 ? 110 : 0);
           if (k) { cr *= k === 1 ? 1 : 0.55; cg *= k === 2 ? 1 : 0.55; cb *= k === 3 ? 1 : 0.55; }
+          if (!k && this.pvis[i]) { const sc = STRIPE[this.pdist[i] % 3]; cr = sc[0]; cg = sc[1]; cb = sc[2]; } // wachsende bunte Streifen: Reihenfolge rot→grün→blau zeigt die Flussrichtung
           const tr = this.ptr[i] / 255;
           if (this.pc[i]) { const pt = this.pc[i], g2 = pt === FRZN || pt === MELT || pt === VAPR || pt === PWDR || pt === DSTG; const pcol = variant(g2 ? this.pcc[i] : pt, shade[i]); cr = pcol[0] * 0.92 + 12; cg = pcol[1] * 0.92 + 12; cb = pcol[2] * 0.92 + 12; }
           else if (tr > 0) { cr += tr * 55; cg += tr * 55; cb += tr * 60; }
-          else if (this.pipeOpen(i)) { if (this.life[i] > 0) { cr += 70; cg += 35; } else { cg += 55; cb += 30; } } // Ausgabeende orange, Eingang grün
         }
         else if (t === CLNE && this.ctype[i]) { const cc = E[this.ctype[i]].color; cr = cr * 0.75 + cc[0] * 0.25; cg = cg * 0.75 + cc[1] * 0.25; cb = cb * 0.75 + cc[2] * 0.25; }
         else if ((t === TSNS || t === PSNS || t === LSNS) && life[i] > 0) { cr += 50; cg += 50; cb += 30; }
@@ -2576,7 +2606,7 @@ export class Sim {
       this.type[a] = o.type[b]; this.ctype[a] = o.ctype[b]; this.shade[a] = o.shade[b]; this.temp[a] = o.temp[b];
       this.life[a] = o.life[b]; this.pvx[a] = o.pvx[b]; this.pvy[a] = o.pvy[b]; this.lat[a] = o.lat[b]; this.wet[a] = o.wet[b]; this.dmg[a] = o.dmg[b];
       this.volt[a] = o.volt[b]; this.thr[a] = o.thr[b]; this.pc[a] = o.pc[b]; this.pcc[a] = o.pcc[b]; this.pct[a] = o.pct[b];
-      this.pprev[a] = o.pprev[b]; this.pdist[a] = o.pdist[b]; this.ew[a] = o.ew[b]; this.ewOpen[a] = o.ewOpen[b];
+      this.pprev[a] = o.pprev[b]; this.pdist[a] = o.pdist[b]; this.pvis[a] = o.pvis[b]; this.pstamp[a] = o.pstamp[b]; this.ew[a] = o.ew[b]; this.ewOpen[a] = o.ewOpen[b];
       if (o.ew[b]) this.ewList.push(a);
       const pn = o.pnext[b];
       if (pn >= 0) { const px = pn % o.w, py = (pn / o.w) | 0; this.pnext[a] = px < this.w && py < this.h ? py * this.w + px : -1; }
