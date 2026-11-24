@@ -223,7 +223,7 @@ export class Sim {
   evx = new Float32Array(EMAX); evy = new Float32Array(EMAX); elife = new Int16Array(EMAX);
   count = 0;
   /** Elektronik: Spannung des Funkens, Sensor-Schwellwert, Rohrinhalt/-verbindung, E-Wand-Overlay */
-  volt: Float32Array; thr: Float32Array; pc: Uint8Array; pcc: Uint8Array; pct: Float32Array;
+  volt: Float32Array; thr: Float32Array; pc: Uint8Array; pcc: Uint8Array; pct: Float32Array; ptr: Uint8Array;
   pnext: Int32Array; pprev: Uint8Array; ew: Uint8Array; ewOpen: Int16Array; ewList: number[] = [];
   devDx = 1; devDy = 0; lastBolt = -100;
   /** Rohr-Spuren (eine je Bahn der Pinselbreite), Zeichenrichtung */
@@ -240,7 +240,7 @@ export class Sim {
     this.temp = new Float32Array(n).fill(AMBIENT); this.life = new Int16Array(n); this.moved = new Uint32Array(n);
     this.pvx = new Float32Array(n); this.pvy = new Float32Array(n);
     this.lat = new Float32Array(n); this.wet = new Uint8Array(n);
-    this.volt = new Float32Array(n); this.thr = new Float32Array(n); this.pc = new Uint8Array(n); this.pcc = new Uint8Array(n); this.pct = new Float32Array(n);
+    this.volt = new Float32Array(n); this.thr = new Float32Array(n); this.pc = new Uint8Array(n); this.pcc = new Uint8Array(n); this.pct = new Float32Array(n); this.ptr = new Uint8Array(n);
     this.pnext = new Int32Array(n).fill(-1); this.pprev = new Uint8Array(n); this.ew = new Uint8Array(n); this.ewOpen = new Int16Array(n); this.ewStamp = new Int32Array(n); this.pwr = new Uint8Array(n); this.drv = new Int32Array(n); this.lreg = new Uint32Array(n); this.netStamp = new Int32Array(n);
     this.cw = Math.ceil(w / CELL); this.ch = Math.ceil(h / CELL);
     const cn = this.cw * this.ch;
@@ -264,7 +264,7 @@ export class Sim {
     this.lat.fill(0); this.wet.fill(0);
     this.type.fill(0); this.life.fill(0); this.temp.fill(AMBIENT); this.pvx.fill(0); this.pvy.fill(0);
     this.en = 0; this.pres.fill(0); this.vx.fill(0); this.vy.fill(0); this.hv.fill(AMBIENT); this.block.fill(0); this.glow.fill(0);
-    this.pc.fill(0); this.pnext.fill(-1); this.pprev.fill(0); this.ew.fill(0); this.ewOpen.fill(0); this.ewList = []; this.pwr.fill(0); this.drv.fill(0); this.lreg.fill(0); this.pwrList.length = 0;
+    this.ptr.fill(0); this.pc.fill(0); this.pnext.fill(-1); this.pprev.fill(0); this.ew.fill(0); this.ewOpen.fill(0); this.ewList = []; this.pwr.fill(0); this.drv.fill(0); this.lreg.fill(0); this.pwrList.length = 0;
     this.ccnt.fill(0); this.wakeAll(); this.gf.clear();
   }
 
@@ -330,7 +330,7 @@ export class Sim {
     this.pvx[i] = 0; this.pvy[i] = 0;
     this.lat[i] = 0; this.wet[i] = 0;
     this.thr[i] = t === TSNS ? 100 : t === PSNS ? 2 : 0;
-    if (t !== PIPE) { this.pnext[i] = -1; this.pprev[i] = 0; this.pc[i] = 0; }
+    if (t !== PIPE) { this.pnext[i] = -1; this.pprev[i] = 0; this.pc[i] = 0; this.ptr[i] = 0; }
     // Neue Teilchen erhalten eine feste Musterung; bei Umwandlung (Bruch, Schmelzen) bleibt die Farbvariation erhalten
     if (fresh) this.shade[i] = pattern(e.key, i % this.w, (i / this.w) | 0);
   }
@@ -1794,6 +1794,7 @@ export class Sim {
     const { pc, pnext, pprev, type, w, h } = this;
     const ch = pprev[i];
     if ((this.frame & 3) === 0) this.pipeChannelCheck(i, x, y);
+    if (this.ptr[i] > 0 && !pc[i]) this.ptr[i] = Math.max(0, this.ptr[i] - 4); // Spur des Flusses verblasst
     if (pc[i]) {
       if (this.moved[i] === this.frame) return;
       const from = pnext[i];
@@ -1811,7 +1812,7 @@ export class Sim {
         else if (dot === bestDot && rnd() * ++bestN < 1) cand = j;
       }
       if (cand >= 0) {
-        pc[cand] = pc[i]; this.pcc[cand] = this.pcc[i]; this.pct[cand] = this.pct[i]; pnext[cand] = i; this.moved[cand] = this.frame; pc[i] = 0;
+        pc[cand] = pc[i]; this.pcc[cand] = this.pcc[i]; this.pct[cand] = this.pct[i]; pnext[cand] = i; this.moved[cand] = this.frame; pc[i] = 0; this.ptr[cand] = 255; this.ptr[i] = 255;
         return;
       }
       if (from >= 0) { // kam aus dem Rohr, kein Weg weiter → am offenen Ende ausgeben
@@ -1825,7 +1826,7 @@ export class Sim {
           if (dot > bd) { bd = dot; bn = 1; ej = j; } else if (dot === bd && rnd() * ++bn < 1) ej = j;
         }
         if (ej >= 0) {
-          this.place(ej, pc[i], this.pct[i]); this.ctype[ej] = this.pcc[i]; this.moved[ej] = this.frame; pc[i] = 0;
+          this.place(ej, pc[i], this.pct[i]); this.ctype[ej] = this.pcc[i]; this.moved[ej] = this.frame; pc[i] = 0; this.ptr[i] = 255;
           this.life[i] = 255; // Ausgabeende: saugt vorerst nicht
           return;
         }
@@ -1841,10 +1842,27 @@ export class Sim {
       const j = ny * w + nx, tj = type[j], st = STATE[tj];
       if (!tj) { if (open < 0 && !(this.ew[j] && !this.ewOpen[j])) open = j; continue; }
       if ((st !== S_POWDER && st !== S_LIQUID && st !== S_GAS) || this.moved[j] === this.frame) continue;
-      pc[i] = tj; this.pcc[i] = this.ctype[j]; this.pct[i] = this.temp[j]; pnext[i] = -1; type[j] = 0; this.moved[i] = this.frame;
+      pc[i] = tj; this.pcc[i] = this.ctype[j]; this.pct[i] = this.temp[j]; pnext[i] = -1; type[j] = 0; this.moved[i] = this.frame; this.ptr[i] = 255;
       return;
     }
     if (open < 0) return;
+    // Sog: ein Teilchen in 2–3 Zellen Abstand wird je Bild eine Zelle zum offenen Rohrende gezogen (sichtbares Einsaugen); direkt angrenzende werden oben aufgenommen
+    {
+      let pj = -1, pk = -1, np = 0;
+      for (let d = 2; d <= 3 && pj < 0; d++) {
+        for (let dy = -d; dy <= d; dy++) for (let dx = -d; dx <= d; dx++) {
+          if (Math.max(Math.abs(dx), Math.abs(dy)) !== d) continue;
+          const nx = x + dx, ny = y + dy;
+          if (nx < 0 || ny < 0 || nx >= w || ny >= h) continue;
+          const j = ny * w + nx, tj = type[j], st = STATE[tj];
+          if (!tj || (st !== S_POWDER && st !== S_LIQUID) || this.moved[j] === this.frame) continue;
+          const kx = nx - Math.sign(dx), ky = ny - Math.sign(dy), k = ky * w + kx;
+          if (type[k] || (this.ew[k] && !this.ewOpen[k])) continue;
+          if (++np && rnd() * np < 1) { pj = j; pk = k; }
+        }
+      }
+      if (pj >= 0) { this.swap(pj, pk); this.moved[pk] = this.frame; }
+    }
     // offenes Pixel zieht die Luft zu sich und saugt Gas aus dem Konzentrationsfeld an
     const c = this.cell(x, y); this.pres[c] = Math.max(this.pres[c] - 0.01, -MAX_P);
     if (!this.gf.active) return;
@@ -1852,6 +1870,18 @@ export class Sim {
     let best = -1, bv = 0.12;
     for (let k = 0; k < GAS_SPECIES.length; k++) { const v = this.gf.at(k, ox, oy); if (v > bv) { bv = v; best = k; } }
     if (best >= 0 && this.gf.take(best, ox, oy, 1) > 0.05) { pc[i] = GAS_SPECIES[best].eid; this.pcc[i] = 0; this.pct[i] = this.temp[i]; pnext[i] = -1; this.moved[i] = this.frame; }
+  }
+
+  /** Hat das Rohrpixel eine freie Nachbarzelle (offenes Ende)? */
+  pipeOpen(i: number) {
+    const x = i % this.w, y = (i / this.w) | 0;
+    for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) {
+      const nx = x + dx, ny = y + dy;
+      if ((!dx && !dy) || nx < 0 || ny < 0 || nx >= this.w || ny >= this.h) continue;
+      const j = ny * this.w + nx;
+      if (!this.type[j] && !(this.ew[j] && !this.ewOpen[j])) return true;
+    }
+    return false;
   }
 
   /** Kanäle wie in TPT: ein bestromtes PSCN (rot), INST (grün) oder NSCN (blau) am Rohr färbt das ganze zusammenhängende Rohr ein */
@@ -2345,8 +2375,15 @@ export class Sim {
         else if (t === ID.NEON && life[i] > 0) { cr = 255; cg = 80; cb = 60; }
         else if (this.pwr[i] && E[t].conductor) { cr = cr * 0.3 + 255 * 0.7; cg = cg * 0.3 + 225 * 0.7; cb = cb * 0.3 + 140 * 0.7; } // jeder stromführende Leiter verschiebt seine Farbe leicht ins Warme
         else if (t === SWCH && this.ctype[i] === 1) { cr = 150; cg = 230; cb = 90; }
-        else if (t === PIPE && this.pc[i]) { const pt = this.pc[i], g2 = pt === FRZN || pt === MELT || pt === VAPR || pt === PWDR || pt === DSTG; const pcol = variant(g2 ? this.pcc[i] : pt, shade[i]); cr = pcol[0] * 0.8 + 15; cg = pcol[1] * 0.8 + 15; cb = pcol[2] * 0.8 + 15; }
-        if (t === PIPE && this.pprev[i]) { const k = this.pprev[i]; cr = cr * 0.75 + (k === 1 ? 70 : 0); cg = cg * 0.75 + (k === 2 ? 70 : 0); cb = cb * 0.75 + (k === 3 ? 70 : 0); }
+        else if (t === PIPE) { // Rohr wie in TPT: graues Rohr, Kanalfarbe, Inhalt in Teilchenfarbe, Flussspur verblasst, offene Enden markiert
+          const k = this.pprev[i];
+          cr = 60 + (k === 1 ? 110 : 0); cg = 62 + (k === 2 ? 110 : 0); cb = 66 + (k === 3 ? 110 : 0);
+          if (k) { cr *= k === 1 ? 1 : 0.55; cg *= k === 2 ? 1 : 0.55; cb *= k === 3 ? 1 : 0.55; }
+          const tr = this.ptr[i] / 255;
+          if (this.pc[i]) { const pt = this.pc[i], g2 = pt === FRZN || pt === MELT || pt === VAPR || pt === PWDR || pt === DSTG; const pcol = variant(g2 ? this.pcc[i] : pt, shade[i]); cr = pcol[0] * 0.92 + 12; cg = pcol[1] * 0.92 + 12; cb = pcol[2] * 0.92 + 12; }
+          else if (tr > 0) { cr += tr * 55; cg += tr * 55; cb += tr * 60; }
+          else if (this.pipeOpen(i)) { if (this.life[i] > 0) { cr += 70; cg += 35; } else { cg += 55; cb += 30; } } // Ausgabeende orange, Eingang grün
+        }
         else if (t === CLNE && this.ctype[i]) { const cc = E[this.ctype[i]].color; cr = cr * 0.75 + cc[0] * 0.25; cg = cg * 0.75 + cc[1] * 0.25; cb = cb * 0.75 + cc[2] * 0.25; }
         else if ((t === TSNS || t === PSNS || t === LSNS) && life[i] > 0) { cr += 50; cg += 50; cb += 30; }
         else if (LOGIC[t] && life[i] > 0) { cr = cr * 0.35 + 255 * 0.65; cg = cg * 0.35 + 255 * 0.65; cb = cb * 0.35 + 220 * 0.65; }
