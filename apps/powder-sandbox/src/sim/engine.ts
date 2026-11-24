@@ -48,7 +48,7 @@ const POWERED = new Uint8Array(E.length);
 for (const k of [LAMP, FAN, LASR, PELT, EMAG]) POWERED[k] = 1;
 /** Logik-Bauteile: lesen benachbarte Netze und speisen bei wahrer Bedingung eigene Signale ein */
 const LOGIC = new Uint8Array(E.length);
-for (const k of ['IF', 'TIMR', 'DLAY', 'NOT']) LOGIC[ID[k]] = 1;
+for (const k of ['IF', 'TIMR', 'DLAY', 'NOT', 'WIFI']) LOGIC[ID[k]] = 1;
 /** Spezifischer Widerstand relativ zu Silber (≈ ρ / 1,6·10⁻⁸ Ω·m) */
 const RES_KEY: Record<string, number> = {
   SLVR: 1, WIRE: 1.06, GOLD: 1.5, ALUM: 1.7, MGNS: 2.8, SODM: 3, ZINC: 3.7, TUNG: 3.4, CADM: 4.6, LITH: 5.8, METL: 6.1, TIN: 7, BRNZ: 9,
@@ -234,6 +234,7 @@ export class Sim {
   count = 0;
   /** Elektronik: Spannung des Funkens, Sensor-Schwellwert, Rohrinhalt/-verbindung, E-Wand-Overlay */
   volt: Float32Array; thr: Float32Array; pc: Uint8Array; pcc: Uint8Array; pct: Float32Array; ptr: Uint8Array; dmg: Uint8Array; statQ: number[] = []; statMark: Int32Array = new Int32Array(0); statStamp = 0;
+  wifiOn = new Uint8Array(100);
   pnext: Int32Array; pprev: Uint8Array; pdist: Uint16Array; pvis: Uint8Array; pstamp: Int32Array; pstampN = 0; pgrow: { q: number[]; idx: number; ring: number }[] = []; pdirDirty = false; pdQ: number[] = []; ew: Uint8Array; ewOpen: Int16Array; ewList: number[] = [];
   devDx = 1; devDy = 0; lastBolt = -100;
   /** Rohr-Spuren (eine je Bahn der Pinselbreite), Zeichenrichtung */
@@ -2084,9 +2085,16 @@ export class Sim {
       const nx = x + dx, ny = y + dy;
       if ((!dx && !dy) || nx < 0 || ny < 0 || nx >= this.w || ny >= this.h) continue;
       const j = ny * this.w + nx;
-      if (this.pwr[j] > 0 && this.drv[j] !== i + 1 && !LOGIC[this.type[j]]) { on = true; if (this.volt[j] > v) v = this.volt[j]; }
+      if (this.pwr[j] > 0 && this.drv[j] !== i + 1 && !LOGIC[this.type[j]] && !this.wifiDriven(i, j)) { on = true; if (this.volt[j] > v) v = this.volt[j]; }
     }
     return { on, v };
+  }
+
+  /** Wird Leiter j von einem WiFi-Block desselben Kanals gespeist wie Block i? (verhindert Selbsthaltung über das Funknetz) */
+  wifiDriven(i: number, j: number) {
+    if (this.type[i] !== ID.WIFI) return false;
+    const d = this.drv[j] - 1;
+    return d >= 0 && this.type[d] === ID.WIFI && (this.rules[this.ctype[d]] ?? this.rules[0]).n === (this.rules[this.ctype[i]] ?? this.rules[0]).n;
   }
 
   logicCond(c: Cond, i: number, x: number, y: number, inp: { on: boolean; v: number }): boolean {
@@ -2136,6 +2144,7 @@ export class Sim {
     const inp = this.logicInput(i, x, y);
     switch (r.kind) {
       case 'NOT': return !inp.on;
+      case 'WIFI': return this.wifiOn[r.n] === 1;
       case 'DLAY': { const reg = (((this.lreg[i] << 1) | (inp.on ? 1 : 0)) >>> 0); this.lreg[i] = reg; return ((reg >>> (r.n - 1)) & 1) === 1; }
       case 'TIMR': { const t = (this.thr[i] + 1) % (2 * r.n); this.thr[i] = t; return t < r.n; }
       default: {
@@ -2165,6 +2174,9 @@ export class Sim {
     // 2) Quellen sammeln
     const sIdx: number[] = [], sV: number[] = [], sKind: number[] = []; // Art: 0 Batterie/Logik, 1 Funke
     const n = w * h;
+    // WiFi: ein Kanal sendet, sobald irgendein Block darauf Strom am Eingang hat
+    this.wifiOn.fill(0);
+    for (let i = 0; i < n; i++) if (type[i] === ID.WIFI && this.logicInput(i, i % w, (i / w) | 0).on) this.wifiOn[(this.rules[ctype[i]] ?? this.rules[0]).n] = 1;
     for (let i = 0; i < n; i++) {
       const t = type[i];
       if (t === 0) continue;
@@ -2755,7 +2767,7 @@ function pattern(key: string, x: number, y: number): number {
 /** Schnellpfad-Farbtabelle: Feststoffe, Pulver und Flüssigkeiten ohne Sonderfarbe lesen ihre Farbe als fertig gepackten 32-Bit-Wert (0xAABBGGRR) */
 const FASTCOL = new Uint8Array(E.length), LIFECOL = new Uint8Array(E.length);
 {
-  const special = new Set<number>([ID['IF'], ID.TIMR, ID.DLAY, ID['NOT'], ID.FIRE, SPRK, FRZN, MELT, VAPR, PWDR, DSTG, ID.LAVA, ID.SWCH, ID.PIPE, ID.CLNE]);
+  const special = new Set<number>([ID['IF'], ID.TIMR, ID.DLAY, ID['NOT'], ID.WIFI, ID.FIRE, SPRK, FRZN, MELT, VAPR, PWDR, DSTG, ID.LAVA, ID.SWCH, ID.PIPE, ID.CLNE]);
   E.forEach((e, k) => {
     const st = STATE[k];
     FASTCOL[k] = (st === S_SOLID || st === S_POWDER || st === S_LIQUID) && !special.has(k) ? 1 : 0;
