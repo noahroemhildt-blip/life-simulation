@@ -29,7 +29,7 @@ export interface ElementDef {
   explosive?: number;
   conductor?: boolean;
   life?: number;
-  breaks?: { p: number; to: string };
+  breaks?: { p: number; to: string; /** Bruchverhalten: spröde (Standard), zäh (verformt/erwärmt sich), faserig (Splitter) */ mode?: 'brittle' | 'ductile' | 'fibrous' };
   viscosity?: number;
   /** Verdampfungsenthalpie in kJ/mol (Clausius-Clapeyron); Standard: Trouton-Regel */
   hvap?: number;

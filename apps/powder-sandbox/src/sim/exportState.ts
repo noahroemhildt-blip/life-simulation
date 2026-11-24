@@ -75,7 +75,7 @@ export function buildSnapshot(sim: Sim) {
       pprev: f('uint8', sim.pprev), pnext: f('int32', sim.pnext),
       ew: f('uint8', sim.ew), ewOpen: f('int16', sim.ewOpen),
       /** Schmelzwärme-Fortschritt (K) und Feuchte (0..255); fehlt in älteren Speicherständen */
-      latent: f('float32', sim.lat), wet: f('uint8', sim.wet),
+      latent: f('float32', sim.lat), wet: f('uint8', sim.wet), dmg: f('uint8', sim.dmg),
     },
     /** Per air cell (airWidth x airHeight), row-major */
     air: {
@@ -243,6 +243,7 @@ export function loadSnapshot(snap: unknown): { sim: Sim; skipped: number } {
   // optional (nicht in älteren Speicherständen): Schmelzwärme-Fortschritt und Feuchte
   if (px.latent) { const l = decode(px.latent, 'float32', n, 'pixels.latent'); for (let i = 0; i < n; i++) if (!Number.isFinite(l[i]) || l[i] < 0) l[i] = 0; sim.lat.set(l); }
   if (px.wet) sim.wet.set(decode(px.wet, 'uint8', n, 'pixels.wet'));
+  if (px.dmg) sim.dmg.set(decode(px.dmg, 'uint8', n, 'pixels.dmg'));
 
   const hv = decode(air.temperatureC, 'float32', cn, 'air.temperatureC');
   for (let i = 0; i < cn; i++) if (!Number.isFinite(hv[i])) hv[i] = 22;
