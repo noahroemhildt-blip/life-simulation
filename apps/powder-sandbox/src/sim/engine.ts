@@ -171,6 +171,7 @@ const FIBROUS = ['WOOD', 'PLNT', 'ALGA', 'TBUD', 'TREE'];
 const BREAK_CLS = new Uint8Array(E.length);
 E.forEach((e, k) => { const m = e.breaks?.mode; BREAK_CLS[k] = m === 'ductile' ? 1 : m === 'fibrous' ? 2 : m === 'brittle' ? 0 : DUCTILE.includes(e.key) ? 1 : FIBROUS.includes(e.key) ? 2 : 0; });
 const DMG_RATE = [255, 40, 150];
+const PIPE_SPEED = 3; // Rohrpixel pro Bild
 const STRIPE = [[190, 70, 70], [70, 170, 90], [80, 110, 210]];
 /** Festigkeit je Stoff (Druckeinheiten), vorberechnet – gleicht strength() */
 const STR_T = new Float32Array(E.length);
@@ -341,7 +342,7 @@ export class Sim {
     this.pvx[i] = 0; this.pvy[i] = 0;
     this.lat[i] = 0; this.wet[i] = 0; this.dmg[i] = 0;
     this.thr[i] = t === TSNS ? 100 : t === PSNS ? 2 : 0;
-    if (t !== PIPE) { if (this.pdist[i]) this.pdirDirty = true; this.pnext[i] = -1; this.pprev[i] = 0; this.pc[i] = 0; this.ptr[i] = 0; this.pdist[i] = 0; this.pvis[i] = 0; }
+    if (t === PIPE) { this.pdist[i] = 0; this.pvis[i] = 0; } else { if (this.pdist[i]) this.pipeRemoved(i); this.pnext[i] = -1; this.pprev[i] = 0; this.pc[i] = 0; this.ptr[i] = 0; this.pdist[i] = 0; this.pvis[i] = 0; }
     // Neue Teilchen erhalten eine feste Musterung; bei Umwandlung (Bruch, Schmelzen) bleibt die Farbvariation erhalten
     if (fresh) this.shade[i] = pattern(e.key, i % this.w, (i / this.w) | 0);
   }
@@ -1897,33 +1898,38 @@ export class Sim {
   pipeStep(i: number, x: number, y: number) {
     const { pc, pnext, pprev, type, w, h } = this;
     const ch = pprev[i], pd = this.pdist;
-    if (this.pdirDirty) { this.pdirDirty = false; pd.fill(0); this.pvis.fill(0); this.pgrow = []; }
     if ((this.frame & 3) === 0) this.pipeChannelCheck(i, x, y);
     if (this.ptr[i] > 0 && !pc[i]) this.ptr[i] = Math.max(0, this.ptr[i] - 4); // Spur des Flusses verblasst
+    if (!pd[i] && (pc[i] || this.pipeOpen(i))) this.seedNet(i);
     if (pc[i]) {
       if (this.moved[i] === this.frame) return;
+      if (!pd[i] || !this.pvis[i]) return; // Streifen ist noch nicht bis hierher gewachsen
       const from = pnext[i];
-      if (!pd[i]) { this.seedNet(i); if (!pd[i]) return; }
-      if (!this.pvis[i]) return; // Streifen ist noch nicht bis hierher gewachsen
-      const di = pd[i];
-      // Flussrichtung: weg von der Herkunft; bevorzugt geradeaus weiter (Pfad), sonst zufällig unter den freien Nachbarn
+      // Fluss: je Bild bis zu PIPE_SPEED Pixel, immer zum Nachbarn mit dem nächstgrößeren Streifenabstand (geradeaus bevorzugt) – deterministisch, kein Zufall
+      let cur = i, cx = x, cy = y, prev = from, steps = 0;
+      while (steps < PIPE_SPEED) {
+        const dc = pd[cur], fx0 = prev >= 0 ? cx - (prev % w) : 0, fy0 = prev >= 0 ? cy - ((prev / w) | 0) : 0;
+        let cand = -1, bd = 65536, bdot = -9;
+        for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) {
+          const nx = cx + dx, ny = cy + dy;
+          if ((!dx && !dy) || nx < 0 || ny < 0 || nx >= w || ny >= h) continue;
+          const j = ny * w + nx, dj = pd[j];
+          if (dj <= dc || j === prev || type[j] !== PIPE || pprev[j] !== ch || pc[j] || this.moved[j] === this.frame || !this.pvis[j]) continue;
+          const dot = dx * fx0 + dy * fy0;
+          if (dj < bd || (dj === bd && dot > bdot)) { bd = dj; bdot = dot; cand = j; }
+        }
+        if (cand < 0) break;
+        pc[cand] = pc[cur]; this.pcc[cand] = this.pcc[cur]; this.pct[cand] = this.pct[cur]; pnext[cand] = cur; this.moved[cand] = this.frame; pc[cur] = 0; this.ptr[cand] = 255; this.ptr[cur] = 255;
+        prev = cur; cur = cand; cx = cur % w; cy = (cur / w) | 0; steps++;
+      }
+      if (steps > 0) return;
       const fx = from >= 0 ? x - (from % w) : 0, fy = from >= 0 ? y - ((from / w) | 0) : 0;
-      let cand = -1, nc = 0, bestDot = -9, bestN = 0;
-      for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) {
-        const nx = x + dx, ny = y + dy;
-        if ((!dx && !dy) || nx < 0 || ny < 0 || nx >= w || ny >= h) continue;
-        const j = ny * w + nx;
-        if (j === from || type[j] !== PIPE || pprev[j] !== ch || pc[j] || this.moved[j] === this.frame || !this.pvis[j] || pd[j] <= di) continue; // nur in Streifenrichtung
-        nc++;
-        const dot = dx * fx + dy * fy;
-        if (dot > bestDot) { bestDot = dot; bestN = 1; cand = j; }
-        else if (dot === bestDot && rnd() * ++bestN < 1) cand = j;
+      let hasNext = false; // nur am wirklichen Ende (kein Nachbar mit größerem Abstand, auch nicht unsichtbar) wird ausgegeben
+      for (let dy = -1; dy <= 1 && !hasNext; dy++) for (let dx = -1; dx <= 1; dx++) {
+        const nx = x + dx, ny = y + dy; if ((!dx && !dy) || nx < 0 || ny < 0 || nx >= w || ny >= h) continue;
+        const j = ny * w + nx; if (type[j] === PIPE && pprev[j] === ch && pd[j] > pd[i]) { hasNext = true; break; }
       }
-      if (cand >= 0) {
-        pc[cand] = pc[i]; this.pcc[cand] = this.pcc[i]; this.pct[cand] = this.pct[i]; pnext[cand] = i; this.moved[cand] = this.frame; pc[i] = 0; this.ptr[cand] = 255; this.ptr[i] = 255;
-        return;
-      }
-      if (from >= 0) { // kam aus dem Rohr, kein Weg weiter → am offenen Ende ausgeben
+      if (from >= 0 && !hasNext) { // kam aus dem Rohr, kein Weg weiter → am offenen Ende ausgeben
         let ej = -1, bd = -9, bn = 0; // Ausgabe bevorzugt in Flussrichtung (Strahl statt Streuung)
         for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) {
           const nx = x + dx, ny = y + dy;
@@ -1943,7 +1949,7 @@ export class Sim {
     }
     if (this.life[i] > 0) { this.life[i]--; return; }
     if (this.moved[i] === this.frame) return;
-    if (!pd[i]) { if (this.pipeOpen(i)) this.seedNet(i); if (!pd[i]) return; }
+    if (!pd[i]) return;
     if (!this.pvis[i] || pd[i] > 1) return; // nur der Anfang des Streifens saugt, alle anderen offenen Enden geben nur aus
     let open = -1;
     for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) {
@@ -2004,12 +2010,57 @@ export class Sim {
     this.pgrow.push({ q: q.slice(), idx: 0, ring: 0 });
   }
 
-  /** Streifen wachsen wie in TPT: der Anfang liegt am ältesten gemalten offenen Rohrende des Netzes, von dort wächst je 2 Bilder ein Ring weiter */
+  /** Rohrpixel verschwindet: die festgelegte Richtung bleibt überall erhalten; nur wenn es der Einlass war, rückt der Einlass ein Pixel weiter */
+  pipeRemoved(i: number) {
+    const { pdist: pd, type, w, h } = this;
+    if (pd[i] > 1) { pd[i] = 0; this.pvis[i] = 0; return; }
+    const x = i % w, y = (i / w) | 0;
+    for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) {
+      const nx = x + dx, ny = y + dy; if ((!dx && !dy) || nx < 0 || ny < 0 || nx >= w || ny >= h) continue;
+      const j = ny * w + nx;
+      if (type[j] === PIPE && pd[j] === 2) pd[j] = 1;
+    }
+    pd[i] = 0; this.pvis[i] = 0;
+  }
+
+  /** Neu gemalte Rohrpixel setzen den bestehenden Streifen fort: von den bereits gerichteten Nachbarn aus Abstand +1, nach aufsteigendem Abstand ausgebreitet */
+  extendDir(fresh: number[]) {
+    const { pdist: pd, type, w, h } = this, isNew = new Set(fresh), buckets = new Map<number, number[]>();
+    const push = (j: number, d: number) => { let l = buckets.get(d); if (!l) buckets.set(d, l = []); l.push(j); };
+    for (const i of fresh) {
+      const x = i % w, y = (i / w) | 0; let m = 65535;
+      for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) {
+        const nx = x + dx, ny = y + dy; if ((!dx && !dy) || nx < 0 || ny < 0 || nx >= w || ny >= h) continue;
+        const j = ny * w + nx;
+        if (type[j] === PIPE && !isNew.has(j) && pd[j] && this.pprev[j] === this.pprev[i] && pd[j] < m) m = pd[j];
+      }
+      if (m < 65535) push(i, m + 1);
+    }
+    if (!buckets.size) return;
+    const q: number[] = []; let d0 = Math.min(...buckets.keys());
+    for (let d = d0; buckets.size; d++) {
+      const l = buckets.get(d); if (!l) continue; buckets.delete(d);
+      for (const i of l) {
+        if (pd[i] || type[i] !== PIPE) continue;
+        pd[i] = Math.min(d, 65535); q.push(i);
+        const x = i % w, y = (i / w) | 0;
+        for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) {
+          const nx = x + dx, ny = y + dy; if ((!dx && !dy) || nx < 0 || ny < 0 || nx >= w || ny >= h) continue;
+          const j = ny * w + nx;
+          if (isNew.has(j) && !pd[j] && this.pprev[j] === this.pprev[i]) push(j, d + 1);
+        }
+      }
+    }
+    if (q.length) this.pgrow.push({ q, idx: 0, ring: d0 - 1 });
+  }
+
+  /** Streifen wachsen wie in TPT: der Anfang liegt am ältesten gemalten offenen Rohrende des Netzes, von dort wächst je Bild 2 Pixel weiter */
   seedNet(i: number) {
     const { type, w, h, pstamp, pprev } = this, ch = pprev[i], seen = new Set<number>([i]), st = [i];
     let best = -1, bs = 1e18;
     while (st.length) {
       const c = st.pop()!, cx = c % w, cy = (c / w) | 0;
+      if (this.pdist[c]) return; // Netz hat schon eine Richtung → kein neuer Einlass
       if (this.pipeOpen(c) && pstamp[c] < bs) { bs = pstamp[c]; best = c; }
       for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) {
         const nx = cx + dx, ny = cy + dy; if ((!dx && !dy) || nx < 0 || ny < 0 || nx >= w || ny >= h) continue;
@@ -2023,7 +2074,7 @@ export class Sim {
     const g = this.pgrow; if (!g.length) return;
     for (let k = g.length - 1; k >= 0; k--) {
       const j = g[k];
-      if ((this.frame & 1) === 0) j.ring++;
+      j.ring += 2; // Streifen wachsen 2 Pixel je Bild
       while (j.idx < j.q.length && this.pdist[j.q[j.idx]] <= j.ring) { if (this.type[j.q[j.idx]] === PIPE) this.pvis[j.q[j.idx]] = 1; j.idx++; }
       if (j.idx >= j.q.length) g.splice(k, 1);
     }
@@ -2275,7 +2326,6 @@ export class Sim {
 
   /** Rohr malen: Pinselscheibe aus Rohrpixeln (ersetzt Hülle-Ziegel), danach wächst die Hülle um alle neuen Pixel; Nachbarn übernehmen den Kanal */
   paintPipe(cx: number, cy: number, r: number) {
-    this.pdirDirty = true;
     r = Math.min(r, 31);
     const placed: number[] = [];
     for (let dy = -r; dy <= r; dy++) for (let dx = -r; dx <= r; dx++) {
@@ -2294,6 +2344,7 @@ export class Sim {
       }
       this.pprev[i] = ch;
     }
+    this.extendDir(placed);
     for (const i of placed) this.growShell(i);
   }
 
@@ -2367,7 +2418,7 @@ export class Sim {
       const cur = this.type[i];
       switch (key) {
         case 'BOLT': break;
-        case 'ERAS': if (this.type[i] === PIPE) this.pdirDirty = true; this.type[i] = 0; this.ew[i] = 0; this.pc[i] = 0; this.pnext[i] = -1; this.pprev[i] = 0; break;
+        case 'ERAS': if (this.type[i] === PIPE) this.pipeRemoved(i); this.type[i] = 0; this.ew[i] = 0; this.pc[i] = 0; this.pnext[i] = -1; this.pprev[i] = 0; break;
         case 'EWAL': if (!this.ew[i]) { this.ew[i] = 1; this.ewOpen[i] = 0; this.ewList.push(i); } break;
         case 'PIPE': if (!cur) this.place(i, PIPE); break;
         case 'HEAT': if (cur === TSNS || cur === PSNS) this.thr[i] += cur === TSNS ? 2 : 0.05; else if (cur && cur !== ID.WALL) this.temp[i] = Math.min(9000, this.temp[i] + 25); else if (!cur) this.hv[this.cell(x, y)] += 2; break;
