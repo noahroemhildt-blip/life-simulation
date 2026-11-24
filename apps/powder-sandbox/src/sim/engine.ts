@@ -165,6 +165,15 @@ const PHASE_LABEL = ['solid', 'liquid', 'gas'];
 const R_GAS = 8.314e-3; // kJ/(mol·K)
 /** Kleinste Materialfestigkeit aller Stoffe (Druckeinheiten) – darunter bricht nichts */
 const MIN_STRENGTH = 1.9;
+/** Bruchverhalten je Stoff: 0 spröde, 1 zäh (Metalle), 2 faserig (Holz, Pflanzen) – Schadensrate relativ zur Überlast */
+const DUCTILE = ['METL', 'ALUM', 'TITN', 'STEL', 'BRNZ', 'GOLD', 'SLVR', 'TUNG', 'NICR', 'LEAD', 'CADM', 'ZINC', 'TIN', 'WIRE', 'LITH', 'SODM', 'URAN', 'PLUT', 'THOR'];
+const FIBROUS = ['WOOD', 'PLNT', 'ALGA', 'TBUD', 'TREE'];
+const BREAK_CLS = new Uint8Array(E.length);
+E.forEach((e, k) => { const m = e.breaks?.mode; BREAK_CLS[k] = m === 'ductile' ? 1 : m === 'fibrous' ? 2 : m === 'brittle' ? 0 : DUCTILE.includes(e.key) ? 1 : FIBROUS.includes(e.key) ? 2 : 0; });
+const DMG_RATE = [255, 40, 150];
+/** Festigkeit je Stoff (Druckeinheiten), vorberechnet – gleicht strength() */
+const STR_T = new Float32Array(E.length);
+E.forEach((e, k) => { STR_T[k] = e.breaks ? e.breaks.p * (e.explosive ? 1 : 2.5) : 12 + RHO[k * 3] / 500; }); // Schaden je Schritt bei r − 0,6 = 1
 const P_ATM = 1; // 1 Druckeinheit ≈ 1 atm Überdruck
 const EXPAND = 0.003; // Druckanstieg je Volumenfaktor eines verdampfenden Pixels
 const TB = new Float32Array(E.length).fill(373), HVAP = new Float32Array(E.length).fill(40);
@@ -223,8 +232,8 @@ export class Sim {
   evx = new Float32Array(EMAX); evy = new Float32Array(EMAX); elife = new Int16Array(EMAX);
   count = 0;
   /** Elektronik: Spannung des Funkens, Sensor-Schwellwert, Rohrinhalt/-verbindung, E-Wand-Overlay */
-  volt: Float32Array; thr: Float32Array; pc: Uint8Array; pcc: Uint8Array; pct: Float32Array; ptr: Uint8Array;
-  pnext: Int32Array; pprev: Uint8Array; ew: Uint8Array; ewOpen: Int16Array; ewList: number[] = [];
+  volt: Float32Array; thr: Float32Array; pc: Uint8Array; pcc: Uint8Array; pct: Float32Array; ptr: Uint8Array; dmg: Uint8Array; statQ: number[] = []; statMark: Int32Array = new Int32Array(0); statStamp = 0;
+  pnext: Int32Array; pprev: Uint8Array; pdist: Uint16Array; pdirDirty = false; pdQ: number[] = []; ew: Uint8Array; ewOpen: Int16Array; ewList: number[] = [];
   devDx = 1; devDy = 0; lastBolt = -100;
   /** Rohr-Spuren (eine je Bahn der Pinselbreite), Zeichenrichtung */
   ewStamp: Int32Array = new Int32Array(0); ewStack: number[] = [];
@@ -240,8 +249,8 @@ export class Sim {
     this.temp = new Float32Array(n).fill(AMBIENT); this.life = new Int16Array(n); this.moved = new Uint32Array(n);
     this.pvx = new Float32Array(n); this.pvy = new Float32Array(n);
     this.lat = new Float32Array(n); this.wet = new Uint8Array(n);
-    this.volt = new Float32Array(n); this.thr = new Float32Array(n); this.pc = new Uint8Array(n); this.pcc = new Uint8Array(n); this.pct = new Float32Array(n); this.ptr = new Uint8Array(n);
-    this.pnext = new Int32Array(n).fill(-1); this.pprev = new Uint8Array(n); this.ew = new Uint8Array(n); this.ewOpen = new Int16Array(n); this.ewStamp = new Int32Array(n); this.pwr = new Uint8Array(n); this.drv = new Int32Array(n); this.lreg = new Uint32Array(n); this.netStamp = new Int32Array(n);
+    this.volt = new Float32Array(n); this.thr = new Float32Array(n); this.pc = new Uint8Array(n); this.pcc = new Uint8Array(n); this.pct = new Float32Array(n); this.ptr = new Uint8Array(n); this.dmg = new Uint8Array(n); this.statMark = new Int32Array(n);
+    this.pnext = new Int32Array(n).fill(-1); this.pdist = new Uint16Array(n); this.pprev = new Uint8Array(n); this.ew = new Uint8Array(n); this.ewOpen = new Int16Array(n); this.ewStamp = new Int32Array(n); this.pwr = new Uint8Array(n); this.drv = new Int32Array(n); this.lreg = new Uint32Array(n); this.netStamp = new Int32Array(n);
     this.cw = Math.ceil(w / CELL); this.ch = Math.ceil(h / CELL);
     const cn = this.cw * this.ch;
     this.pres = new Float32Array(cn); this.vx = new Float32Array(cn); this.vy = new Float32Array(cn);
@@ -264,7 +273,7 @@ export class Sim {
     this.lat.fill(0); this.wet.fill(0);
     this.type.fill(0); this.life.fill(0); this.temp.fill(AMBIENT); this.pvx.fill(0); this.pvy.fill(0);
     this.en = 0; this.pres.fill(0); this.vx.fill(0); this.vy.fill(0); this.hv.fill(AMBIENT); this.block.fill(0); this.glow.fill(0);
-    this.ptr.fill(0); this.pc.fill(0); this.pnext.fill(-1); this.pprev.fill(0); this.ew.fill(0); this.ewOpen.fill(0); this.ewList = []; this.pwr.fill(0); this.drv.fill(0); this.lreg.fill(0); this.pwrList.length = 0;
+    this.dmg.fill(0); this.statQ = []; this.ptr.fill(0); this.pc.fill(0); this.pnext.fill(-1); this.pdist.fill(0); this.pprev.fill(0); this.ew.fill(0); this.ewOpen.fill(0); this.ewList = []; this.pwr.fill(0); this.drv.fill(0); this.lreg.fill(0); this.pwrList.length = 0;
     this.ccnt.fill(0); this.wakeAll(); this.gf.clear();
   }
 
@@ -328,9 +337,9 @@ export class Sim {
     this.life[i] = e.life ? Math.round(e.life * (0.6 + rnd() * 0.8)) : 0;
     this.ctype[i] = 0;
     this.pvx[i] = 0; this.pvy[i] = 0;
-    this.lat[i] = 0; this.wet[i] = 0;
+    this.lat[i] = 0; this.wet[i] = 0; this.dmg[i] = 0;
     this.thr[i] = t === TSNS ? 100 : t === PSNS ? 2 : 0;
-    if (t !== PIPE) { this.pnext[i] = -1; this.pprev[i] = 0; this.pc[i] = 0; this.ptr[i] = 0; }
+    if (t !== PIPE) { if (this.pdist[i]) this.pdirDirty = true; this.pnext[i] = -1; this.pprev[i] = 0; this.pc[i] = 0; this.ptr[i] = 0; this.pdist[i] = 0; }
     // Neue Teilchen erhalten eine feste Musterung; bei Umwandlung (Bruch, Schmelzen) bleibt die Farbvariation erhalten
     if (fresh) this.shade[i] = pattern(e.key, i % this.w, (i / this.w) | 0);
   }
@@ -369,6 +378,7 @@ export class Sim {
     f = pvy[a]; pvy[a] = pvy[b]; pvy[b] = f;
     f = this.lat[a]; this.lat[a] = this.lat[b]; this.lat[b] = f;
     s = this.wet[a]; this.wet[a] = this.wet[b]; this.wet[b] = s;
+    s = this.dmg[a]; this.dmg[a] = this.dmg[b]; this.dmg[b] = s;
     // Leere Zelle: keine Reste (latente Energie/Feuchte) des vorherigen Teilchens behalten
     if (!type[a]) { this.lat[a] = 0; this.wet[a] = 0; }
     if (!type[b]) { this.lat[b] = 0; this.wet[b] = 0; }
@@ -460,6 +470,75 @@ export class Sim {
     }
     // eingeschlossene Luft in Poren entweicht → zusätzlicher Druck
     if (S.porous) this.pres[c0] = Math.min(MAX_P, this.pres[c0] + Math.min(5, n * 0.01));
+  }
+
+
+  /** Pixel bricht: Bruchstück nach Überlast r (bis 3 Brocken/Bruchprodukt, darüber Pulver), Staub steigt mit r, Bruchenergie wird dem Druck entzogen,
+   *  Nachbarn bekommen Spannungsspitzen (Rissfront, senkrecht zur Last stärker), Reststrukturen werden auf Halt geprüft */
+  breakPixel(i: number, x: number, y: number, r: number) {
+    const t0 = this.type[i], sid0 = this.sub(i), S = E[sid0], br = E[t0].breaks, c0 = this.cell(x, y), w = this.w;
+    const gx = this.sample(this.pres, x - CELL, y) - this.sample(this.pres, x + CELL, y);
+    const gy = this.sample(this.pres, x, y - CELL) - this.sample(this.pres, x, y + CELL);
+    const T = this.temp[i], cls = BREAK_CLS[sid0];
+    if (br && r <= 3) this.change(i, br.to); else { this.place(i, PWDR, T); this.ctype[i] = sid0; }
+    // faserig (Holz): Splitter bleiben grob; spröde (Glas, Stein): mit Überlast mehr Staub
+    if (rnd() < Math.min(0.5, (S.porous ? 0.1 : 0.04) * Math.max(1, r) * (cls === 2 ? 0.4 : 1))) { const tt = this.temp[i]; this.place(i, DSTG, tt); this.ctype[i] = sid0; }
+    const k = 900 / Math.max(300, RHO[sid0 * 3]);
+    this.pvx[i] = gx * k + (rnd() - 0.5) * 0.6; this.pvy[i] = gy * k + (rnd() - 0.5) * 0.6;
+    this.temp[i] += 2 * r; this.moved[i] = this.frame; this.chg[this.chk(i)] = 1;
+    // Bruchenergie dämpft den Druckpuls (Bruch ist Arbeit): bis 0,02 · Festigkeit je Pixel
+    const pc0 = this.pres[c0], take = Math.min(Math.abs(pc0), 0.02 * this.strength(i));
+    this.pres[c0] = pc0 > 0 ? pc0 - take : pc0 + take;
+    // Rissfront: Spannungsspitze an den vier Nachbarn desselben Materials, senkrecht zur Lastrichtung am stärksten
+    const gl = Math.hypot(gx, gy);
+    const nbs = [[1, 0], [-1, 0], [0, 1], [0, -1]];
+    for (const [dx, dy] of nbs) {
+      const nx = x + dx, ny = y + dy;
+      if (nx < 0 || ny < 0 || nx >= w || ny >= this.h) continue;
+      const j = ny * w + nx;
+      if (STATE[this.type[j]] !== S_SOLID || E[this.type[j]].tool) continue;
+      const align = gl > 1e-3 ? Math.abs((dx * gx + dy * gy) / gl) : 0.5; // 1 = in Lastrichtung, 0 = senkrecht dazu
+      const add = 30 + 100 * (1 - align);
+      this.dmg[j] = Math.min(255, this.dmg[j] + add * (BREAK_CLS[this.sub(j)] === 1 ? 0.4 : 1));
+      this.chg[this.chk(j)] = 1;
+      if (this.statQ.length < 800) this.statQ.push(j);
+    }
+  }
+
+  /** Statik: freie Reststücke (nicht mit Wand/Welt-Boden/Pulver darunter verbunden) fallen als Bruchstücke. Je Bild begrenzt (Budget), nur an Bruchstellen. */
+  statics() {
+    if (!this.statQ.length) return;
+    const { w, h, type } = this;
+    let budget = 4000;
+    const stamp = ++this.statStamp, mark = this.statMark;
+    const isStruct = (j: number) => STATE[type[j]] === S_SOLID && type[j] !== PIPE;
+    while (this.statQ.length && budget > 0) {
+      const s0 = this.statQ.shift()!;
+      if (mark[s0] === stamp || !isStruct(s0)) continue;
+      const comp: number[] = [s0], stack = [s0]; mark[s0] = stamp;
+      let anchored = false;
+      while (stack.length) {
+        const j = stack.pop()!, x = j % w, y = (j / w) | 0;
+        if (type[j] === ID.WALL || y >= h - 1 || x === 0 || x === w - 1) anchored = true;
+        else if (y + 1 < h) { const b = type[j + w]; if (b && (STATE[b] === S_POWDER || b === ID.WALL)) anchored = true; } // ruht auf Schutt/Boden
+        for (let k = 0; k < 4; k++) {
+          const nx = x + (k === 0 ? 1 : k === 1 ? -1 : 0), ny = y + (k === 2 ? 1 : k === 3 ? -1 : 0);
+          if (nx < 0 || ny < 0 || nx >= w || ny >= h) continue;
+          const n = ny * w + nx;
+          if (mark[n] === stamp) continue;
+          if (type[n] === ID.WALL) { anchored = true; continue; }
+          if (!isStruct(n)) continue;
+          mark[n] = stamp; comp.push(n); stack.push(n);
+        }
+        if (comp.length > 3000) { anchored = true; break; } // sehr großer Körper: gilt als verankert
+      }
+      budget -= comp.length;
+      if (!anchored) for (const j of comp) { // frei: stürzt als Bruchstücke
+        const t0 = type[j], sid = this.sub(j), br = E[t0].breaks, T = this.temp[j];
+        if (br) this.change(j, br.to); else { this.place(j, PWDR, T); this.ctype[j] = sid; }
+        this.moved[j] = this.frame; this.chg[this.chk(j)] = 1;
+      }
+    }
   }
 
   /** Materialfestigkeit (Druckeinheiten): Belastung, ab der ein Feststoff bricht */
@@ -974,6 +1053,7 @@ export class Sim {
     this.netStep();
     for (let k = 0; k < airCfg.substeps; k++) this.updateAir();
     this.gf.step(this);
+    this.statics();
     const { w, h, type } = this;
     const l2r = this.frame % 2 === 0;
     let count = 0;
@@ -1279,17 +1359,28 @@ export class Sim {
 
     if (this.phaseChange(i, t)) return;
 
+    if (st === S_SOLID && this.dmg[i]) {
+      if (this.dmg[i] >= 255) { this.breakPixel(i, x, y, 1.2); return; } // Rissfront: Nachbar ist gebrochen und hat Schaden hinterlassen
+      if (BREAK_CLS[this.sub(i)] && (this.frame & 7) === 0) this.dmg[i]--; // zähes/faseriges Material erholt sich langsam
+    }
     const pr = st === S_SOLID ? this.load(x, y) : Math.abs(this.pres[c]);
     if (pr > MIN_STRENGTH) { // kleinste Materialfestigkeit überhaupt: darunter kann nichts brechen → strength() gar nicht erst berechnen
-      if (e.breaks && pr > this.strength(i)) {
+      if (st === S_SOLID && !S.tool) {
+        // Schadensmodell: Belastung gegen die (je Pixel streuende) Festigkeit; Schaden sammelt sich, bei 255 bricht das Pixel
+        const sid = this.sub(i), S0 = STR_T[sid] * (0.8 + 0.4 * (this.shade[i] / 255));
+        const r = pr / S0;
+        if (r > 1 && S.explosive) { this.ignite(i, x, y); return; }
+        if (r > 0.6) {
+          const cls = BREAK_CLS[sid];
+          const inc = DMG_RATE[cls] * (r - 0.6);
+          if (cls === 1) temp[i] += inc * 0.04; // zähes Metall: Verformungsarbeit wird Wärme
+          this.dmg[i] = Math.min(255, this.dmg[i] + inc + (r > 0.6 && this.dmg[i] === 0 ? 1 : 0));
+          this.chg[this.chk(i)] = 1;
+          if (this.dmg[i] >= 255) { this.breakPixel(i, x, y, r); return; }
+        }
+      } else if (e.breaks && pr > this.strength(i)) {
         if (S.explosive) { this.ignite(i, x, y); return; }
         this.shatter(i, x, y, pr > this.strength(i) * 3); return;
-      }
-      // Jeder Feststoff zerbricht, wenn die Belastung seine Materialfestigkeit übersteigt
-      if (st === S_SOLID && !e.breaks && !S.tool && pr > this.strength(i)) {
-        if (S.explosive) { this.ignite(i, x, y); return; }
-        this.shatter(i, x, y, true);
-        return;
       }
     }
 
@@ -1792,12 +1883,15 @@ export class Sim {
    *  steckt das Teilchen fest und kam aus dem Rohr, wird es in eine freie Nachbarzelle ausgegeben (danach saugt dieses Pixel eine Weile nicht). */
   pipeStep(i: number, x: number, y: number) {
     const { pc, pnext, pprev, type, w, h } = this;
-    const ch = pprev[i];
+    const ch = pprev[i], pd = this.pdist;
+    if (this.pdirDirty) { this.pdirDirty = false; pd.fill(0); }
     if ((this.frame & 3) === 0) this.pipeChannelCheck(i, x, y);
     if (this.ptr[i] > 0 && !pc[i]) this.ptr[i] = Math.max(0, this.ptr[i] - 4); // Spur des Flusses verblasst
     if (pc[i]) {
       if (this.moved[i] === this.frame) return;
       const from = pnext[i];
+      if (!pd[i]) this.floodDir(from >= 0 && type[from] === PIPE ? from : i, ch);
+      const di = pd[i];
       // Flussrichtung: weg von der Herkunft; bevorzugt geradeaus weiter (Pfad), sonst zufällig unter den freien Nachbarn
       const fx = from >= 0 ? x - (from % w) : 0, fy = from >= 0 ? y - ((from / w) | 0) : 0;
       let cand = -1, nc = 0, bestDot = -9, bestN = 0;
@@ -1805,7 +1899,7 @@ export class Sim {
         const nx = x + dx, ny = y + dy;
         if ((!dx && !dy) || nx < 0 || ny < 0 || nx >= w || ny >= h) continue;
         const j = ny * w + nx;
-        if (j === from || type[j] !== PIPE || pprev[j] !== ch || pc[j] || this.moved[j] === this.frame) continue;
+        if (j === from || type[j] !== PIPE || pprev[j] !== ch || pc[j] || this.moved[j] === this.frame || pd[j] <= di) continue; // nur in Flussrichtung (Abstand zum Einlass wächst)
         nc++;
         const dot = dx * fx + dy * fy;
         if (dot > bestDot) { bestDot = dot; bestN = 1; cand = j; }
@@ -1835,6 +1929,7 @@ export class Sim {
     }
     if (this.life[i] > 0) { this.life[i]--; return; }
     if (this.moved[i] === this.frame) return;
+    if (pd[i] > 1) return; // nur das Einlassende saugt, alle anderen offenen Enden geben nur aus
     let open = -1;
     for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) {
       const nx = x + dx, ny = y + dy;
@@ -1842,7 +1937,7 @@ export class Sim {
       const j = ny * w + nx, tj = type[j], st = STATE[tj];
       if (!tj) { if (open < 0 && !(this.ew[j] && !this.ewOpen[j])) open = j; continue; }
       if ((st !== S_POWDER && st !== S_LIQUID && st !== S_GAS) || this.moved[j] === this.frame) continue;
-      pc[i] = tj; this.pcc[i] = this.ctype[j]; this.pct[i] = this.temp[j]; pnext[i] = -1; type[j] = 0; this.moved[i] = this.frame; this.ptr[i] = 255;
+      if (!pd[i]) this.floodDir(i, ch); pc[i] = tj; this.pcc[i] = this.ctype[j]; this.pct[i] = this.temp[j]; pnext[i] = -1; type[j] = 0; this.moved[i] = this.frame; this.ptr[i] = 255;
       return;
     }
     if (open < 0) return;
@@ -1869,7 +1964,28 @@ export class Sim {
     const ox = open % w, oy = (open / w) | 0;
     let best = -1, bv = 0.12;
     for (let k = 0; k < GAS_SPECIES.length; k++) { const v = this.gf.at(k, ox, oy); if (v > bv) { bv = v; best = k; } }
-    if (best >= 0 && this.gf.take(best, ox, oy, 1) > 0.05) { pc[i] = GAS_SPECIES[best].eid; this.pcc[i] = 0; this.pct[i] = this.temp[i]; pnext[i] = -1; this.moved[i] = this.frame; }
+    if (best >= 0 && this.gf.take(best, ox, oy, 1) > 0.05) { if (!pd[i]) this.floodDir(i, ch); pc[i] = GAS_SPECIES[best].eid; this.pcc[i] = 0; this.pct[i] = this.temp[i]; pnext[i] = -1; this.moved[i] = this.frame; }
+  }
+
+  /** Richtung wie in TPT: vom Einlass (Seed + offene Rohrpixel in 2 Zellen Umkreis = Abstand 1) breitet sich der Abstand durch das ganze Rohr aus;
+   *  Teilchen wandern nur zu Nachbarn mit größerem Abstand. */
+  floodDir(seed: number, ch: number) {
+    const { pdist: pd, type, w, h } = this, q = this.pdQ; q.length = 0;
+    const sx = seed % w, sy = (seed / w) | 0;
+    if (type[seed] !== PIPE) return;
+    for (let dy = -2; dy <= 2; dy++) for (let dx = -2; dx <= 2; dx++) {
+      const nx = sx + dx, ny = sy + dy; if (nx < 0 || ny < 0 || nx >= w || ny >= h) continue;
+      const j = ny * w + nx;
+      if (type[j] === PIPE && this.pprev[j] === ch && (j === seed || this.pipeOpen(j))) { pd[j] = 1; q.push(j); }
+    }
+    for (let k = 0; k < q.length; k++) {
+      const c = q[k], cx = c % w, cy = (c / w) | 0, d = pd[c] + 1;
+      for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) {
+        const nx = cx + dx, ny = cy + dy; if ((!dx && !dy) || nx < 0 || ny < 0 || nx >= w || ny >= h) continue;
+        const j = ny * w + nx;
+        if (type[j] === PIPE && this.pprev[j] === ch && (!pd[j])) { pd[j] = Math.min(d, 65535); q.push(j); }
+      }
+    }
   }
 
   /** Hat das Rohrpixel eine freie Nachbarzelle (offenes Ende)? */
@@ -2107,6 +2223,7 @@ export class Sim {
 
   /** Rohr malen: Pinselscheibe aus Rohrpixeln (ersetzt Hülle-Ziegel), danach wächst die Hülle um alle neuen Pixel; Nachbarn übernehmen den Kanal */
   paintPipe(cx: number, cy: number, r: number) {
+    this.pdirDirty = true;
     r = Math.min(r, 31);
     const placed: number[] = [];
     for (let dy = -r; dy <= r; dy++) for (let dx = -r; dx <= r; dx++) {
@@ -2198,7 +2315,7 @@ export class Sim {
       const cur = this.type[i];
       switch (key) {
         case 'BOLT': break;
-        case 'ERAS': this.type[i] = 0; this.ew[i] = 0; this.pc[i] = 0; this.pnext[i] = -1; this.pprev[i] = 0; break;
+        case 'ERAS': if (this.type[i] === PIPE) this.pdirDirty = true; this.type[i] = 0; this.ew[i] = 0; this.pc[i] = 0; this.pnext[i] = -1; this.pprev[i] = 0; break;
         case 'EWAL': if (!this.ew[i]) { this.ew[i] = 1; this.ewOpen[i] = 0; this.ewList.push(i); } break;
         case 'PIPE': if (!cur) this.place(i, PIPE); break;
         case 'HEAT': if (cur === TSNS || cur === PSNS) this.thr[i] += cur === TSNS ? 2 : 0.05; else if (cur && cur !== ID.WALL) this.temp[i] = Math.min(9000, this.temp[i] + 25); else if (!cur) this.hv[this.cell(x, y)] += 2; break;
@@ -2354,7 +2471,7 @@ export class Sim {
           out32[i] = 0xff000000 | (q8(b) << 16) | (q8(g) << 8) | q8(r);
           continue;
         }
-        if (FASTCOL[t] && temp[i] <= 450 && !(wet[i] && STATE[t] === S_POWDER) && !(LIFECOL[t] && life[i] > 0) && !this.pwr[i]) {
+        if (FASTCOL[t] && temp[i] <= 450 && !(wet[i] && STATE[t] === S_POWDER) && !(LIFECOL[t] && life[i] > 0) && !this.pwr[i] && !this.dmg[i]) {
           const sh = shade[i], p = VTAB[t * 256 + sh] || vfill(t, sh);
           if (!glowD[gci]) { out32[i] = p; continue; }
           this.glowAt(x, y, gc);
@@ -2394,6 +2511,7 @@ export class Sim {
         else if (LOGIC[t] && life[i] > 0) { cr = cr * 0.35 + 255 * 0.65; cg = cg * 0.35 + 255 * 0.65; cb = cb * 0.35 + 220 * 0.65; }
         else if (t === LAMP && life[i] > 0) { cr = 255; cg = 240; cb = 200; }
         else if (POWERED[t] && life[i] > 0) { cr += 45; cg += 45; cb += 45; }
+        if (this.dmg[i] && st === S_SOLID) { const d = this.dmg[i]; let k = 1 - 0.0022 * Math.max(0, d - 40); if (d >= 128 && ((x * 5 + y * 3) & 7) < 2) k *= 0.45; cr *= k; cg *= k; cb *= k; } // Risse: Schaden dunkelt, ab 50 % Rissmuster
         if (this.wet[i] && st === S_POWDER) { const k = 1 - 0.42 * (this.wet[i] / 255); cr *= k; cg *= k; cb *= k; } // nasses Pulver ist dunkler
         const tt = temp[i];
         if (t === ID.LAVA || t === MELT) {
@@ -2456,9 +2574,9 @@ export class Sim {
     for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
       const a = y * this.w + x, b = y * o.w + x;
       this.type[a] = o.type[b]; this.ctype[a] = o.ctype[b]; this.shade[a] = o.shade[b]; this.temp[a] = o.temp[b];
-      this.life[a] = o.life[b]; this.pvx[a] = o.pvx[b]; this.pvy[a] = o.pvy[b]; this.lat[a] = o.lat[b]; this.wet[a] = o.wet[b];
+      this.life[a] = o.life[b]; this.pvx[a] = o.pvx[b]; this.pvy[a] = o.pvy[b]; this.lat[a] = o.lat[b]; this.wet[a] = o.wet[b]; this.dmg[a] = o.dmg[b];
       this.volt[a] = o.volt[b]; this.thr[a] = o.thr[b]; this.pc[a] = o.pc[b]; this.pcc[a] = o.pcc[b]; this.pct[a] = o.pct[b];
-      this.pprev[a] = o.pprev[b]; this.ew[a] = o.ew[b]; this.ewOpen[a] = o.ewOpen[b];
+      this.pprev[a] = o.pprev[b]; this.pdist[a] = o.pdist[b]; this.ew[a] = o.ew[b]; this.ewOpen[a] = o.ewOpen[b];
       if (o.ew[b]) this.ewList.push(a);
       const pn = o.pnext[b];
       if (pn >= 0) { const px = pn % o.w, py = (pn / o.w) | 0; this.pnext[a] = px < this.w && py < this.h ? py * this.w + px : -1; }
@@ -2510,6 +2628,7 @@ export class Sim {
       info = (info ? info + ' · ' : '') + `${solid ? 'melting' : 'freezing'} ${Math.min(99, Math.round((100 * this.lat[i]) / need))}%`;
     }
     if (this.ew[i]) info = (info ? info + ' · ' : '') + (this.ewOpen[i] ? 'E-wall open' : 'E-wall closed');
+    if (this.dmg[i] && STATE[t] === S_SOLID) info = (info ? info + ' · ' : '') + `damage ${Math.round(this.dmg[i] / 2.55)} %`;
     if (this.gf.active) GAS_SPECIES.forEach((sp, k) => { const v = this.gf.at(k, x, y); if (v > 0.05) info += (info ? ' · ' : '') + `${E[sp.eid].name.toLowerCase()} ${v.toFixed(1)}`; });
     return { key, temp: t ? this.temp[i] : this.hv[c], pressure: this.sample(this.pres, x, y), density: this.dens(i), info };
   }
