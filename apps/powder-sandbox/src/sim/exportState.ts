@@ -197,11 +197,15 @@ export function loadSnapshot(snap: unknown): { sim: Sim; skipped: number } {
   if (!Number.isInteger(w) || !Number.isInteger(h) || w < 1 || h < 1 || w > MAX_SIDE || h > MAX_SIDE || w * h > MAX_PIXELS) throw new SaveError('Invalid grid size');
   if (g.airCellSize !== CELL) throw new SaveError('Incompatible air cell size');
 
-  // The saved element list must be a prefix of the current one (elements may only have been appended since)
+  // Die gespeicherte Elementliste darf von der aktuellen abweichen (neue Elemente zwischendrin, z. B. WiFi): IDs werden über die Schlüssel umgerechnet
   const keys: unknown = s.elements;
-  if (!Array.isArray(keys) || keys.length === 0 || keys.length > ELEMENTS.length || keys.some((k, i) => k !== ELEMENTS[i].key)) {
-    throw new SaveError('This save was made with a different element list');
+  if (!Array.isArray(keys) || keys.length === 0 || keys.length > 255 || keys.some((k) => typeof k !== 'string')) {
+    throw new SaveError('This save has an invalid element list');
   }
+  const curId = new Map(ELEMENTS.map((e, i) => [e.key, i]));
+  const idMap = new Uint8Array(256); // gespeicherte ID → aktuelle ID (unbekannt → 0)
+  let identity = true;
+  (keys as string[]).forEach((k, i) => { const c = curId.get(k) ?? 0; idMap[i] = c; if (c !== i) identity = false; });
 
   const sim = new Sim(w, h);
   if (g.airWidth !== sim.cw || g.airHeight !== sim.ch) throw new SaveError('Invalid air grid size');
@@ -216,10 +220,23 @@ export function loadSnapshot(snap: unknown): { sim: Sim; skipped: number } {
   const temp = decode(px.temp, 'float32', n, 'pixels.temp');
   const pnext = decode(px.pnext, 'int32', n, 'pixels.pnext');
 
-  // Sanitize ids / values so a damaged file can never crash the engine
   let skipped = 0;
+  // IDs auf die aktuelle Elementliste umrechnen (ctype nur dort, wo es eine Element-ID ist)
+  if (!identity) {
+    const idCt = new Set<number>([ID.CLNE, ID.PWDR, ID.DSTG, ID.FRZN, ID.MELT, ID.VAPR, ID.FIRE, ID.SPRK].filter((v) => v !== undefined));
+    for (let i = 0; i < n; i++) {
+      if (type[i] >= keys.length) { type[i] = 0; skipped++; continue; }
+      const t = idMap[type[i]];
+      type[i] = t;
+      if (idCt.has(t) && ctype[i] < keys.length) ctype[i] = idMap[ctype[i]];
+      if (pc[i] < keys.length) pc[i] = idMap[pc[i]];
+      if (pcc[i] < keys.length) pcc[i] = idMap[pcc[i]];
+    }
+  }
+
+  // Sanitize ids / values so a damaged file can never crash the engine
   for (let i = 0; i < n; i++) {
-    if (type[i] >= keys.length) { type[i] = 0; skipped++; }
+    if (type[i] >= NE) { type[i] = 0; skipped++; }
     if (ctype[i] >= NE) ctype[i] = 0;
     if (pc[i] >= NE) pc[i] = 0;
     if (pcc[i] >= NE) pcc[i] = 0;
@@ -237,7 +254,7 @@ export function loadSnapshot(snap: unknown): { sim: Sim; skipped: number } {
   sim.pct.set(decode(px.pct, 'float32', n, 'pixels.pct'));
   if (Array.isArray(s.logicRules)) { const keys = new Set(ELEMENTS.map((e) => e.key)); sim.setRules(s.logicRules.map((r: unknown) => sanitizeRule(r, keys)).filter((r: Rule | null): r is Rule => !!r)); }
   sim.pprev.set(decode(px.pprev, 'uint8', n, 'pixels.pprev'));
-  for (let i = 0; i < n; i++) if (sim.type[i] === ID.PIPE) { sim.pprev[i] = 0; sim.pnext[i] = -1; } // ältere Spielstände: Rohrketten-Zeiger/-Flags gelten im neuen Rohrsystem nicht
+  for (let i = 0; i < n; i++) if (sim.type[i] === ID.PIPE && sim.pprev[i] > 3) { sim.pprev[i] = 0; sim.pnext[i] = -1; } // Kanäle (0–3) bleiben erhalten; Flags sehr alter Rohrsysteme werden verworfen. Streifenrichtung wird nach dem Laden neu aufgebaut
   sim.ew.set(decode(px.ew, 'uint8', n, 'pixels.ew'));
   sim.ewOpen.set(decode(px.ewOpen, 'int16', n, 'pixels.ewOpen'));
   // optional (nicht in älteren Speicherständen): Schmelzwärme-Fortschritt und Feuchte
@@ -261,7 +278,7 @@ export function loadSnapshot(snap: unknown): { sim: Sim; skipped: number } {
   if (!Number.isInteger(rc) || rc < 0 || rc > sim.et.length) throw new SaveError('Invalid radiation particle count');
   if (rc > 0) {
     const et = decode(rad.type, 'uint8', rc, 'radiation.type');
-    for (let i = 0; i < rc; i++) if (et[i] >= NE) et[i] = 0;
+    for (let i = 0; i < rc; i++) et[i] = et[i] < keys.length ? idMap[et[i]] : 0;
     sim.et.set(et);
     sim.ex.set(decode(rad.x, 'float32', rc, 'radiation.x'));
     sim.ey.set(decode(rad.y, 'float32', rc, 'radiation.y'));
