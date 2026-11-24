@@ -2150,13 +2150,18 @@ export class Sim {
     } else if (st === S_LIQUID) {
       // Zähigkeit: zähe Stoffe (Teer, Lava, Schweröl) bewegen sich seltener
       // Lava/Schmelze: Viskosität fällt stark mit der Temperatur (zäh beim Erkalten, flüssiger wenn heiß)
-      const visc = t === ID.LAVA || t === MELT ? Math.max(0.08, Math.min(2.5, (this.temp[i] - 1150) / 400)) : E[t].viscosity ?? 4;
-      if (rnd() > 0.12 + visc * 0.22) return;
-      if (this.tryMove(i, x, y, 0, 1) >= 0) return;
+      const visc = t === ID.LAVA || t === MELT ? Math.max(0.08, Math.min(2.5, (this.temp[i] - 1150) / 400)) : E[t].viscosity ?? 6;
+      if (rnd() > 0.3 + visc * 0.25) return;
+      // freier Fall beschleunigt: dünnflüssige Stoffe fallen bis zu 3 Zellen je Bild
+      let cur0 = this.tryMove(i, x, y, 0, 1);
+      if (cur0 >= 0) {
+        if (visc >= 1) for (let f = 0, cy = y + 1; f < 2 && cur0 >= 0 && cur0 !== i; f++, cy++) { const nx = this.tryMove(cur0, x, cy, 0, 1); if (nx < 0) break; cur0 = nx; }
+        return;
+      }
       const d = rnd() < 0.5 ? -1 : 1;
       if (this.tryMove(i, x, y, d, 1) >= 0) return;
       if (this.tryMove(i, x, y, -d, 1) >= 0) return;
-      const spread = Math.max(1, Math.round(visc));
+      const spread = Math.max(2, Math.min(18, Math.round(visc * 2.5))); // Ausbreiten: Wasser gleicht sich weit aus, Honig/Glycerin zäh
       let cur = i, cx = x;
       for (let s = 0; s < spread; s++) {
         const nx = cx + d;
