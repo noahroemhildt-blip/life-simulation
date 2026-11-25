@@ -2421,29 +2421,78 @@ export class Sim {
       const d0 = rnd() < 0.5 ? -1 : 1;
       if (this.tryMove(i, x, y, d0, 1) >= 0) return;
       if (this.tryMove(i, x, y, -d0, 1) >= 0) return;
-      // Seitlich fließen: zum nächsten Gefälle (Zelle, in die die Flüssigkeit fallen kann) in Reichweite, sonst ein kurzer Zufallsschritt –
-      // gleicht Pegel gleichmäßig aus, ohne Hin-und-her-Springen und ohne weite Sprünge
-      const reach = Math.max(1, Math.min(24, Math.round(visc * 6))), w = this.w, h = this.h, type = this.type;
-      let dir = 0, dist = 99;
-      for (const sd of [-1, 1]) {
-        for (let k = 1; k <= reach; k++) {
-          const nx = x + sd * k;
-          if (nx < 0 || nx >= w) break;
-          const j = y * w + nx;
-          if (!this.canMove(i, j, 0)) break;
-          if (y + 1 < h) { const bj = j + w, tb = type[bj]; if (!(this.ew[bj] && !this.ewOpen[bj]) && (!tb || STATE[tb] === S_GAS)) { if (k < dist) { dist = k; dir = sd; } break; } }
+      // Seitlich fließen (Pegelausgleich): jedes Pixel an der Oberfläche seiner Spalte gibt an die nächste deutlich tiefere Nachbarspalte ab
+      // (Pegeldifferenz ≥ 2) – so gleicht sich Wasser zügig zu einer flachen Fläche aus, Honig/Teer wegen der Viskosität langsam
+      const w = this.w, h = this.h, type = this.type;
+      const reach = Math.max(1, Math.min(40, Math.round(100 / Math.max(visc, 0.5))));
+      const empty = (cx: number, cy: number) => { if (cx < 0 || cy < 0 || cx >= w || cy >= h) return false; const j = cy * w + cx, tj = type[j]; return (!tj || STATE[tj] === S_GAS) && !(this.ew[j] && !this.ewOpen[j]); };
+      // 1) Kantenpixel (freie Seite): läuft in der Zeile zur Seite, bis darunter Platz zum Fallen ist (z. B. Wasserfront einer Säule), bis zu 'moves' Zellen je Bild
+      {
+        const moves = Math.max(1, Math.min(24, Math.round(96 / Math.max(visc, 0.5)))), rch = Math.min(80, moves * 4);
+        let bd = 0, bk = 0;
+        for (const sd of [-1, 1]) {
+          if (!empty(x + sd, y)) continue;
+          for (let k = 1; k <= rch; k++) {
+            const cx = x + sd * k;
+            if (!empty(cx, y)) break;
+            if (empty(cx, y + 1)) { if (!bd || k < bk || (k === bk && rnd() < 0.5)) { bd = sd; bk = k; } break; }
+          }
+        }
+        if (bd) {
+          let cur = i, cx = x, cy = y;
+          for (let m = 0; m < Math.min(bk, moves); m++) {
+            const j = cy * w + cx + bd;
+            if (!this.canMove(cur, j, 0)) break;
+            this.swap(cur, j); cur = j; cx += bd;
+          }
+          if (cx !== x) return;
+        } else {
+          // kein Gefälle in der Zeile: Druck der Wassersäule schiebt Randpixel nach außen, solange die eigene Spalte ≥ 2 höher steht als die Zielspalte
+          let ty = y; while (ty > 0 && ty > y - 64 && !empty(x, ty - 1) && type[(ty - 1) * w + x] === t) ty--;
+          const sd0 = rnd() < 0.5 ? -1 : 1;
+          for (let q = 0; q < 2; q++) {
+            const sd = q ? -sd0 : sd0;
+            if (!empty(x + sd, y)) continue;
+            let cur = i, cx = x, moved = 0;
+            for (let m = 0; m < Math.min(moves, 12); m++) {
+              const nx = cx + sd; if (!empty(nx, y)) break;
+              let cy = y; while (cy + 1 < h && empty(nx, cy + 1) && cy - y < 64) cy++;
+              if (cy !== y || (cy + 1) - ty < 2) break; // fällt (schon oben behandelt) oder kein Höhenunterschied
+              const j = y * w + nx;
+              if (!this.canMove(cur, j, 0)) break;
+              this.swap(cur, j); cur = j; cx = nx; moved++;
+            }
+            if (moved) return;
+          }
         }
       }
-      const run = dir ? Math.min(dist, 1 + Math.round(visc * 0.75)) : 1 + ((rnd() * Math.min(Math.round(visc * 1.2), reach)) | 0); // zum Gefälle hin gleitend (dünn bis 4 Zellen/Bild, zäh langsamer), auf ebener Fläche kurzer Zufallsweg (Wasser 1–4 Zellen)
-      if (!dir) dir = d0;
-      let cur = i, cx = x;
-      for (let s2 = 0; s2 < run; s2++) {
-        const nx = cx + dir;
-        if (nx < 0 || nx >= w) { this.type[cur] = 0; break; }
-        const j = y * w + nx;
-        if (!this.canMove(cur, j, 0)) break;
-        this.swap(cur, j); cur = j; cx = nx;
+      // 2) oberstes Pixel seiner Spalte gibt an eine deutlich tiefere Nachbarspalte ab
+      if (empty(x, y - 1)) { // oberstes Pixel seiner Spalte; bei großem Gefälle geben bis zu 3 Pixel der Spalte je Bild ab (Fluss ∝ Pegeldifferenz)
+        const d0b = rnd() < 0.5 ? -1 : 1;
+        let from = i, fy = y, gave = 0;
+        for (let rep = 0; rep < 6; rep++) {
+          let done = false;
+          for (let q = 0; q < 2 && !done; q++) {
+            const sd = q ? -d0b : d0b;
+            let bk = 0, bdrop = 0, btj = -1;
+            for (let k = 1; k <= reach; k++) {
+              const cx = x + sd * k;
+              if (!empty(cx, fy)) { if (!empty(cx, fy - 1)) break; continue; } // höhere Nachbarspalte sperrt; gleich hohe lässt den Druck hindurch (Plateau)
+              let cy = fy; while (cy + 1 < h && empty(cx, cy + 1) && cy - fy < 64) cy++; // Ruheposition in der Nachbarspalte
+              if (cy - fy > bdrop) { bdrop = cy - fy; bk = k; btj = cy * w + cx; } // tiefste erreichbare Stelle (größter Pegelunterschied) → Wasser strömt weit
+            }
+            if (btj >= 0 && this.canMove(from, btj, 0)) { this.swap(from, btj); done = true; gave++; }
+          }
+          if (!done) break;
+          const nxt = (fy + 1) * w + x; // nächstes Pixel der Spalte rückt an die Oberfläche
+          if (fy + 1 >= h || type[nxt] !== t || this.moved[nxt] === this.frame) break;
+          from = nxt; fy++;
+        }
+        if (gave) return;
       }
+      // ebene Fläche: kurzer Zufallsweg (Oberflächenrauschen), nur wenn eine Seite frei ist
+      const d1 = rnd() < 0.5 ? -1 : 1;
+      if (empty(x + d1, y) && this.canMove(i, y * w + x + d1, 0)) this.swap(i, y * w + x + d1);
     } else if (st === S_GAS) {
       // Auftrieb aus echtem Dichteunterschied zur Umgebungsluft + Brownsche Diffusion
       const air = this.airDens(i);
