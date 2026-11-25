@@ -1918,19 +1918,33 @@ export class Sim {
       if (this.moved[i] === this.frame) return;
       if (!pd[i] || !this.pvis[i]) return; // Streifen ist noch nicht bis hierher gewachsen
       const from = pnext[i];
-      // Fluss: je Bild bis zu PIPE_SPEED Pixel, immer zum Nachbarn mit dem nächstgrößeren Streifenabstand (geradeaus bevorzugt) – deterministisch, kein Zufall
-      let cur = i, cx = x, cy = y, prev = from, steps = 0;
-      while (steps < PIPE_SPEED) {
+      // Fluss wie in einer echten Strömung: in der Rohrmitte schneller (bis 3 Pixel/Bild), an der Wand langsamer; bevorzugt vorwärts mit etwas Zufall,
+      // in breiten Rohren gelegentlich seitlich versetzt (Durchmischung, keine festen Linien); Sackgassen-Pixel werden nie betreten
+      let cur = i, cx = x, cy = y, prev = from, steps = 0, budget = PIPE_SPEED;
+      while (steps < budget) {
         const dc = pd[cur], fx0 = prev >= 0 ? cx - (prev % w) : 0, fy0 = prev >= 0 ? cy - ((prev / w) | 0) : 0;
-        let cand = -1, bd = 65536, bdot = -9;
+        let inner = 0;
+        for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) {
+          const nx = cx + dx, ny = cy + dy;
+          if ((!dx && !dy) || nx < 0 || ny < 0 || nx >= w || ny >= h) continue;
+          const j = ny * w + nx; if (type[j] === PIPE && pprev[j] === ch) inner++;
+        }
+        if (steps === 0) budget = inner <= 3 || inner >= 8 ? PIPE_SPEED : inner >= 6 ? 2 : 1; // Wandreibung: Randpixel in breiten Rohren langsamer
+        const lateral = inner >= 4 && rnd() < 0.1; // breites Rohr: gelegentlicher Seitenversatz
+        let cand = -1, bs = -9, fwd = -1, fs = -9;
         for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) {
           const nx = cx + dx, ny = cy + dy;
           if ((!dx && !dy) || nx < 0 || ny < 0 || nx >= w || ny >= h) continue;
           const j = ny * w + nx, dj = pd[j];
-          if (dj <= dc || j === prev || type[j] !== PIPE || pprev[j] !== ch || pc[j] || this.moved[j] === this.frame || !this.pvis[j]) continue;
-          const dot = dx * fx0 + dy * fy0;
-          if (dj < bd || (dj === bd && dot > bdot)) { bd = dj; bdot = dot; cand = j; }
+          if (dj < dc || j === prev || type[j] !== PIPE || pprev[j] !== ch || pc[j] || this.moved[j] === this.frame || !this.pvis[j]) continue;
+          if (!this.pipeLeadsOn(j, ch)) continue;
+          let cj = 0; // Mittigkeit: Nachbarn im Rohr
+          for (let ey = -1; ey <= 1; ey++) for (let ex = -1; ex <= 1; ex++) { const kx = nx + ex, ky = ny + ey; if ((ex || ey) && kx >= 0 && ky >= 0 && kx < w && ky < h) { const k = ky * w + kx; if (type[k] === PIPE && pprev[k] === ch) cj++; } }
+          if (dj === dc) { const sc = cj * 0.12 + rnd(); if (sc > bs) { bs = sc; cand = j; } continue; } // seitlich (gleicher Abstand)
+          const dot = dx * fx0 + dy * fy0, sc = (dj - dc) / (dx && dy ? 1.414 : 1) + dot * 0.5 + cj * 0.1 + rnd() * 0.45;
+          if (sc > fs) { fs = sc; fwd = j; }
         }
+        if (!lateral || cand < 0) cand = fwd;
         if (cand < 0) break;
         pc[cand] = pc[cur]; this.pcc[cand] = this.pcc[cur]; this.pct[cand] = this.pct[cur]; pnext[cand] = cur; this.moved[cand] = this.frame; pc[cur] = 0; this.ptr[cand] = 255; this.ptr[cur] = 255;
         prev = cur; cur = cand; cx = cur % w; cy = (cur / w) | 0; steps++;
@@ -2091,6 +2105,17 @@ export class Sim {
       while (j.idx < j.q.length && this.pdist[j.q[j.idx]] <= j.ring) { if (this.type[j.q[j.idx]] === PIPE) this.pvis[j.q[j.idx]] = 1; j.idx++; }
       if (j.idx >= j.q.length) g.splice(k, 1);
     }
+  }
+
+  /** Führt das Rohrpixel weiter? (ein Nachbar mit größerem Abstand oder offenes Ende) */
+  pipeLeadsOn(j: number, ch: number): boolean {
+    const { pdist: pd, type, w, h } = this, x = j % w, y = (j / w) | 0, d = pd[j];
+    for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) {
+      const nx = x + dx, ny = y + dy; if ((!dx && !dy) || nx < 0 || ny < 0 || nx >= w || ny >= h) continue;
+      const k = ny * w + nx;
+      if (type[k] === PIPE && this.pprev[k] === ch && pd[k] > d) return true;
+    }
+    return this.pipeOpen(j);
   }
 
   /** Hat das Rohrpixel eine freie Nachbarzelle (offenes Ende)? */
