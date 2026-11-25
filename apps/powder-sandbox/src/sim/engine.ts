@@ -2415,23 +2415,32 @@ export class Sim {
     } else if (st === S_LIQUID) {
       // Zähigkeit: zähe Stoffe (Teer, Lava, Schweröl) bewegen sich seltener
       // Lava/Schmelze: Viskosität fällt stark mit der Temperatur (zäh beim Erkalten, flüssiger wenn heiß)
-      const visc = t === ID.LAVA || t === MELT ? Math.max(0.08, Math.min(2.5, (this.temp[i] - 1150) / 400)) : E[t].viscosity ?? 6;
-      if (rnd() > 0.3 + visc * 0.25) return;
-      // freier Fall beschleunigt: dünnflüssige Stoffe fallen bis zu 3 Zellen je Bild
-      let cur0 = this.tryMove(i, x, y, 0, 1);
-      if (cur0 >= 0) {
-        if (visc >= 1) for (let f = 0, cy = y + 1; f < 2 && cur0 >= 0 && cur0 !== i; f++, cy++) { const nx = this.tryMove(cur0, x, cy, 0, 1); if (nx < 0) break; cur0 = nx; }
-        return;
+      const visc = t === ID.LAVA || t === MELT ? Math.max(0.08, Math.min(2.5, (this.temp[i] - 1150) / 400)) : E[t].viscosity ?? 4;
+      if (rnd() > 0.12 + visc * 0.22) return;
+      if (this.tryMove(i, x, y, 0, 1) >= 0) return; // Fallgeschwindigkeit wie im Original: eine Zelle je Bild
+      const d0 = rnd() < 0.5 ? -1 : 1;
+      if (this.tryMove(i, x, y, d0, 1) >= 0) return;
+      if (this.tryMove(i, x, y, -d0, 1) >= 0) return;
+      // Seitlich fließen: zum nächsten Gefälle (Zelle, in die die Flüssigkeit fallen kann) in Reichweite, sonst ein kurzer Zufallsschritt –
+      // gleicht Pegel gleichmäßig aus, ohne Hin-und-her-Springen und ohne weite Sprünge
+      const reach = Math.max(1, Math.min(24, Math.round(visc * 6))), w = this.w, h = this.h, type = this.type;
+      let dir = 0, dist = 99;
+      for (const sd of [-1, 1]) {
+        for (let k = 1; k <= reach; k++) {
+          const nx = x + sd * k;
+          if (nx < 0 || nx >= w) break;
+          const j = y * w + nx;
+          if (!this.canMove(i, j, 0)) break;
+          if (y + 1 < h) { const bj = j + w, tb = type[bj]; if (!(this.ew[bj] && !this.ewOpen[bj]) && (!tb || STATE[tb] === S_GAS)) { if (k < dist) { dist = k; dir = sd; } break; } }
+        }
       }
-      const d = rnd() < 0.5 ? -1 : 1;
-      if (this.tryMove(i, x, y, d, 1) >= 0) return;
-      if (this.tryMove(i, x, y, -d, 1) >= 0) return;
-      const spread = Math.max(2, Math.min(18, Math.round(visc * 2.5))); // Ausbreiten: Wasser gleicht sich weit aus, Honig/Glycerin zäh
+      const run = dir ? Math.min(dist, 1 + Math.round(visc * 0.75)) : 1 + ((rnd() * Math.min(Math.round(visc * 1.2), reach)) | 0); // zum Gefälle hin gleitend (dünn bis 4 Zellen/Bild, zäh langsamer), auf ebener Fläche kurzer Zufallsweg (Wasser 1–4 Zellen)
+      if (!dir) dir = d0;
       let cur = i, cx = x;
-      for (let s = 0; s < spread; s++) {
-        const nx = cx + d;
-        if (nx < 0 || nx >= this.w) { this.type[cur] = 0; break; }
-        const j = y * this.w + nx;
+      for (let s2 = 0; s2 < run; s2++) {
+        const nx = cx + dir;
+        if (nx < 0 || nx >= w) { this.type[cur] = 0; break; }
+        const j = y * w + nx;
         if (!this.canMove(cur, j, 0)) break;
         this.swap(cur, j); cur = j; cx = nx;
       }
