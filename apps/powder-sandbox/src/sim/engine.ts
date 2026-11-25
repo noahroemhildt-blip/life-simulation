@@ -65,7 +65,7 @@ const TRANSPARENT = new Set([ID.GLAS, ID.WATR, ID.ICE, ID.SLTW, ID.HEVW]);
 /** Energieskalierung: Kernspaltung setzt ~1,7·10⁷-mal mehr Energie pro kg frei als TNT (≈80 TJ/kg vs. 4,6 MJ/kg).
  *  Wirkung wird mit der vierten Wurzel komprimiert (≈64×), damit beides sichtbar bleibt, ohne alles zu sprengen. */
 /** Biogas-Portionen (je 0,45 Einheiten Methan + CO₂), die ein Gärsubstrat-Pixel abgeben muss, bevor es zu Gärrest wird */
-const FERM_GAS_NEEDED = 5;
+const FERM_GAS_NEEDED = 80;
 const CHEM_P = 4; // bar je MJ/kg und Pixel
 const FISSION_SCALE = Math.pow(80e6 / 4.6, 0.25); // ≈ 64
 const FISSION_P = 4.6 * CHEM_P * FISSION_SCALE; // ≈ 150 bar je Spaltung
@@ -742,12 +742,13 @@ export class Sim {
     }
     if (t === ID.FERM) {
       // life = Zähler der bisher abgegebenen Biogas-Portionen; erst nach FERM_GAS_NEEDED Portionen kann das Pixel zu Gärrest werden
-      if (rnd() < 0.006 * act) { // Biogas: Methan und CO₂ im Verhältnis 3 : 2 – nur wenn das Pixel an der Oberfläche liegt (freie Luft/Gas als Nachbar)
-        const sc = this.surfaceCell(x, y);
+      if (rnd() < 0.03 * act) { // Biogas: Methan und CO₂ im Verhältnis 3 : 2 – an der Oberfläche direkt, vergraben als Blasen durch die Abdeckung nach oben
+        let sc = this.surfaceCell(x, y);
+        if (sc < 0) sc = this.bubbleCell(x, y);
         if (sc >= 0) {
           const sx = sc % this.w, sy = (sc / this.w) | 0, ch4 = GAS_OF[ID.GAS], co2 = GAS_OF[ID.CO2];
-          if (ch4 >= 0) this.gf.add(sx, sy, ch4, 0.27, T);
-          if (co2 >= 0) this.gf.add(sx, sy, co2, 0.18, T);
+          if (ch4 >= 0) this.gf.add(sx, sy, ch4, 0.4, T);
+          if (co2 >= 0) this.gf.add(sx, sy, co2, 0.27, T);
           if (this.life[i] < 255) this.life[i]++;
         }
       }
@@ -1162,6 +1163,18 @@ export class Sim {
     if (ok(x, y - 1)) return (y - 1) * w + x;
     const d = [[1, 0], [-1, 0], [0, 1], [1, -1], [-1, -1], [1, 1], [-1, 1]], o = (rnd() * 7) | 0;
     for (let k = 0; k < 7; k++) { const [dx, dy] = d[(k + o) % 7]; if (ok(x + dx, y + dy)) return (y + dy) * w + x + dx; }
+    return -1;
+  }
+
+  /** Vergrabenes Gas steigt als Blasen durch Pulver/Flüssigkeit nach oben und tritt an der ersten freien Zelle darüber aus (feste Decke/E-Wand/Wand sperrt); −1 = eingeschlossen */
+  bubbleCell(x: number, y: number) {
+    const w = this.w;
+    for (let ny = y - 1, n = 0; ny >= 0 && n < 80; ny--, n++) {
+      const j = ny * w + x, t = this.type[j];
+      if (this.ew[j] && !this.ewOpen[j]) return -1;
+      if (!t || STATE[t] === S_GAS) return j;
+      if (STATE[t] !== S_POWDER && STATE[t] !== S_LIQUID) return -1;
+    }
     return -1;
   }
 
