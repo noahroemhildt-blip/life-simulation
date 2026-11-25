@@ -2268,7 +2268,7 @@ export class Sim {
           if ((tj === ID.WATR || tj === ID.SLTW) && rnd() < 0.02) { this.electrolyse(j, nx, ny, tj); continue; }
           const ej = E[tj];
           if (ej.semiconductor !== undefined && this.temp[j] > ej.semiconductor || tj === ID.PSCN || tj === ID.NSCN) { if (life[j] === 0 && t !== SPRK) this.sparkAt(j, V_BAT); continue; }
-          if (ej.flammable && rnd() < 0.02) this.ignite(j, nx, ny);
+          if (ej.flammable && rnd() < 0.02 && t !== ID.TUNG && !ew[i]) this.ignite(j, nx, ny); // Wolfram und E-Wand zünden nichts an (kein Funkenflug, keine Eigenwärme)
         }
         if (ew[i]) {
           this.ewOpen[i] = 2;
