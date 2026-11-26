@@ -100,7 +100,7 @@ const COH = E.map((e) => COHESION[e.key] ?? 0);
 /** Wach-Chunks: Stoffe, die sich auch ohne Bewegung ständig verändern oder mit Nachbarn reagieren, lassen ihren Chunk nie einschlafen.
  *  Ruhende Feststoffe und Pulver (Haufen, Gestein) schlafen ein und kosten dann nichts, bis etwas sie weckt. */
 const ALIVE = new Uint8Array(E.length);
-E.forEach((e, i) => { const st = STATE[i]; if (st === S_GAS || st === S_LIQUID || st === S_ENERGY || e.decay || e.selfHeat || e.heater) ALIVE[i] = 1; });
+E.forEach((e, i) => { const st = STATE[i]; if (st === S_GAS || st === S_ENERGY || e.decay || e.selfHeat || e.heater) ALIVE[i] = 1; });
 for (const k of ['FIRE', 'SPRK', 'CLNE', 'PIPE', 'INST', 'TSNS', 'PSNS', 'LSNS', 'BTRY', 'SALT', 'ACID', 'PLNT', 'LAVA', 'MELT', 'SODM', 'LITH', 'DEUT', 'CAUS', 'CMNT', 'PSCN', 'NSCN', 'SWCH', 'VAPR', 'DSTG', 'ALGA', 'DPLT', 'TREE', 'TBUD', 'LAMP', 'FAN', 'LASR', 'SOLR', 'TCPL', 'PELT', 'EMAG', 'IRNP', 'SILA', 'SLRY', 'HYDL', 'ACDS', 'FERM', 'DIGE'] as const) if (ID[k] !== undefined) ALIVE[ID[k]] = 1;
 /** Lebewesen (Pflanze, Alge, Totpflanze, Baumsamen, Baumknospe): eigene Wachstums-/Zerfallsregeln in lifeStep() */
 const LIFEK = new Uint8Array(E.length);
@@ -820,6 +820,7 @@ export class Sim {
       // aber ein starker Druckimpuls muss auch durch Gas oder Flüssigkeit nach oben wirken.
       // Das verhindert, dass unter Druck stehendes Material aus dem Blickfeld „einfriert“.
       const pressurePush = dir < 0 ? this.pvy[a] < -0.08 : this.pvy[a] > 0.08;
+      if (tb && tb === this.type[a]) return false; // gleicher Stoff: Tausch ist sinnlos (gleiche Dichte) und erzeugt nur Flimmern, Rechenlast und wache Chunks
       if (pressurePush && (!tb || sb === S_GAS || sb === S_LIQUID)) {
         if (sb === S_LIQUID) return rnd() < 0.75;
         return true;
@@ -1470,13 +1471,13 @@ export class Sim {
     // darf die Luft nicht dauerhaft nach unten schieben – sonst entsteht unter jedem Haufen ein seitlicher Wind,
     // der ihn auseinanderbläst (Schüttwinkel wäre unerreichbar).
     const rel = airCfg.relative && st !== S_GAS;
-    const below = rel && i + this.w < type.length ? type[i + this.w] : 0;
-    const rest = rel && below !== 0 && STATE[below] !== S_GAS && STATE[below] !== S_ENERGY;
+    const below = st !== S_GAS && i + this.w < type.length ? type[i + this.w] : 0;
+    const rest = below !== 0 && STATE[below] !== S_GAS && STATE[below] !== S_ENERGY;
     // Schleppkraft auf die Luft hängt von der RELATIVEN Geschwindigkeit ab (Korn gegen Wind): ein Korn, das mit dem Wind
     // treibt, schiebt ihn nicht weiter an. Mit der absoluten Geschwindigkeit (früher) addierten bis zu 16 Körner pro
     // Luftzelle mehr, als der Wind abbaut → Rückkopplung, aus Rauschen wird ein Sturm. Gase bleiben wie bisher.
     const relx = rel ? pvx - ax * 3 : pvx;
-    const rely = rel ? (rest ? Math.min(pvy, 0) : pvy) - ay * 3 : pvy;
+    const rely = (rest ? Math.min(pvy, 0) : pvy) - (rel ? ay * 3 : 0);
     const dg = ph.drag * (st === S_GAS ? airCfg.gasGain : airCfg.gain);
     this.vx[c] = this.vx[c] * ph.airLoss + dg * relx;
     this.vy[c] = this.vy[c] * ph.airLoss + dg * rely;
@@ -2490,9 +2491,7 @@ export class Sim {
         }
         if (gave) return;
       }
-      // ebene Fläche: kurzer Zufallsweg (Oberflächenrauschen), nur wenn eine Seite frei ist
-      const d1 = rnd() < 0.5 ? -1 : 1;
-      if (empty(x + d1, y) && this.canMove(i, y * w + x + d1, 0)) this.swap(i, y * w + x + d1);
+      // ebene Fläche: Ruhe (kein Zufallsweg mehr – das war das ständige Rieseln); Restwelligkeit von ±1 Zelle bleibt stehen
     } else if (st === S_GAS) {
       // Auftrieb aus echtem Dichteunterschied zur Umgebungsluft + Brownsche Diffusion
       const air = this.airDens(i);
