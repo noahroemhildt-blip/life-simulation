@@ -311,16 +311,24 @@ export class GasField {
     const ix = fx | 0, iy = fy | 0;
     let tx = fx - ix, ty = fy - iy; tx = tx * tx * (3 - 2 * tx); ty = ty * ty * (3 - 2 * ty); // weiche Interpolation: keine sichtbaren Zellkanten
     const a = iy * gw + ix, b = ix + 1 < gw ? a + 1 : a, d = iy + 1 < gh ? a + gw : a, e = d + (b - a);
+    // Anschmiegen: belegte Zellen (Wand, Boden, Pulver, Flüssigkeit) tragen kein Gas und würden die Wolke zur Fläche hin ausblenden.
+    // Ihr Gewicht wird deshalb auf die freien Eckzellen umverteilt – die Wolke reicht bis an die Fläche heran statt davor zu enden.
+    const occ = this.occ;
+    let wa = (1 - tx) * (1 - ty), wb = tx * (1 - ty), wd = (1 - tx) * ty, we = tx * ty;
+    if (occ[a]) wa = 0; if (occ[b]) wb = 0; if (occ[d]) wd = 0; if (occ[e]) we = 0;
+    const wsum = wa + wb + wd + we;
+    if (wsum <= 0) return; // Pixel liegt vollständig in belegten Zellen
+    wa /= wsum; wb /= wsum; wd /= wsum; we /= wsum;
     let keep = 1, rr = 0, gg = 0, bb = 0, ws = 0;
     // sanft wabernde Wolkenstruktur (Sandspiel-Look): langsames Rauschen moduliert Dichte und Deckkraft
     // zwei Rauschlagen, die langsam in verschiedene Richtungen driften
     const o1 = (frame * 0.12) | 0, o2 = (frame * 0.07) | 0;
     const nz = NOISE[(((y + o1) & (NT - 1)) * NT) + ((x + o2) & (NT - 1))] * 0.6 + NOISE[(((y * 2 - o2) & (NT - 1)) * NT) + ((x * 2 + o1) & (NT - 1))] * 0.4;
     for (let s = 0; s < NS; s++) {
-      const arr = this.conc[s], v = (arr[a] * (1 - tx) + arr[b] * tx) * (1 - ty) + (arr[d] * (1 - tx) + arr[e] * tx) * ty;
+      const arr = this.conc[s], v = arr[a] * wa + arr[b] * wb + arr[d] * wd + arr[e] * we;
       if (v < 0.004) continue;
       if (s === GAS_FLAM) { // Flamme: Farbe aus der Temperatur (rotglühend → orange → gelbweiß), Deckkraft aus der Menge
-        const vf = v * (1 + 0.28 * nz), tt = this.temp, Tt = (tt[a] * (1 - tx) + tt[b] * tx) * (1 - ty) + (tt[d] * (1 - tx) + tt[e] * tx) * ty;
+        const vf = v * (1 + 0.28 * nz), tt = this.temp, Tt = tt[a] * wa + tt[b] * wb + tt[d] * wd + tt[e] * we;
         const hot = Math.max(0, Math.min(1, (Tt - 450) / 950)), alf = Math.min(0.92, 1 - Math.exp(-0.8 * vf)) * Math.max(0, Math.min(1, (Tt - 380) / 250));
         if (alf <= 0.01) continue;
         rr += 255 * alf; gg += (50 + 205 * Math.pow(hot, 1.1)) * alf; bb += (10 + 215 * hot * hot * hot) * alf; ws += alf; keep *= 1 - alf;
