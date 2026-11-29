@@ -7,6 +7,7 @@
     "dev": "vite",
     "build": "tsc -b && vite build",
     "preview": "vite preview",
+    "test:sim": "bash tests/run.sh",
     "typecheck": "npx tsgo --noEmit -p tsconfig.app.json --pretty"
   },
   "dependencies": {
