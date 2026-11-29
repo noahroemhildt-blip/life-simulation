@@ -822,7 +822,7 @@ export class Sim {
       const pressurePush = dir < 0 ? this.pvy[a] < -0.08 : this.pvy[a] > 0.08;
       if (tb && tb === this.type[a]) return false; // gleicher Stoff: Tausch ist sinnlos (gleiche Dichte) und erzeugt nur Flimmern, Rechenlast und wache Chunks
       if (pressurePush && (!tb || sb === S_GAS || sb === S_LIQUID)) {
-        if (sb === S_LIQUID) return rnd() < 0.75;
+        if (sb === S_LIQUID) return (dir > 0 ? da > db : da < db) && rnd() < 0.75; // Druck schiebt nur in Dichte-Richtung: schwerer sinkt, leichter steigt (sonst mischt er Schichten durch)
         return true;
       }
       if (dir > 0 ? da <= db : da >= db) return false;
@@ -1096,6 +1096,7 @@ export class Sim {
           let alive = ALIVE[t] === 1 || life[i] > 0 || wet[i] > 0 || lat[i] > 0;
           if (!alive && (t === PWDR || t === FRZN)) alive = ALIVE[ctype[i]] === 1;
           if (!alive) { const dT = temp[i] - hv[ci]; alive = dT > 1.5 || dT < -1.5; }
+          if (!alive && STATE[t] === S_LIQUID) alive = this.liquidUnsettled(i, x, y, t); // noch nicht abgesunken/ausgeflossen → Chunk bleibt wach
           if (alive) chg[k] = 1;
         }
         if (t === ID.WALL) { this.blockNext[ci] = 1; continue; }
@@ -1126,6 +1127,25 @@ export class Sim {
     // Feststoffe sind für Luft/Druck undurchlässig: überwiegend feste Luftzellen werden gesperrt
     const half = (CELL * CELL) >> 1;
     for (let c = 0; c < solidCnt.length; c++) if (solidCnt[c] >= half) this.blockNext[c] = 1;
+  }
+
+  /**
+   * Hat eine Flüssigkeit noch etwas zu tun? Ja, wenn darunter Luft/Gas oder eine leichtere Flüssigkeit liegt (fällt/sinkt)
+   * oder seitlich eine Zelle frei ist, unter der ebenfalls Platz ist (fließt ab). Gescheiterte Zufallsversuche (zähe
+   * Flüssigkeit, Dichteunterschied) lösen sonst keine Änderung aus und der Chunk würde zu früh einschlafen.
+   */
+  liquidUnsettled(i: number, x: number, y: number, t: number) {
+    const { w, h, type } = this;
+    if (y + 1 >= h) return false;
+    const b = type[i + w];
+    if (!b || STATE[b] === S_GAS) return true;
+    if (STATE[b] === S_LIQUID && b !== t && this.dens(i) > this.dens(i + w)) return true;
+    for (let d = -1; d <= 1; d += 2) {
+      const nx = x + d; if (nx < 0 || nx >= w) continue;
+      const n = type[i + d], nb = type[i + d + w];
+      if ((!n || STATE[n] === S_GAS) && (!nb || STATE[nb] === S_GAS)) return true;
+    }
+    return false;
   }
 
   randNeighbor(x: number, y: number) {
