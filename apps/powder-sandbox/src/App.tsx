@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import SimCanvas, { Controls, Status, Tool } from './components/SimCanvas';
+import SimCanvas, { Controls, Status, Tool, WORLD_H, WORLD_W } from './components/SimCanvas';
+import SideBar from './components/SideBar';
 import Toolbar from './components/Toolbar';
 import { Category } from './sim/elements';
 import { View } from './sim/engine';
@@ -17,9 +18,13 @@ export default function App() {
   const [seed, setSeed] = useState('');
   const [status, setStatus] = useState<Status>({ fps: 0, sps: 0, count: 0, probe: null });
   const [notice, setNotice] = useState('');
+  /** Aktuelle Weltgröße; folgt auch einem Import (Format und Auflösung passen sich dann automatisch an) */
+  const [world, setWorld] = useState({ w: WORLD_W, h: WORLD_H });
   const noticeTimer = useRef(0);
   const controls = useRef<Controls>({ selected, tool, size, paused, view, stepOnce: false, clear: false, exportReq: false, importSim: null, generate: null });
   const fileRef = useRef<HTMLInputElement>(null);
+  const worldRef = useRef(world);
+  worldRef.current = world;
 
   useEffect(() => { Object.assign(controls.current, { selected, tool, size, paused, view, logicRule: logicCfg[selected] }); }, [selected, tool, size, paused, view, logicCfg]);
 
@@ -32,6 +37,8 @@ export default function App() {
   // Export pauses the simulation first, so the saved state is exactly what is on screen
   const exportSave = () => { setPaused(true); controls.current.paused = true; controls.current.exportReq = true; };
   const importSave = () => { fileRef.current?.click(); };
+  // Neue, leere Welt in anderem Format/anderer Auflösung (die Rückfrage "Spielstand wird gelöscht" stellt die Seitenleiste vorher)
+  const applyWorld = (w: number, h: number) => { controls.current.resize = { w, h }; setWorld({ w, h }); showNotice(`New world ${w}×${h}`); };
   const onFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     e.target.value = ''; // allow picking the same file again
@@ -40,7 +47,9 @@ export default function App() {
       const { sim, skipped } = await parseSnapshotFile(file);
       setPaused(true); controls.current.paused = true; // loaded worlds start paused
       controls.current.importSim = sim;
-      showNotice(`Imported ${file.name} (${sim.w}×${sim.h}) · paused${skipped ? ` · ${skipped} invalid pixels skipped` : ''}`);
+      const resized = sim.w !== worldRef.current.w || sim.h !== worldRef.current.h;
+      setWorld({ w: sim.w, h: sim.h });
+      showNotice(`Imported ${file.name} (${sim.w}×${sim.h}${resized ? ', format adjusted' : ''}) · paused${skipped ? ` · ${skipped} invalid pixels skipped` : ''}`);
     } catch (err) {
       showNotice(`Import failed: ${err instanceof SaveError ? err.message : 'file could not be read'}`);
     }
@@ -87,12 +96,14 @@ export default function App() {
         {notice && ` · ${notice}`}
       </div>
       <input ref={fileRef} type="file" accept=".gz,.json,application/json,application/gzip" className="hidden" onChange={onFile} />
-      <SimCanvas controls={controls} onStatus={setStatus} onSize={bumpSize} onNotice={showNotice} />
+      <div className="flex min-h-0 flex-1">
+        <SimCanvas controls={controls} onStatus={setStatus} onSize={bumpSize} onNotice={showNotice} />
+        <SideBar tool={tool} setTool={setTool} clear={clear} seed={seed} setSeed={setSeed} generate={generate} world={world} applyWorld={applyWorld} />
+      </div>
       <Toolbar tool={tool} setTool={setTool} resetZoom={() => { controls.current.zoomReset = true; }} tab={tab} setTab={setTab} selected={selected} setSelected={setSelected}
         logicCfg={logicCfg} setLogicCfg={(k, r) => setLogicCfg((c) => ({ ...c, [k]: r }))}
         size={size} setSize={setSize} paused={paused} togglePause={() => setPaused((p) => !p)}
-        step={step} clear={clear} exportSave={exportSave} importSave={importSave} view={view} setView={setView}
-        seed={seed} setSeed={setSeed} generate={generate} />
+        step={step} exportSave={exportSave} importSave={importSave} view={view} setView={setView} />
     </div>
   );
 }

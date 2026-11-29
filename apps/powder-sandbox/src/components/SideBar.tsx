@@ -1,0 +1,123 @@
+import { useEffect, useRef, useState } from 'react';
+import { Brush, Circle, Minus, Mountain, Settings, Trash2 } from 'lucide-react';
+import { cn } from '@project/components/lib/utils';
+import { Tool } from './SimCanvas';
+import Mini from './Mini';
+import { CUSTOM, FORMATS, MAX_PIXELS, MAX_SIDE, MIN_SIDE, RESOLUTIONS, Size, clampSize, describeSize, sizeFor } from '../sim/worldformat';
+
+interface Props {
+  tool: Tool; setTool: (t: Tool) => void;
+  clear: () => void;
+  seed: string; setSeed: (s: string) => void; generate: () => void;
+  /** Aktuelle Weltgröße (ändert sich auch durch Import) */
+  world: Size;
+  /** Neue Welt dieser Größe anlegen (der aktuelle Spielstand wird verworfen) */
+  applyWorld: (w: number, h: number) => void;
+}
+
+/** Rechte Leiste im Stil der unteren: Zeichenwerkzeuge, Löschen, Seed, Welt-Einstellungen (Zahnrad) */
+export default function SideBar(p: Props) {
+  const [open, setOpen] = useState(false);
+  return (
+    <div data-sidebar className="relative flex w-16 shrink-0 select-none flex-col items-center gap-1 bg-card px-1 py-1.5">
+      <Mini title="Normal (B): free brush" onClick={() => p.setTool('brush')} active={p.tool === 'brush'}><Brush className="h-3.5 w-3.5" /></Mini>
+      <Mini title="Line (L): drag from start to end · right button erases" onClick={() => p.setTool('line')} active={p.tool === 'line'}><Minus className="h-3.5 w-3.5 -rotate-45" /></Mini>
+      <Mini title="Circle (O): drag from centre to edge · Shift = filled · right button erases" onClick={() => p.setTool('circle')} active={p.tool === 'circle'}><Circle className="h-3.5 w-3.5" /></Mini>
+      <div className="my-0.5 h-px w-6 bg-border" />
+      <Mini title="Clear (C)" onClick={p.clear}><Trash2 className="h-3.5 w-3.5" /></Mini>
+      <div className="my-0.5 h-px w-6 bg-border" />
+      <input value={p.seed} onChange={(e) => p.setSeed(e.target.value.replace(/\D/g, '').slice(0, 9))} placeholder="seed" title="World seed (empty = random)"
+        className="h-6 w-full rounded border border-border bg-background px-0.5 text-center font-mono text-[9px] text-foreground placeholder:text-muted-foreground/60" />
+      <Mini title="Generate world from seed (G): caves, earth layers, surface, water – replaces everything" onClick={p.generate}><Mountain className="h-3.5 w-3.5" /></Mini>
+      <div className="mt-auto" />
+      <Mini title="Settings: world format and resolution" onClick={() => setOpen((o) => !o)} active={open}><Settings className="h-3.5 w-3.5" /></Mini>
+      {open && <WorldSettings world={p.world} onClose={() => setOpen(false)} onApply={(w, h) => { p.applyWorld(w, h); setOpen(false); }} />}
+    </div>
+  );
+}
+
+function WorldSettings({ world, onClose, onApply }: { world: Size; onClose: () => void; onApply: (w: number, h: number) => void }) {
+  const ref = useRef<HTMLDivElement>(null);
+  const start = describeSize(world.w, world.h);
+  const [fmt, setFmt] = useState(start.fmt);
+  const [rows, setRows] = useState(world.h);
+  const [cw, setCw] = useState(String(world.w));
+  const [ch, setCh] = useState(String(world.h));
+  const [confirm, setConfirm] = useState(false);
+
+  // Nach einem Import (neue Weltgröße) zeigt das Fenster sofort das erkannte Format und die Auflösung
+  useEffect(() => {
+    const d = describeSize(world.w, world.h);
+    setFmt(d.fmt); setRows(world.h); setCw(String(world.w)); setCh(String(world.h)); setConfirm(false);
+  }, [world.w, world.h]);
+
+  useEffect(() => {
+    const onDown = (e: PointerEvent) => {
+      // Klick auf das Zahnrad selbst schaltet es um; nur Klicks außerhalb von Fenster und Leiste schließen
+      if (ref.current && !ref.current.contains(e.target as Node) && !(e.target as Element).closest?.('[data-sidebar]')) onClose();
+    };
+    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') onClose(); };
+    window.addEventListener('pointerdown', onDown);
+    window.addEventListener('keydown', onKey);
+    return () => { window.removeEventListener('pointerdown', onDown); window.removeEventListener('keydown', onKey); };
+  }, [onClose]);
+
+  const ratio = FORMATS.find((f) => f.id === fmt)?.ratio ?? 1;
+  const raw: Size = fmt === CUSTOM ? { w: parseInt(cw, 10) || world.w, h: parseInt(ch, 10) || world.h } : sizeFor(ratio, rows);
+  const target = clampSize(raw.w, raw.h);
+  const clamped = target.w !== raw.w || target.h !== raw.h;
+  const changed = target.w !== world.w || target.h !== world.h;
+  const pixels = target.w * target.h;
+
+  const chip = (active: boolean) => cn('rounded px-1.5 py-0.5 text-[11px] transition-colors',
+    active ? 'bg-primary text-primary-foreground font-medium' : 'bg-secondary text-muted-foreground hover:text-foreground');
+
+  return (
+    <div ref={ref} className="absolute bottom-1 right-full z-20 mr-1 w-64 rounded border border-border bg-popover p-2.5 text-xs text-popover-foreground shadow-lg">
+      <div className="mb-1 font-medium">World settings</div>
+      <div className="mb-0.5 text-[10px] uppercase tracking-wide text-muted-foreground">Format</div>
+      <div className="mb-2 flex flex-wrap gap-1">
+        {FORMATS.map((f) => <button key={f.id} onClick={() => { setFmt(f.id); setConfirm(false); }} className={chip(fmt === f.id)}>{f.label}</button>)}
+        <button onClick={() => { setFmt(CUSTOM); setCw(String(target.w)); setCh(String(target.h)); setConfirm(false); }} className={chip(fmt === CUSTOM)}>Custom</button>
+      </div>
+      {fmt === CUSTOM ? (
+        <>
+          <div className="mb-0.5 text-[10px] uppercase tracking-wide text-muted-foreground">Width × height (pixels)</div>
+          <div className="mb-2 flex items-center gap-1">
+            <input value={cw} onChange={(e) => { setCw(e.target.value.replace(/\D/g, '').slice(0, 4)); setConfirm(false); }} inputMode="numeric"
+              className="h-6 w-16 rounded border border-border bg-background px-1 text-center font-mono text-[11px]" />
+            <span className="text-muted-foreground">×</span>
+            <input value={ch} onChange={(e) => { setCh(e.target.value.replace(/\D/g, '').slice(0, 4)); setConfirm(false); }} inputMode="numeric"
+              className="h-6 w-16 rounded border border-border bg-background px-1 text-center font-mono text-[11px]" />
+          </div>
+        </>
+      ) : (
+        <>
+          <div className="mb-0.5 text-[10px] uppercase tracking-wide text-muted-foreground">Resolution (rows)</div>
+          <div className="mb-2 flex flex-wrap gap-1">
+            {RESOLUTIONS.map((r) => <button key={r} onClick={() => { setRows(r); setConfirm(false); }} className={chip(rows === r)}>{r}</button>)}
+          </div>
+        </>
+      )}
+      <div className="mb-2 font-mono text-[11px] text-muted-foreground">
+        {target.w} × {target.h} · {pixels.toLocaleString('en-US')} px
+        {changed ? ' (new)' : ' (current)'}
+      </div>
+      {clamped && <div className="mb-2 text-[11px] text-muted-foreground">Limited to {MIN_SIDE}–{MAX_SIDE} per side and {(MAX_PIXELS / 1000).toFixed(0)}k pixels in total.</div>}
+      {pixels > 200_000 && <div className="mb-2 text-[11px] text-muted-foreground">Large worlds simulate more slowly.</div>}
+      {confirm ? (
+        <div className="rounded border border-destructive/60 bg-destructive/10 p-2">
+          <div className="mb-2 text-[11px]">The current world will be deleted. Export it first (E) if you want to keep it.</div>
+          <div className="flex gap-1">
+            <button onClick={() => setConfirm(false)} className="flex-1 rounded bg-secondary px-2 py-1 text-[11px] hover:bg-accent">Cancel</button>
+            <button onClick={() => onApply(target.w, target.h)} className="flex-1 rounded bg-destructive px-2 py-1 text-[11px] font-medium text-destructive-foreground hover:opacity-90">Delete &amp; apply</button>
+          </div>
+        </div>
+      ) : (
+        <button disabled={!changed} onClick={() => setConfirm(true)}
+          className="w-full rounded bg-primary px-2 py-1 text-[11px] font-medium text-primary-foreground disabled:opacity-40">Apply</button>
+      )}
+      <div className="mt-2 text-[10px] text-muted-foreground">Importing a save adjusts format and resolution automatically.</div>
+    </div>
+  );
+}
