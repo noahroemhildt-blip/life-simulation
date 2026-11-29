@@ -33,6 +33,8 @@ export interface Controls {
   importSim: Sim | null;
   /** Generate a world: seed number (0 = random seed); null = nothing to do */
   generate: number | null;
+  /** Neue, leere Welt dieser Größe (Format/Auflösung ändern); ersetzt die laufende Simulation */
+  resize?: { w: number; h: number } | null;
 }
 
 export interface Status {
@@ -210,6 +212,7 @@ export default function SimCanvas({ controls, onStatus, onSize, onNotice }: {
       const nowT = performance.now();
       const dueSteps = stepper.advance(nowT, !c.paused);
       if (c.importSim) { adopt(c.importSim); c.importSim = null; }
+      if (c.resize) { const r = c.resize; c.resize = null; adopt(new Sim(r.w, r.h)); }
       if (c.clear) { sim.clearAll(); c.clear = false; }
       if (c.generate !== null) {
         const seed = generateWorld(sim, c.generate > 0 ? c.generate : undefined);
