@@ -1,5 +1,7 @@
+import { periodicElements } from './periodicelements';
+
 export type State = 'none' | 'powder' | 'liquid' | 'gas' | 'solid' | 'energy';
-export type Category = 'powder' | 'liquid' | 'gas' | 'solid' | 'explosive' | 'electronic' | 'logic' | 'nuclear' | 'tools' | 'life';
+export type Category = 'powder' | 'liquid' | 'gas' | 'solid' | 'explosive' | 'electronic' | 'logic' | 'nuclear' | 'tools' | 'life' | 'element';
 
 /** Stoffdaten pro Aggregatzustand: Index 0 = fest, 1 = flüssig, 2 = gasförmig (Gas-Dichte bei 20 °C) */
 type Tri = [number?, number?, number?];
@@ -66,6 +68,7 @@ export const CATEGORIES: { id: Category; label: string }[] = [
   { id: 'logic', label: 'Logic' },
   { id: 'nuclear', label: 'Nuclear' },
   { id: 'tools', label: 'Tools' },
+  { id: 'element', label: 'Elements' },
 ];
 
 export const ELEMENTS: ElementDef[] = [
@@ -251,6 +254,9 @@ export const ELEMENTS: ElementDef[] = [
   { key: 'NOT', name: 'NOT', desc: 'Sends a power signal while its input is not powered', cat: 'logic', state: 'solid', color: [210, 80, 90], temp: 22, rho: [2500, 2500, 1], k: [1.2, 1.2, 0.025], melt: 1500, boil: 3000 },
   { key: 'FLAM', name: 'Flame gas', desc: 'Burning gas cloud (internal field species)', cat: 'gas', state: 'gas', color: [255, 150, 50], temp: 1000, rho: [1800, 1500, 1.2], k: [0.2, 0.15, 0.08], hidden: true },
 ];
+
+// Alle übrigen Elemente des Periodensystems (am Ende angehängt: bestehende IDs und Spielstände bleiben gültig)
+ELEMENTS.push(...periodicElements(ELEMENTS.map((e) => e.key)));
 
 export const ID: Record<string, number> = Object.fromEntries(ELEMENTS.map((e, i) => [e.key, i]));
 
