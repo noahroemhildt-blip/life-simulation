@@ -23,6 +23,7 @@ ok('Zustand bei 20 °C: Hg und Br flüssig; H, N, O, Cl, Ne gasförmig; Fe, C, S
 const near = (a, b, t) => Math.abs(a - b) <= t * b;
 ok('Dichten: Fe 7874 · Au ≈ 19300 · Hg flüssig ≈ 13534 kg/m³', near(P.BY_SYM.get('Fe').rho[0], 7874, 0.01) && near(P.BY_SYM.get('Au').rho[0], 19300, 0.02) && near(P.BY_SYM.get('Hg').rho[1], 13534, 0.01));
 ok('Gasdichte bei 20 °C: O₂ ≈ 1,33 kg/m³ (Messwert 1,429 bei 0 °C umgerechnet), Ar ≈ 1,66', near(P.BY_SYM.get('O').rho[2], 1.331, 0.01) && near(P.BY_SYM.get('Ar').rho[2], 1.66, 0.02));
+ok('Flüssigdichte aus dem Atomvolumen (Gase): Ar ≈ 1400, O ≈ 1140, N ≈ 810 kg/m³ innerhalb ±35 %', near(P.BY_SYM.get('Ar').rho[1], 1396, 0.35) && near(P.BY_SYM.get('O').rho[1], 1141, 0.35) && near(P.BY_SYM.get('N').rho[1], 808, 0.35));
 ok('Radioaktiv: U, Pu, Rn ja · Fe, Au nein · Halbwertszeit U-238 ≈ 4,5 Mrd. Jahre', P.BY_SYM.get('U').radioactive && P.BY_SYM.get('Pu').radioactive && P.BY_SYM.get('Rn').radioactive && !P.BY_SYM.get('Fe').radioactive && !P.BY_SYM.get('Au').radioactive && near(P.BY_SYM.get('U').halfLife, 4.468e9 * 3.15576e7, 0.01));
 ok('Geschätzte Felder sind benannt (est nie leer bei Elementen ohne Messwerte)', E.filter((e) => e.rho.some(isNaN)).length === 0 && P.BY_SYM.get('Og').est.includes('halfLife'));
 

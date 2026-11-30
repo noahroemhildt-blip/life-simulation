@@ -134,7 +134,7 @@ function phaseAt20(r: PRaw): 'solid' | 'liquid' | 'gas' {
 const PACK_LIQUID = 0.6, PACK_METAL = 0.68;
 /** Dichte aus Atomvolumen: ρ = Packungsdichte · M / (N_A · 4/3 π r³) in kg/m³ */
 function rhoFromRadius(M: number, rpm: number, pack: number): number {
-  const v = (4 / 3) * Math.PI * Math.pow(rpm * 1e-10, 3) * NA * 1000; // m³ je kmol
+  const v = (4 / 3) * Math.PI * Math.pow(rpm * 1e-12, 3) * NA * 1000; // m³ je kmol
   return (pack * M) / v;
 }
 
