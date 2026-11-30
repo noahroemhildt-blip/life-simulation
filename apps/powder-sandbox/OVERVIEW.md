@@ -43,3 +43,8 @@ Pixel-Sandbox nach dem Vorbild von The Powder Toy (TPT): Pulver, Flüssigkeiten,
 - Das Schüttwinkel-System (`topple`, `thermo.ts`) nur auf ausdrücklichen Wunsch ändern.
 - Gase bleiben im `GasField`.
 - Vor jedem Pull Request `npm run test:sim` ausführen.
+
+## Periodensystem (Daten)
+
+`src/sim/periodicdata.ts` (erzeugt von `tools/gen-periodic.py`) hält die Messwerte aller 118 Elemente aus [Periodic-Table-JSON](https://github.com/Bowserinator/Periodic-Table-JSON) (CC BY-SA 3.0, Daten aus Wikipedia). `src/sim/periodic.ts` leitet daraus ab: Zustand bei 20 °C, Valenzelektronen (äußere s/p-Elektronen; d-/f-Block: s plus nicht gefüllte d/f), übliche Oxidationsstufen, Dichte je Zustand (Gase auf 20 °C umgerechnet, fehlende Zustände aus Atomvolumen geschätzt), Wärmeleitfähigkeit (Faustregel je Gruppe, Gas aus kinetischer Gastheorie), spezifische Wärmekapazität (sonst Dulong-Petit) und Halbwertszeit. Jedes Element nennt in `est`, welche Felder geschätzt sind. Die Halbwertszeiten stammen aus dem Gedächtnis und müssen vor Gebrauch geprüft werden; ab Ordnungszahl 104 steht ein Platzhalter von 10 s. Test: `tests/checks/periodensystem.cjs`.
+
