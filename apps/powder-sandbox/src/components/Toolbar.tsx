@@ -6,6 +6,7 @@ import { View } from '../sim/engine';
 import { LOGIC_KINDS, Rule } from '../sim/logic';
 import LogicPanel from './LogicPanel';
 import Mini from './Mini';
+import PeriodicTable from './PeriodicTable';
 
 const VIEWS: { id: View; label: string }[] = [
   { id: 'normal', label: 'N' },
@@ -56,6 +57,7 @@ export default function Toolbar(p: Props) {
           ))}
         </div>
       </div>
+      {p.tab === 'element' ? <PeriodicTable selected={p.selected} setSelected={p.setSelected} /> : (
       <div className="flex flex-wrap gap-1 px-1.5 py-1">
         {items.map((e) => (
           <button key={e.key} onClick={() => p.setSelected(e.key)} title={`${e.name} – ${e.desc}`}
@@ -72,6 +74,7 @@ export default function Toolbar(p: Props) {
           </button>
         )}
       </div>
+      )}
       {(LOGIC_KINDS as string[]).includes(p.selected) && (
         <LogicPanel kind={p.selected} rule={p.logicCfg[p.selected]} onChange={(r) => p.setLogicCfg(p.selected, r)} />
       )}
