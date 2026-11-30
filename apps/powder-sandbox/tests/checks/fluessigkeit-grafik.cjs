@@ -15,3 +15,22 @@ ok('Oberflächenrand heller als Tiefe 5', lum(col(30, 0)) > lum(col(30, 5)));
 ok('Tiefe 25 dunkler als Tiefe 5', lum(col(30, 25)) < lum(col(30, 5)) - 40);
 ok('Tiefe 5 dunkler als Tiefe 1', lum(col(30, 5)) < lum(col(30, 1)));
 ok('Farbton bleibt blau (B > G > R)', col(30, 25)[2] > col(30, 25)[1] && col(30, 25)[1] > col(30, 25)[0]);
+// Wasser unter einem Block ist sofort dunkel (kein heller Oberflächenrand), offene Oberfläche daneben bleibt hell
+{
+  const w2 = 60, h2 = 40, q = new Sim(w2, h2);
+  for (let y = 10; y < 30; y++) for (let x = 5; x < 55; x++) q.place(y * w2 + x, ID.WATR, 22);
+  for (let x = 5; x < 25; x++) q.place(9 * w2 + x, ID.STNE, 22);
+  const d2 = new Uint8ClampedArray(w2 * h2 * 4); q.render(d2, 'normal');
+  const L = (x, y) => { const o = (y * w2 + x) * 4; return d2[o] + d2[o + 1] + d2[o + 2]; };
+  ok('Wasser direkt unter einem Block ist dunkel (wie in der Tiefe)', L(15, 10) < L(40, 10) - 100 && L(15, 10) < L(40, 12));
+  ok('Unter dem Block wird es mit der Tiefe weiter dunkler', L(15, 25) < L(15, 10));
+}
+// Heiße Flüssigkeit: bleibt einheitlich nach Tiefe gefärbt (kein Pixelrauschen), glüht nur durch Temperatur
+{
+  const w3 = 40, h3 = 40, q = new Sim(w3, h3);
+  for (let y = 10; y < 30; y++) for (let x = 5; x < 35; x++) { q.place(y * w3 + x, ID.OIL, 22); q.temp[y * w3 + x] = 600; }
+  const d3 = new Uint8ClampedArray(w3 * h3 * 4); q.render(d3, 'normal');
+  const o = (x, y) => (y * w3 + x) * 4; let same = true;
+  for (const y of [15, 20, 25]) for (let x = 12; x < 28; x++) if (d3[o(x, y)] !== d3[o(20, y)] || d3[o(x, y) + 2] !== d3[o(20, y) + 2]) same = false;
+  ok('Heißes Öl: gleiche Tiefe = gleiche Farbe', same);
+}

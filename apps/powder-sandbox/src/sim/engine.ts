@@ -2672,6 +2672,48 @@ export class Sim {
     for (let c = 0; c < 3; c++) out[c] = (glow[a + c] * (1 - tx) + glow[b + c] * tx) * (1 - ty) + (glow[d + c] * (1 - tx) + glow[e + c] * tx) * ty;
   }
 
+  /** Schneller Pfad mit Zusätzen: Grundfarbe `base` (gepackt) plus Strom/Logik-Tönung, Risse, Nässe, Glut – gleiche Formeln wie der allgemeine Pfad, ohne Arrays und Gleitkomma-Umwege je Pixel */
+  private modPx(i: number, t: number, x: number, y: number, base: number): number {
+    let r = base & 255, g = (base >> 8) & 255, b = (base >> 16) & 255;
+    const lf = this.life[i] > 0;
+    if (t === SPRK) { r = r * 0.3 + 178.5; g = g * 0.3 + 157.5; b = b * 0.3 + 98; }
+    else if (t === ID.NEON && lf) { r = 255; g = 80; b = 60; }
+    else if (this.pwr[i] && CONDT[t]) { r = r * 0.3 + 178.5; g = g * 0.3 + 157.5; b = b * 0.3 + 98; }
+    else if (t === ID.SWCH) { if (this.ctype[i] === 1) { r = 150; g = 230; b = 90; } }
+    else if (t === ID.CLNE) { const c = this.ctype[i]; if (c) { const cc = E[c].color; r = r * 0.75 + cc[0] * 0.25; g = g * 0.75 + cc[1] * 0.25; b = b * 0.75 + cc[2] * 0.25; } }
+    else if (SENST[t] && lf) { r += 50; g += 50; b += 30; }
+    else if (LOGIC[t] && lf) { r = r * 0.35 + 165.75; g = g * 0.35 + 165.75; b = b * 0.35 + 143; }
+    else if (t === ID.LAMP && lf) { r = 255; g = 240; b = 200; }
+    else if (POWERED[t] && lf) { r += 45; g += 45; b += 45; }
+    const st = STATE[t], d = this.dmg[i];
+    if (d && st === S_SOLID) { let k = 1 - 0.0022 * Math.max(0, d - 40); if (d >= 128 && ((x * 5 + y * 3) & 7) < 2) k *= 0.45; r *= k; g *= k; b *= k; }
+    if (this.wet[i] && st === S_POWDER) { const k = 1 - 0.42 * (this.wet[i] / 255); r *= k; g *= k; b *= k; }
+    const tt = this.temp[i];
+    if (tt > 450) {
+      const f = Math.min(1, (tt - 450) / 1100);
+      r += (255 - r) * f; g += (110 + f * 80 - g) * f; b += (30 - b) * f;
+      if (tt > 1550) { const g2 = Math.min(1, (tt - 1550) / 600); g += (250 - g) * g2; b += (235 - b) * g2; }
+    }
+    const q = (v: number) => (v < 0 ? 0 : v > 255 ? 255 : (v + 0.5) | 0);
+    return (0xff000000 | (q(b) << 16) | (q(g) << 8) | q(r)) >>> 0;
+  }
+
+  /** Rohrpixel (kalt, ohne Risse): Kanalfarbe, Flussstreifen, Inhalt – ohne die allgemeine Farbrechnung */
+  private pipePx(i: number): number {
+    const k = this.pprev[i], sh = this.shade[i];
+    let cr = 60 + (k === 1 ? 110 : 0), cg = 62 + (k === 2 ? 110 : 0), cb = 66 + (k === 3 ? 110 : 0);
+    if (k) { cr *= k === 1 ? 1 : 0.55; cg *= k === 2 ? 1 : 0.55; cb *= k === 3 ? 1 : 0.55; }
+    if (!k && this.pvis[i]) { const sc = STRIPE[this.pdist[i] % 3]; cr = sc[0]; cg = sc[1]; cb = sc[2]; }
+    const pt = this.pc[i];
+    if (pt) {
+      const g2 = pt === FRZN || pt === MELT || pt === VAPR || pt === PWDR || pt === DSTG, sid = g2 ? this.pcc[i] : pt;
+      const v = VTAB[sid * 256 + sh] || vfill(sid, sh);
+      cr = (v & 255) * 0.92 + 12; cg = ((v >> 8) & 255) * 0.92 + 12; cb = ((v >> 16) & 255) * 0.92 + 12;
+    } else { const tr = this.ptr[i] / 255; if (tr > 0) { cr += tr * 55; cg += tr * 55; cb += tr * 60; } }
+    const q = (v: number) => (v < 0 ? 0 : v > 255 ? 255 : (v + 0.5) | 0);
+    return (0xff000000 | (q(cb) << 16) | (q(cg) << 8) | q(cr)) >>> 0;
+  }
+
   render(data: Uint8ClampedArray, view: View) {
     const { type, temp, shade, life, w } = this;
     const n = type.length;
@@ -2685,10 +2727,14 @@ export class Sim {
     const q8 = (v: number) => (v < 0 ? 0 : v > 255 ? 255 : (v + 0.5) | 0);
     for (let y = 0, i = 0; y < this.h; y++) for (let x = 0; x < w; x++, i++) {
       const t = type[i];
-      const o = i * 4;
       // Flüssigkeitstiefe = Zahl zusammenhängender Flüssigkeitspixel darüber (eine Rechnung je Pixel, Zeile für Zeile von oben)
       let ld = 0;
-      if (STATE[t] === S_LIQUID) { ld = i >= w && STATE[type[i - w]] === S_LIQUID ? ldep[i - w] + 1 : 0; ldep[i] = ld > 255 ? 255 : ld; }
+      if (STATE[t] === S_LIQUID) {
+        // über der Flüssigkeit: Flüssigkeit → Tiefe zählt weiter · Block/Pulver (abgedeckt) → sofort dunkel wie in der Tiefe · Luft/Gas → freie Oberfläche (hell)
+        const ua = i >= w ? STATE[type[i - w]] : S_NONE;
+        ld = ua === S_LIQUID ? ldep[i - w] + 1 : ua === S_SOLID || ua === S_POWDER ? LCOVER : 0;
+        ldep[i] = ld > 255 ? 255 : ld;
+      }
       if (normal && !ew[i]) {
         // Schnellpfade: leere Pixel und schlichte Feststoffe/Pulver/Flüssigkeiten ohne Rechnen in Gleitkomma-Arrays
         const gci = ((y / GLOW) | 0) * gwid + ((x / GLOW) | 0);
@@ -2700,8 +2746,18 @@ export class Sim {
           out32[i] = 0xff000000 | (q8(b) << 16) | (q8(g) << 8) | q8(r);
           continue;
         }
-        if (FASTCOL[t] && temp[i] <= 450 && !(wet[i] && STATE[t] === S_POWDER) && !(LIFECOL[t] && life[i] > 0) && !this.pwr[i] && !this.dmg[i]) {
-          const sh = shade[i], p = STATE[t] === S_LIQUID ? (LTAB[t * LD + (ld < LD ? ld : LD - 1)] || lfill(t, ld < LD ? ld : LD - 1)) : (VTAB[t * 256 + sh] || vfill(t, sh));
+        const tt = temp[i];
+        let p = 0;
+        if (FASTCOL[t]) {
+          // Feststoff/Pulver/Flüssigkeit: Grundfarbe aus der Tabelle; Zusätze (Glut, Risse, Strom, Logik, nass) wirken auf die gepackte Farbe
+          const base = STATE[t] === S_LIQUID ? (LTAB[t * LD + (ld < LD ? ld : LD - 1)] || lfill(t, ld < LD ? ld : LD - 1)) : (VTAB[t * 256 + shade[i]] || vfill(t, shade[i]));
+          p = tt <= 450 && !this.dmg[i] && !this.pwr[i] && !ALWAYSMOD[t] && !(LIFECOL[t] && life[i] > 0) && !(wet[i] && STATE[t] === S_POWDER) ? base : this.modPx(i, t, x, y, base);
+        } else if (t === ID.LAVA || t === MELT) {
+          // Lava/Schmelze: Farbe nur von Temperatur und Schattierung abhängig → Tabelle (2 °C × 32 Schattierungsstufen)
+          const ti = tt < 0 ? 0 : tt > 4094 ? 2047 : (tt * 0.5) | 0, sb = shade[i] >> 3;
+          p = LAVAT[ti * 32 + sb] || lavafill(ti, sb);
+        } else if (t === ID.PIPE && tt <= 450 && !this.dmg[i]) p = this.pipePx(i);
+        if (p) {
           if (!glowD[gci]) { out32[i] = p; continue; }
           this.glowAt(x, y, gc);
           out32[i] = 0xff000000 | (q8(((p >> 16) & 255) + gc[2]) << 16) | (q8(((p >> 8) & 255) + gc[1]) << 8) | q8((p & 255) + gc[0]);
@@ -2786,7 +2842,7 @@ export class Sim {
         const a = this.ewOpen[i] > 0 ? 0.18 : ((x + y) % 4 === 0 ? 0.95 : 0.8);
         r += (120 - r) * a; g += (130 - g) * a; b += (165 - b) * a;
       }
-      data[o] = r; data[o + 1] = g; data[o + 2] = b; data[o + 3] = 255;
+      out32[i] = 0xff000000 | (q8(b) << 16) | (q8(g) << 8) | q8(r);
     }
     // Strahlungsteilchen über allem zeichnen (fliegen sichtbar durch Materie)
     if (view !== 'heat') for (let k = 0; k < this.en; k++) {
@@ -2942,14 +2998,25 @@ function pattern(key: string, x: number, y: number): number {
   }
 }
 /** Schnellpfad-Farbtabelle: Feststoffe, Pulver und Flüssigkeiten ohne Sonderfarbe lesen ihre Farbe als fertig gepackten 32-Bit-Wert (0xAABBGGRR) */
-const FASTCOL = new Uint8Array(E.length), LIFECOL = new Uint8Array(E.length);
+const FASTCOL = new Uint8Array(E.length), LIFECOL = new Uint8Array(E.length), ALWAYSMOD = new Uint8Array(E.length), CONDT = new Uint8Array(E.length), SENST = new Uint8Array(E.length);
 {
-  const special = new Set<number>([ID['IF'], ID.TIMR, ID.DLAY, ID['NOT'], ID.WIFI, ID.FIRE, SPRK, FRZN, MELT, VAPR, PWDR, DSTG, ID.LAVA, ID.SWCH, ID.PIPE, ID.CLNE]);
+  const special = new Set<number>([ID.FIRE, FRZN, MELT, VAPR, PWDR, DSTG, ID.LAVA, ID.PIPE]);
+  for (const k of [SPRK, ID.SWCH, ID.CLNE]) ALWAYSMOD[k] = 1;
+  E.forEach((e, k) => { CONDT[k] = e.conductor ? 1 : 0; });
+  for (const k of [ID.TSNS, ID.PSNS, ID.LSNS]) SENST[k] = 1;
   E.forEach((e, k) => {
     const st = STATE[k];
     FASTCOL[k] = (st === S_SOLID || st === S_POWDER || st === S_LIQUID) && !special.has(k) ? 1 : 0;
-    LIFECOL[k] = e.conductor || e.semiconductor !== undefined || k === ID.NEON || k === ID.TSNS || k === ID.PSNS || k === ID.LSNS || POWERED[k] ? 1 : 0;
+    LIFECOL[k] = e.conductor || e.semiconductor !== undefined || k === ID.NEON || k === ID.TSNS || k === ID.PSNS || k === ID.LSNS || POWERED[k] || LOGIC[k] ? 1 : 0;
   });
+}
+/** Lava/Schmelze: Farbe aus Temperatur (2-°C-Stufen) und Schattierung (32 Stufen) – eine Suche statt Schwarzkörper-Rechnung je Pixel */
+const LAVAT = new Uint32Array(2048 * 32);
+function lavafill(ti: number, sb: number): number {
+  const tt = ti * 2 + 1, v = (sb * 8 + 4 - 128) / 128, bb = blackbody(tt), k2 = Math.max(0, Math.min(1, (tt - 700) / 900));
+  const q = (x: number) => (x < 0 ? 0 : x > 255 ? 255 : (x + 0.5) | 0);
+  const p = (0xff000000 | (q(bb[2] * k2) << 16) | (q(bb[1] * (0.35 + 0.65 * k2) + v * 8) << 8) | q(bb[0] * (0.45 + 0.55 * k2) + v * 12)) >>> 0;
+  LAVAT[ti * 32 + sb] = p; return p;
 }
 const VTAB = new Uint32Array(E.length * 256);
 function vfill(sid: number, sh: number): number {
@@ -2959,6 +3026,8 @@ function vfill(sid: number, sh: number): number {
 }
 /** Flüssigkeitsfarbe nach Tiefe: einheitlich statt Pixelrauschen – Oberfläche hell, nach unten gleichmäßig dunkler (Sättigung bleibt). Eine Tabellensuche je Pixel (Index = Stoff · LD + Tiefe). */
 const LD = 40;
+/** Tiefe, mit der abgedecktes Wasser (Block darüber) beginnt */
+const LCOVER = 20;
 const LTAB = new Uint32Array(E.length * LD);
 function lfill(sid: number, d: number): number {
   const [r, g, b] = E[sid].color;
