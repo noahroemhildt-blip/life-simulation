@@ -222,7 +222,7 @@ export class Sim {
   /** Geglätteter Gas-Puffer (r,g,b,Anzahl) in niedriger Auflösung → weiche Schwaden */
   gas: Float32Array; gasTmp: Float32Array;
   /** Render-Beschleunigung: Glow/Gas-Blur nur jeden 2. Frame; gedehnte Flags je Puffer-Zelle zeigen, wo überhaupt etwas zu sehen ist */
-  private renderN = 0; private glowD: Uint8Array = new Uint8Array(0); private gasD: Uint8Array = new Uint8Array(0); private out32: Uint32Array | null = null; private out32Buf: ArrayBufferLike | null = null;
+  private renderN = 0; private ldep: Uint8Array = new Uint8Array(0); private glowD: Uint8Array = new Uint8Array(0); private gasD: Uint8Array = new Uint8Array(0); private out32: Uint32Array | null = null; private out32Buf: ArrayBufferLike | null = null;
   frame = 0;
   /** Aktive 16×16-Blöcke (leere Blöcke werden nicht simuliert) */
   kw = 0; kh = 0; act: Uint8Array = new Uint8Array(0); actNext: Uint8Array = new Uint8Array(0);
@@ -2679,12 +2679,16 @@ export class Sim {
     const gc = [0, 0, 0], gs = [0, 0, 0, 0], fs = [0, 0, 0, 0];
     const PL = Math.log1p(MAX_P);
     if (!this.out32 || this.out32Buf !== data.buffer || this.out32.length !== n) { this.out32 = new Uint32Array(data.buffer, data.byteOffset, n); this.out32Buf = data.buffer; }
+    if (this.ldep.length !== n) this.ldep = new Uint8Array(n);
+    const ldep = this.ldep;
     const out32 = this.out32, ew = this.ew, wet = this.wet, glowD = this.glowD, gasD = this.gasD, gwid = this.gw, normal = view === 'normal', gfOn = this.gf.active;
     const q8 = (v: number) => (v < 0 ? 0 : v > 255 ? 255 : (v + 0.5) | 0);
-    for (let i = 0; i < n; i++) {
+    for (let y = 0, i = 0; y < this.h; y++) for (let x = 0; x < w; x++, i++) {
       const t = type[i];
       const o = i * 4;
-      const x = i % w, y = (i / w) | 0;
+      // Flüssigkeitstiefe = Zahl zusammenhängender Flüssigkeitspixel darüber (eine Rechnung je Pixel, Zeile für Zeile von oben)
+      let ld = 0;
+      if (STATE[t] === S_LIQUID) { ld = i >= w && STATE[type[i - w]] === S_LIQUID ? ldep[i - w] + 1 : 0; ldep[i] = ld > 255 ? 255 : ld; }
       if (normal && !ew[i]) {
         // Schnellpfade: leere Pixel und schlichte Feststoffe/Pulver/Flüssigkeiten ohne Rechnen in Gleitkomma-Arrays
         const gci = ((y / GLOW) | 0) * gwid + ((x / GLOW) | 0);
@@ -2697,7 +2701,7 @@ export class Sim {
           continue;
         }
         if (FASTCOL[t] && temp[i] <= 450 && !(wet[i] && STATE[t] === S_POWDER) && !(LIFECOL[t] && life[i] > 0) && !this.pwr[i] && !this.dmg[i]) {
-          const sh = shade[i], p = VTAB[t * 256 + sh] || vfill(t, sh);
+          const sh = shade[i], p = STATE[t] === S_LIQUID ? (LTAB[t * LD + (ld < LD ? ld : LD - 1)] || lfill(t, ld < LD ? ld : LD - 1)) : (VTAB[t * 256 + sh] || vfill(t, sh));
           if (!glowD[gci]) { out32[i] = p; continue; }
           this.glowAt(x, y, gc);
           out32[i] = 0xff000000 | (q8(((p >> 16) & 255) + gc[2]) << 16) | (q8(((p >> 8) & 255) + gc[1]) << 8) | q8((p & 255) + gc[0]);
@@ -2952,6 +2956,17 @@ function vfill(sid: number, sh: number): number {
   const c = variant(sid, sh), q = (v: number) => (v < 0 ? 0 : v > 255 ? 255 : (v + 0.5) | 0);
   const p = (0xff000000 | (q(c[2]) << 16) | (q(c[1]) << 8) | q(c[0])) >>> 0;
   VTAB[sid * 256 + sh] = p; return p;
+}
+/** Flüssigkeitsfarbe nach Tiefe: einheitlich statt Pixelrauschen – Oberfläche hell, nach unten gleichmäßig dunkler (Sättigung bleibt). Eine Tabellensuche je Pixel (Index = Stoff · LD + Tiefe). */
+const LD = 40;
+const LTAB = new Uint32Array(E.length * LD);
+function lfill(sid: number, d: number): number {
+  const [r, g, b] = E[sid].color;
+  const k = 1 - 0.56 * (1 - Math.exp(-d / 11)); // Tiefe 0 → 1,0 · Tiefe 40 → ~0,46
+  const hi = d === 0 ? 34 : d === 1 ? 12 : 0; // heller Oberflächenrand
+  const q = (v: number) => (v < 0 ? 0 : v > 255 ? 255 : (v + 0.5) | 0);
+  const p = (0xff000000 | (q(b * k + hi) << 16) | (q(g * k + hi) << 8) | q(r * k + hi)) >>> 0;
+  LTAB[sid * LD + d] = p; return p;
 }
 const VCACHE = new Map<number, [number, number, number]>();
 /** Farbe eines Stoffs für einen Musterwert – auch Pulver/Schmelze nutzen sie und behalten so ihre Variation */
