@@ -258,6 +258,18 @@ export const ELEMENTS: ElementDef[] = [
 // Alle übrigen Elemente des Periodensystems (am Ende angehängt: bestehende IDs und Spielstände bleiben gültig)
 ELEMENTS.push(...periodicElements(ELEMENTS.map((e) => e.key)));
 
+// Verbindungsklassen des Valenzmodells (valence.ts): das Kation steht im ctype, die Werte sind klassentypisch
+const COMPOUNDS: ElementDef[] = [
+  { key: 'OXID', name: 'Oxide', desc: 'Metal or nonmetal burnt with oxygen (valence model) · about 4000 kg/m³ · melts near 1800 °C · cation in ctype', cat: 'powder', state: 'powder', color: [176, 166, 150], temp: 22, rho: [4000, 3500, 3], k: [5, 2, 0.03], melt: 1800, boil: 3500, hvap: 300, crit: 6000 },
+  { key: 'HALD', name: 'Halide', desc: 'Salt of a halogen (valence model) · about 2500 kg/m³ · melts near 750 °C · cation in ctype', cat: 'powder', state: 'powder', color: [226, 226, 216], temp: 22, rho: [2500, 1900, 3], k: [6, 0.5, 0.02], melt: 750, boil: 1400, hvap: 170, crit: 3500 },
+  { key: 'SLFD', name: 'Sulfide', desc: 'Metal bound to sulfur or selenium (valence model) · about 4500 kg/m³ · melts near 1100 °C · cation in ctype', cat: 'powder', state: 'powder', color: [112, 100, 70], temp: 22, rho: [4500, 3500, 4], k: [8, 2, 0.03], melt: 1100, boil: 2000, hvap: 200, crit: 4500 },
+  { key: 'NTRD', name: 'Nitride', desc: 'Metal bound to nitrogen or phosphorus (valence model) · about 3300 kg/m³ · melts near 2400 °C · cation in ctype', cat: 'powder', state: 'powder', color: [96, 102, 116], temp: 22, rho: [3300, 3000, 4], k: [20, 5, 0.03], melt: 2400, boil: 3500, hvap: 350, crit: 6500 },
+  { key: 'HYDD', name: 'Hydride', desc: 'Metal bound to hydrogen (valence model) · about 1100 kg/m³ · decomposes near 600 °C · cation in ctype', cat: 'powder', state: 'powder', color: [200, 200, 214], temp: 22, rho: [1100, 900, 2], k: [3, 1, 0.03], melt: 600, boil: 900, hvap: 90, crit: 2000 },
+  { key: 'CRBD', name: 'Carbide', desc: 'Metal bound to carbon or boron (valence model) · about 4500 kg/m³ · hard, melts near 2700 °C · cation in ctype', cat: 'powder', state: 'powder', color: [70, 76, 82], temp: 22, rho: [4500, 4000, 5], k: [25, 8, 0.03], melt: 2700, boil: 4200, hvap: 400, crit: 8000 },
+  { key: 'MOLG', name: 'Molecular gas', desc: 'Nonmetal compound such as HCl or SO₂ (valence model) · about 2 kg/m³ · sinks · condenses near −40 °C', cat: 'gas', state: 'gas', color: [194, 204, 188], temp: 22, rho: [1500, 1000, 2], k: [0.6, 0.1, 0.015], melt: -80, boil: -40, hvap: 20, crit: 80 },
+];
+ELEMENTS.push(...COMPOUNDS);
+
 export const ID: Record<string, number> = Object.fromEntries(ELEMENTS.map((e, i) => [e.key, i]));
 
 /** Alltäglichkeit: Reihenfolge innerhalb der Menüs (alltägliche Stoffe zuerst) */
