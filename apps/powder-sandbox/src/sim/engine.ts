@@ -1,6 +1,9 @@
 import { ELEMENTS as E, ID } from './elements';
 import { GasField, GAS_OF, GAS_SPECIES, GAS_FLAM } from './gasfield';
 import { Rule, defaultRule, MAX_RULES, Cond, isBool, describe } from './logic';
+import { PERIODIC } from './periodic';
+import { ELEMENT_KEY } from './periodicelements';
+import { reaction } from './valence';
 import { COHESION, CV_REF, FUEL, GAS_CV_FLOOR, cpOf, fusionK, reposeOf, toppleParams } from './thermo';
 
 // Luftsimulation nach dem Vorbild von The Powder Toy (src/simulation/Air.cpp):
@@ -31,6 +34,34 @@ const S_NONE = 0, S_POWDER = 1, S_LIQUID = 2, S_GAS = 3, S_SOLID = 4, S_ENERGY =
 const STATE = E.map((e) => ({ none: S_NONE, powder: S_POWDER, liquid: S_LIQUID, gas: S_GAS, solid: S_SOLID, energy: S_ENERGY })[e.state]);
 const PH = E.map((e) => (e.state === 'gas' ? 2 : e.state === 'liquid' ? 1 : 0));
 const SUBID = E.map((e) => ID[e.sub ?? e.key]);
+/** Typ-ID → Elementsymbol (Reinstoffe des Periodensystems; sonst leer) für das Valenzmodell */
+const SYM_OF: string[] = E.map(() => '');
+for (const p of PERIODIC) { const k = ELEMENT_KEY[p.sym]; const id = k ? ID[k] : E.findIndex((e) => e.cat === 'element' && e.name === p.name); if (id > 0) SYM_OF[id] = p.sym; }
+/** Bekannte Verbindungen behalten ihren abgestimmten Stoff, alle übrigen Paare werden Verbindungsklassen (OXID … MOLG) mit dem Kation im ctype */
+const KNOWN_PRODUCT: Record<string, string> = { 'Na+Cl': 'SALT', 'H+O': 'WATR', 'C+O': 'CO2', 'Fe+O': 'RUST', 'H+N': 'AMMO', 'Si+O': 'SAND' };
+const CLASS_ID: Record<string, number> = { oxide: ID.OXID, halide: ID.HALD, sulfide: ID.SLFD, nitride: ID.NTRD, hydride: ID.HYDD, carbide: ID.CRBD, molecular: ID.MOLG };
+/** Feldgase, die mit Festkörpern reagieren können (Gase sind keine Pixel, sondern liegen im GasField) */
+const FIELD_REACTIVE = [ID.OXYG, ID.CHLR, ID.HYDR];
+interface VRec { prod: number; cat: number; tact: number; dT: number }
+const VREACT_CACHE = new Map<number, VRec | null>();
+/** Reaktion zweier Stoff-IDs nach dem Valenzmodell (zwischengespeichert; null: keine) */
+function vreact(t: number, tn: number): VRec | null {
+  const k = (t << 8) | tn; let r = VREACT_CACHE.get(k);
+  if (r !== undefined) return r;
+  r = null;
+  const solid = STATE[t] === S_SOLID || STATE[t] === S_POWDER || STATE[tn] === S_SOLID || STATE[tn] === S_POWDER;
+  const x = SYM_OF[t] && SYM_OF[tn] ? reaction(SYM_OF[t], SYM_OF[tn], solid) : null;
+  if (x) {
+    const known = KNOWN_PRODUCT[x.cation.sym + '+' + x.anion.sym];
+    const catId = SYM_OF[t] === x.cation.sym ? t : tn;
+    // Wärme: ein Zehntel der Reaktionsenthalpie bleibt im Pixel (Rest strahlt und leitet ab), deckelt bei 1200 K
+    const dT = Math.min(1200, (0.12 * -x.dH * 1e6) / (x.molMass * 900));
+    r = { prod: known ? ID[known] : CLASS_ID[x.cls], cat: known ? 0 : catId, tact: x.tact, dT };
+  }
+  VREACT_CACHE.set(k, r);
+  return r;
+}
+
 const FRZN = ID.FRZN, MELT = ID.MELT, VAPR = ID.VAPR, SPRK = ID.SPRK, PWDR = ID.PWDR, DSTG = ID.DSTG;
 const GENERIC = [FRZN, MELT, VAPR];
 /** Marker (ctype) für Ziegel, die als Rohrhülle um ein Rohr wachsen */
@@ -1478,6 +1509,7 @@ export class Sim {
       if (this.gf.gw && rnd() < (this.ctype[i] ? 0.16 : 0.07) && this.gf.at(GAS_SMKE, x, y) < 7) this.gf.add(x, y - 1, GAS_SMKE, this.ctype[i] ? 1.1 : 0.7, Math.max(250, temp[i] * 0.5));
     }
     if (n >= 0 && this.react(i, x, y, t, n)) return;
+    if (SYM_OF[t] && st !== S_GAS && this.gf.active && this.fieldReact(i, x, y, t)) return;
 
     if (st === S_SOLID) return;
 
@@ -1786,6 +1818,45 @@ export class Sim {
       case ID.BTRY:
         if (E[tn].semiconductor !== undefined && this.temp[n] > E[tn].semiconductor && this.life[n] === 0) this.sparkAt(n, V_BAT); // Leiter speist das Netz direkt
         return false;
+    }
+    return SYM_OF[t] && SYM_OF[tn] ? this.valenceReact(i, x, y, t, n, tn) : false;
+  }
+
+  /** Valenzmodell (valence.ts): zwei Elemente verbinden sich ab ihrer Zündtemperatur, die Reaktionswärme heizt das Produkt */
+  valenceReact(i: number, x: number, y: number, t: number, n: number, tn: number): boolean {
+    const r = vreact(t, tn);
+    if (!r) return false;
+    const T = (this.temp[i] + this.temp[n]) * 0.5;
+    if (T < r.tact || rnd() > 0.25 * Math.min(1, 0.1 + (T - r.tact) / 120)) return false;
+    this.place(i, r.prod, T + r.dT);
+    if (r.cat) this.ctype[i] = r.cat;
+    this.type[n] = 0;
+    this.moved[i] = this.frame;
+    if (STATE[r.prod] === S_GAS) this.addPressure(x, y, Math.min(2, r.dT / 600));
+    return true;
+  }
+
+  /** Valenzmodell mit Feldgasen: ein Element-Pixel reagiert mit Sauerstoff, Chlor oder Wasserstoff aus seiner Zelle */
+  fieldReact(i: number, x: number, y: number, t: number): boolean {
+    const T = this.temp[i];
+    for (let k = 0; k < FIELD_REACTIVE.length; k++) {
+      const ge = FIELD_REACTIVE[k], r = vreact(t, ge);
+      if (!r || T < r.tact || rnd() > 0.12 * Math.min(1, 0.1 + (T - r.tact) / 120)) continue;
+      const sp = GAS_OF[ge];
+      if (sp < 0) continue;
+      // Gas liegt nur in freien Zellen: das eigene Pixel und die vier Nachbarn absuchen
+      let gx = -1, gy = -1;
+      for (let q = 0; q < 5 && gx < 0; q++) {
+        const qx = x + (q === 1 ? 1 : q === 2 ? -1 : 0), qy = y + (q === 3 ? 1 : q === 4 ? -1 : 0);
+        if (qx >= 0 && qy >= 0 && qx < this.w && qy < this.h && this.gf.at(sp, qx, qy) >= 0.2) { gx = qx; gy = qy; }
+      }
+      if (gx < 0) continue;
+      this.gf.take(sp, gx, gy, 0.5);
+      this.place(i, r.prod, T + r.dT);
+      if (r.cat) this.ctype[i] = r.cat;
+      this.moved[i] = this.frame;
+      if (STATE[r.prod] === S_GAS) this.addPressure(x, y, Math.min(2, r.dT / 600));
+      return true;
     }
     return false;
   }
