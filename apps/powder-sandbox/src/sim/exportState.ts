@@ -244,7 +244,7 @@ export function loadSnapshot(snap: unknown): { sim: Sim; skipped: number } {
     if (pnext[i] < -1 || pnext[i] >= n) pnext[i] = -1;
   }
 
-  sim.type.set(type); sim.ctype.set(ctype); sim.pc.set(pc); sim.pcc.set(pcc); sim.temp.set(temp); sim.pnext.set(pnext);
+  sim.netHot = true; sim.type.set(type); sim.ctype.set(ctype); sim.pc.set(pc); sim.pcc.set(pcc); sim.temp.set(temp); sim.pnext.set(pnext);
   sim.shade.set(decode(px.shade, 'uint8', n, 'pixels.shade'));
   sim.life.set(decode(px.life, 'int16', n, 'pixels.life'));
   sim.pvx.set(decode(px.pvx, 'float32', n, 'pixels.pvx'));
