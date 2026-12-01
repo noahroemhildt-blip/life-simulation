@@ -7,7 +7,7 @@ ROOT="$(cd "$(dirname "$0")/.." && pwd)"; SIM="$ROOT/src/sim"; OUT="$(mktemp -d)
 LINES=$(wc -l < "$SIM/engine.ts"); if [ "$LINES" -lt 2000 ]; then echo "FEHLER engine.ts hat nur $LINES Zeilen (überschrieben?)"; exit 1; fi
 TSC="${TSC:-tsc}"; command -v "$TSC" >/dev/null 2>&1 || TSC="npx --no-install tsc"
 $TSC --ignoreConfig --outDir "$OUT" --module commonjs --target es2022 --skipLibCheck --noEmitOnError false \
-  "$SIM/engine.ts" "$SIM/logic.ts" "$SIM/elements.ts" "$SIM/gasfield.ts" "$SIM/periodic.ts" "$SIM/periodicdata.ts" "$SIM/thermo.ts" "$SIM/worldgen.ts" "$SIM/exportState.ts" "$SIM/warmup.ts" || true
+  "$SIM/engine.ts" "$SIM/logic.ts" "$SIM/elements.ts" "$SIM/gasfield.ts" "$SIM/periodic.ts" "$SIM/periodicdata.ts" "$SIM/periodicelements.ts" "$SIM/valence.ts" "$SIM/thermo.ts" "$SIM/worldgen.ts" "$SIM/exportState.ts" "$SIM/warmup.ts" || true
 echo '{"type":"commonjs"}' > "$OUT/package.json"
 FAIL=0
 for f in "$ROOT"/tests/checks/*.cjs; do
