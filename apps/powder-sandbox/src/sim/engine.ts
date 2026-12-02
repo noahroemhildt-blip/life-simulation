@@ -147,7 +147,14 @@ export const airCfg = { /** Luftschritte pro Simulationsschritt (2 = bisheriges 
   /** Windschwelle für aufliegende Körner (Bagnold): darunter bleibt ein Haufen liegen; darüber werden Körner abgehoben (Saltation). entrain=false schaltet es ab */
   entrain: true, aboveWind: false, entrainThr: 0.2, lift: 0.15, stick: 0.6,
   /** Durchlässigkeit aufliegender Pulver/Flüssigkeiten für die Luftströmung (Bremsung je vollem Anteil) – schwebende Körner bremsen die Luft nicht */
-  porous: 0.05, porousLiq: 0.03 };
+  porous: 0.05, porousLiq: 0.03,
+  /** Strahlbildung: Druckkräfte quer zur Strömungsrichtung werden bei schneller Strömung abgeschwächt (Impulserhaltung: ein Strahl behält seine Richtung,
+   *  breitet sich nicht rund aus). jet = Stärke der Abschwächung (0 = aus), jetRef = Geschwindigkeit, ab der sie voll wirkt */
+  jet: 0.9, jetRef: 0.8,
+  /** Wirbelverstärkung (Vorticity Confinement): Vielfaches des bisherigen Werts – Scherschichten am Strahlrand rollen zu Wirbeln auf */
+  swirl: 2,
+  /** Wandkontakt: Luft, die schräg auf eine Wand trifft, prallt mit der Normalkomponente zurück (wallRest = Rückprall 0…1), die Komponente entlang der Wand bleibt erhalten (wallSlip = Anteil) */
+  wallRest: 0, wallSlip: 0.98 };
 interface Phys { adv: number; drag: number; airLoss: number; loss: number; grav: number; hotAir: number }
 /**
  * Luftkopplung je Stoff nach The Powder Toy (src/simulation/elements/*.cpp): adv = Advection (Luft → Teilchen), drag = AirDrag (Teilchen → Luft),
@@ -1025,14 +1032,41 @@ export class Sim {
     }
     for (let y = 1; y < ch - 1; y++) for (let x = 1; x < cw - 1; x++) {
       const c = y * cw + x;
-      vx[c] = vx[c] * AIR_VLOSS + (pv[c - 1] - pv[c + 1]) * AIR_TSTEPV * 0.5;
-      vy[c] = vy[c] * AIR_VLOSS + (pv[c - cw] - pv[c + cw]) * AIR_TSTEPV * 0.5;
+      let ax = (pv[c - 1] - pv[c + 1]) * AIR_TSTEPV * 0.5, ay = (pv[c - cw] - pv[c + cw]) * AIR_TSTEPV * 0.5;
+      const u0 = vx[c], v0 = vy[c];
+      // Strahlbildung: bei schneller Strömung wirkt die Druckkraft vor allem entlang der Strömung; der Anteil quer dazu wird abgeschwächt
+      if (airCfg.jet > 0) {
+        const sp = Math.hypot(u0, v0);
+        if (sp > 0.05) {
+          // nur im freien Raum: in der Nähe von Wänden (Rohre, Kanäle) müssen die Querkräfte die Strömung um Kurven lenken
+          let free = 0;
+          if (y > 2 && y < ch - 3 && x > 2 && x < cw - 3) {
+            let nb = 0;
+            for (let j = -2; j <= 2; j++) for (let i = -2; i <= 2; i++) nb += block[c + j * cw + i];
+            free = 1 - Math.min(1, nb / 4);
+          }
+          const g = Math.min(1, sp / airCfg.jetRef) * free, ex = u0 / sp, ey = v0 / sp, par = ax * ex + ay * ey, kp = 1 - airCfg.jet * g;
+          ax = par * ex + (ax - par * ex) * kp; ay = par * ey + (ay - par * ey) * kp;
+        }
+      }
+      vx[c] = u0 * AIR_VLOSS + ax;
+      vy[c] = v0 * AIR_VLOSS + ay;
       // Durchlässigkeit: Luft strömt in einem festen Verhältnis durch Pulver (stark gebremst) und Flüssigkeiten (nur leicht) – so überträgt sich der Druck
       // auf die Körner (Druckgradient → Kraft auf das Korn) und verdichtet bzw. schiebt sie
       const pf = this.powCnt[c], lf = this.liqCnt[c];
       if (pf | lf) { const k = 1 - airCfg.porous * (pf / (CELL * CELL)) - airCfg.porousLiq * (lf / (CELL * CELL)); vx[c] *= k; vy[c] *= k; }
-      if (block[c - 1] || block[c] || block[c + 1]) vx[c] = 0;
-      if (block[c - cw] || block[c] || block[c + cw]) vy[c] = 0;
+      // Wandkontakt: in der Wand selbst keine Strömung; vor einer Wand prallt die Normalkomponente zurück (Einfallswinkel = Ausfallswinkel),
+      // die Komponente entlang der Wand bleibt (schräge Stöße lenken ab, statt die Strömung zu stoppen)
+      if (airCfg.wallRest <= 0) {
+        // klassische Randbedingung: in und unmittelbar neben der Wand keine Strömung quer zur Wand (der Rückprall entsteht durch den Druckaufbau)
+        if (block[c - 1] || block[c] || block[c + 1]) vx[c] = 0;
+        if (block[c - cw] || block[c] || block[c + cw]) vy[c] = 0;
+      } else if (block[c]) { vx[c] = 0; vy[c] = 0; }
+      else {
+        const bl = block[c - 1], br = block[c + 1], bu = block[c - cw], bd = block[c + cw];
+        if ((bl && vx[c] < 0) || (br && vx[c] > 0)) { vx[c] = -vx[c] * airCfg.wallRest; if (bu || bd) vy[c] *= airCfg.wallSlip; }
+        if ((bu && vy[c] < 0) || (bd && vy[c] > 0)) { vy[c] = -vy[c] * airCfg.wallRest; if (bl || br) vx[c] *= airCfg.wallSlip; }
+      }
     }
     const { opv, ovx, ovy, ohv } = this;
     // Wirbelstärke aller Zellen einmal vorberechnen (statt fünfmal je Zelle)
@@ -1066,8 +1100,8 @@ export class Sim {
         const dwy = (Math.abs(vortArr[c + cw]) - Math.abs(vortArr[c - cw])) * 0.5;
         const norm = Math.hypot(dwx, dwy) + 0.001;
         const wv = vortArr[c];
-        dx += (VORTICITY / 5) * (dwy / norm) * wv;
-        dy += (VORTICITY / 5) * (-dwx / norm) * wv;
+        dx += (VORTICITY / 5) * airCfg.swirl * (dwy / norm) * wv;
+        dy += (VORTICITY / 5) * airCfg.swirl * (-dwx / norm) * wv;
         dy -= Math.min(0.01, (hv[c] - AMBIENT) / 10000); // Boussinesq-Konvektion
       }
       if (block[c]) dh = hv[c];
@@ -1538,6 +1572,38 @@ export class Sim {
     this.move(i, x, y, st, t);
   }
 
+  private wnx = 0; private wny = 0;
+  /** Oberflächennormale um die Zelle (cx, cy): zeigt von den Feststoff-Nachbarn (Radius 2, näher = stärker) weg ins Freie; Weltrand zählt als Wand. false, wenn keine Richtung erkennbar ist */
+  private wallNormal(cx: number, cy: number): boolean {
+    const { w, h, type } = this;
+    let gx = 0, gy = 0;
+    for (let dy = -2; dy <= 2; dy++) for (let dx = -2; dx <= 2; dx++) {
+      if (!dx && !dy) continue;
+      const x = cx + dx, y = cy + dy;
+      if (x < 0 || y < 0 || x >= w || y >= h || STATE[type[y * w + x]] === S_SOLID) { const k = 1 / (dx * dx + dy * dy); gx -= dx * k; gy -= dy * k; }
+    }
+    const m = Math.hypot(gx, gy);
+    if (m < 0.2) return false;
+    this.wnx = gx / m; this.wny = gy / m; return true;
+  }
+
+  /** Schräger Stoß auf eine feste Fläche (Rückprall nach Einfallswinkel = Ausfallswinkel): die Komponente quer zur Fläche wird mit einem Rückprallfaktor
+   *  (Gas stark, Pulver mittel, Flüssigkeit kaum) umgekehrt, die Komponente entlang der Fläche bleibt – bei flachem (streifendem) Einfall fast ungebremst,
+   *  bei senkrechtem Einfall stärker durch Reibung gebremst. Langsame Berührungen (Teilchen liegt auf) laufen weiter über die einfache Regel.
+   *  true = Stoß behandelt */
+  private bounceOff(cur: number, cx: number, cy: number, nx: number, ny: number, sc: number): boolean {
+    const vx = this.pvx[cur], vy = this.pvy[cur], sp2 = vx * vx + vy * vy;
+    if (sp2 < 1.44) return false;
+    if (!this.wallNormal(cx, cy)) { this.wnx = -Math.sign(nx - cx); this.wny = -Math.sign(ny - cy); const m = Math.hypot(this.wnx, this.wny); if (!m) return false; this.wnx /= m; this.wny /= m; }
+    const nxn = this.wnx, nyn = this.wny, vn = vx * nxn + vy * nyn;
+    if (vn >= 0) return false; // bewegt sich schon von der Fläche weg
+    const sp = Math.sqrt(sp2), e0 = sc === S_GAS ? 0.55 : sc === S_LIQUID ? 0.12 : 0.28, mu = sc === S_GAS ? 0.03 : sc === S_LIQUID ? 0.1 : 0.3;
+    const e = e0 * Math.min(1, -vn / 3), kt = 1 - mu * (-vn / sp);
+    this.pvx[cur] = (vx - vn * nxn) * kt - e * vn * nxn;
+    this.pvy[cur] = (vy - vn * nyn) * kt - e * vn * nyn;
+    return true;
+  }
+
   moveVel(i: number, x: number, y: number): boolean {
     const vx = this.pvx[i], vy = this.pvy[i];
     const len = Math.max(Math.abs(vx), Math.abs(vy));
@@ -1564,11 +1630,15 @@ export class Sim {
           const v2 = this.pvx[cur] ** 2 + this.pvy[cur] ** 2;
           const impact = v2 > 64 ? this.dens(cur) * v2 / 100000 : 0;
           if (impact > this.strength(j)) { const sid = this.sub(j), T = this.temp[j]; this.place(j, PWDR, T); this.ctype[j] = sid; this.pvx[j] = this.pvx[cur] * 0.5; this.pvy[j] = this.pvy[cur] * 0.5; }
-          if (ny !== cy) this.pvy[cur] *= -0.2;
-          if (nx !== cx) this.pvx[cur] *= -0.3;
+          if (!this.bounceOff(cur, cx, cy, nx, ny, sc)) {
+            if (ny !== cy) this.pvy[cur] *= -0.2;
+            if (nx !== cx) this.pvx[cur] *= -0.3;
+          }
         } else {
-          if (ny !== cy) this.pvy[cur] *= sc === S_GAS ? -0.5 : 0;
-          if (nx !== cx) this.pvx[cur] *= -0.4;
+          if (!(sj === S_SOLID && this.bounceOff(cur, cx, cy, nx, ny, sc))) {
+            if (ny !== cy) this.pvy[cur] *= sc === S_GAS ? -0.5 : 0;
+            if (nx !== cx) this.pvx[cur] *= -0.4;
+          }
         }
         break;
       }
