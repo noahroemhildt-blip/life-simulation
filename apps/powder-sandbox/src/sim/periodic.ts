@@ -49,13 +49,19 @@ const R = 8.314462618, NA = 6.02214076e23, YEAR = 3.15576e7, DAY = 86400;
 const T20 = 293.15, P0 = 101325;
 const DIATOMIC = new Set(['H', 'N', 'O', 'F', 'Cl', 'Br', 'I']);
 
-/** Halbwertszeit des langlebigsten Isotops in Sekunden (Näherungen aus dem Gedächtnis, vor Gebrauch prüfen); Z ab 104: Platzhalter 10 s */
+/** Halbwertszeit des langlebigsten Isotops in Sekunden. Quelle: NUBASE2020 (Kondev u. a., Chin. Phys. C 45, 030001) bzw. Wikipedia-Isotopentabellen,
+ *  geprüft in tests/checks/halbwertszeiten.cjs. Ab Z 104 sind nur wenige Atome gemessen: Werte auf etwa einen Faktor 2 unsicher. */
 const HALF_LIFE: Record<number, number> = {
-  43: 4.2e6 * YEAR, 61: 17.7 * YEAR, 84: 124 * YEAR, 85: 8.1 * 3600, 86: 3.82 * DAY, 87: 22 * 60, 88: 1600 * YEAR, 89: 21.77 * YEAR,
-  90: 1.405e10 * YEAR, 91: 32760 * YEAR, 92: 4.468e9 * YEAR, 93: 2.144e6 * YEAR, 94: 8.0e7 * YEAR, 95: 7370 * YEAR, 96: 1.56e7 * YEAR,
-  97: 1380 * YEAR, 98: 898 * YEAR, 99: 471.7 * DAY, 100: 100.5 * DAY, 101: 51.5 * DAY, 102: 58 * 60, 103: 11 * 3600,
+  43: 4.21e6 * YEAR /* Tc-97 */, 61: 17.7 * YEAR /* Pm-145 */, 84: 124 * YEAR /* Po-209 */, 85: 8.1 * 3600 /* At-210 */, 86: 3.82 * DAY /* Rn-222 */,
+  87: 22.0 * 60 /* Fr-223 */, 88: 1600 * YEAR /* Ra-226 */, 89: 21.77 * YEAR /* Ac-227 */, 90: 1.405e10 * YEAR /* Th-232 */, 91: 32760 * YEAR /* Pa-231 */,
+  92: 4.468e9 * YEAR /* U-238 */, 93: 2.144e6 * YEAR /* Np-237 */, 94: 8.13e7 * YEAR /* Pu-244 */, 95: 7370 * YEAR /* Am-243 */, 96: 1.56e7 * YEAR /* Cm-247 */,
+  97: 1380 * YEAR /* Bk-247 */, 98: 898 * YEAR /* Cf-251 */, 99: 471.7 * DAY /* Es-252 */, 100: 100.5 * DAY /* Fm-257 */, 101: 51.5 * DAY /* Md-258 */,
+  102: 58 * 60 /* No-259 */, 103: 11 * 3600 /* Lr-266 */,
+  // superschwere Elemente (wenige Atome gemessen)
+  104: 1.3 * 3600 /* Rf-267 */, 105: 16 * 3600 /* Db-268 */, 106: 14 * 60 /* Sg-269 */, 107: 2.4 * 60 /* Bh-270 */, 108: 16 /* Hs-269 */, 109: 4.5 /* Mt-278 */,
+  110: 14 /* Ds-281 */, 111: 100 /* Rg-282 */, 112: 30 /* Cn-285 */, 113: 9.5 /* Nh-286 */, 114: 1.9 /* Fl-289 */, 115: 0.65 /* Mc-290 */,
+  116: 0.06 /* Lv-293 */, 117: 0.05 /* Ts-294 */, 118: 0.0007 /* Og-294 */,
 };
-const SUPERHEAVY_HALF_LIFE = 10;
 
 function kindOf(r: PRaw): Kind {
   const c = r.cat;
@@ -182,9 +188,8 @@ function build(r: PRaw): PElement {
   if (r.cm == null) est.push('cp');
   const cp = (cpMolar / r.mass) * 1000;
 
-  const hl = HALF_LIFE[r.z] ?? (r.z >= 104 ? SUPERHEAVY_HALF_LIFE : null);
-  if (r.z >= 104) est.push('halfLife');
-  else if (hl != null) est.push('halfLife (aus dem Gedächtnis, prüfen)');
+  const hl = HALF_LIFE[r.z] ?? null;
+  if (r.z >= 104) est.push('halfLife'); // wenige Atome gemessen
   const ox = oxidationStates(r, kind, valence); est.push('ox');
   if (r.en == null) est.push('en(unbekannt)');
 

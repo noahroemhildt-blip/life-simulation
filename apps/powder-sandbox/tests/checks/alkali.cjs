@@ -30,8 +30,8 @@ const hot = pool(metal.Mg, 300, 90);
 ok('Magnesium reagiert mit heißem Wasser (90 °C): Rest ' + hot.left + ' von 32', hot.left < 32);
 ok('Calcium: langsames Sprudeln, schwächer als Natrium (' + used('Ca') + ' ≤ ' + used('Na') + ')', used('Ca') <= used('Na'));
 // Luft: Sauerstoffkammer, Metallpulver, nach 600 Bildern Anteil oxidiert
-function air(id, frames = 600, T = 22) {
-  reseed(3); const w = 40, h = 40, s = new Sim(w, h);
+function air(id, frames = 600, T = 22, sd = 3) {
+  reseed(sd); const w = 40, h = 40, s = new Sim(w, h);
   for (let x = 0; x < w; x++) { s.place((h - 1) * w + x, ID.WALL, 22); s.place(x, ID.WALL, 22); }
   for (let y = 0; y < h; y++) { s.place(y * w, ID.WALL, 22); s.place(y * w + w - 1, ID.WALL, 22); }
   for (let y = 1; y < 30; y++) for (let x = 1; x < w - 1; x++) s.place(y * w + x, ID.OXYG, T);
@@ -42,7 +42,9 @@ function air(id, frames = 600, T = 22) {
 const n0 = 80;
 const aRb = air(metal.Rb, 300), aCs = air(metal.Cs, 300), aK = air(metal.K), aNa = air(metal.Na), aMg = air(metal.Mg);
 ok('Rb und Cäsium zünden schon bei Raumtemperatur an Luft (Rest ' + aRb + ' / ' + aCs + ' von ' + n0 + ')', aRb < n0 * 0.5 && aCs < n0 * 0.5);
-ok('Kalium läuft an Luft schneller an als Natrium (Rest ' + aK + ' < ' + aNa + ')', aK < aNa);
+// Oxidhaut: das Produkt bedeckt das Metall (Masse bleibt erhalten), darum über mehrere Startwerte gemittelt
+const oxK = [3, 4, 5, 6].reduce((n, sd) => n + n0 - air(metal.K, 600, 22, sd), 0), oxNa = [3, 4, 5, 6].reduce((n, sd) => n + n0 - air(metal.Na, 600, 22, sd), 0);
+ok('Kalium läuft an Luft schneller an als Natrium (oxidiert ' + oxK + ' > ' + oxNa + ')', oxK > oxNa);
 ok('Natrium bleibt bei Raumtemperatur in 10 s weitgehend metallisch (Rest ' + aNa + ')', aNa > n0 * 0.5);
 ok('Magnesium ist bei Raumtemperatur an Luft stabil (Rest ' + aMg + ')', aMg === n0);
 const nHot = air(metal.Na, 400, 200), mHot = air(metal.Mg, 400, 600);

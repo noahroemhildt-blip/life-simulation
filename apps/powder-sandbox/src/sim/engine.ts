@@ -4,87 +4,98 @@ import { Rule, defaultRule, MAX_RULES, Cond, isBool, describe } from './logic';
 import { PERIODIC } from './periodic';
 import { ELEMENT_KEY } from './periodicelements';
 import { reaction } from './valence';
+import { KNOWN_PRODUCT, compoundKey } from './compounds';
 import { AIR_RX, AirRx, WATER_RX, WaterRx } from './reactivity';
 import { COHESION, CV_REF, FUEL, GAS_CV_FLOOR, cpOf, fusionK, reposeOf, toppleParams } from './thermo';
+import { airMethods } from './air';
+import { reactMethods } from './reactions';
+import { pipeMethods } from './pipes';
+import { renderMethods } from './render';
 
 // Luftsimulation nach dem Vorbild von The Powder Toy (src/simulation/Air.cpp):
 // grobes 4x4-Zellraster mit Druck (pv), Geschwindigkeit (vx/vy) und Lufttemperatur (hv).
 export const CELL = 8;
-const AMBIENT = 22;
+export const AMBIENT = 22;
 const AIR_RHO = 1.204; // kg/m³ bei 20 °C
-const AIR_TSTEPP = 0.3;
-const AIR_TSTEPV = 0.4;
-const AIR_VADV = 0.3;
-const AIR_VLOSS = 0.996;
-const AIR_PLOSS = 0.985; // Druck gleicht sich schnell aus – kein langes Nachlaufen
-const MIN_P = -1;
-const MAX_P = 4096; // hoch skaliert: Kernreaktionen ≫ Chemie ≫ bewegte Materie
+export const AIR_TSTEPP = 0.3;
+export const AIR_TSTEPV = 0.4;
+export const AIR_VADV = 0.3;
+export const AIR_VLOSS = 0.996;
+export const AIR_PLOSS = 0.985; // Druck gleicht sich schnell aus – kein langes Nachlaufen
+export const MIN_P = -1;
+export const MAX_P = 4096; // hoch skaliert: Kernreaktionen ≫ Chemie ≫ bewegte Materie
 const CHUNK = 16;
 /** Luftzellen unterhalb dieser Druck-/Strömungsstärke klingen nur ab und tauschen nichts mit Nachbarn aus (dünne Ausläufer von Wellen) */
-const SPARSE_Q = 0.02;
+export const SPARSE_Q = 0.02;
 /** Luftzellen pro Chunk-Kante (CELL muss CHUNK teilen) und Verschiebung Pixel -> Luftzelle */
 const CPC = CHUNK / CELL, CSH = Math.log2(CELL);
 if (CHUNK % CELL !== 0 || (1 << CSH) !== CELL) throw new Error('CELL muss eine Zweierpotenz sein, die CHUNK teilt');
 const EMAX = 12000; // max. Strahlungsteilchen (mehr kostet pro Schritt und im Bild überproportional, ohne dass man es sieht)
-const ADV_DIST = 0.9;
-const VORTICITY = 0.25;
-const GLOW = 3; // Auflösung des Gas-Leuchtpuffers (Pixel pro Zelle)
+export const ADV_DIST = 0.9;
+export const VORTICITY = 0.25;
+export const GLOW = 3; // Auflösung des Gas-Leuchtpuffers (Pixel pro Zelle)
 /** Der Leuchtpuffer wird nur jeden 2. Frame aktualisiert: Abklingen = 0,93² und Quellen ×(1+0,93) halten das Gleichgewicht (und die Helligkeit) wie bei jedem Frame */
-const GLOW_DECAY = 0.93 * 0.93, GLOW_GAIN = 1.93;
-const rnd = Math.random;
+export const GLOW_DECAY = 0.93 * 0.93, GLOW_GAIN = 1.93;
+export const rnd = Math.random;
 
-const S_NONE = 0, S_POWDER = 1, S_LIQUID = 2, S_GAS = 3, S_SOLID = 4, S_ENERGY = 5;
-const STATE = E.map((e) => ({ none: S_NONE, powder: S_POWDER, liquid: S_LIQUID, gas: S_GAS, solid: S_SOLID, energy: S_ENERGY })[e.state]);
+export const S_NONE = 0, S_POWDER = 1, S_LIQUID = 2, S_GAS = 3, S_SOLID = 4, S_ENERGY = 5;
+export const STATE = E.map((e) => ({ none: S_NONE, powder: S_POWDER, liquid: S_LIQUID, gas: S_GAS, solid: S_SOLID, energy: S_ENERGY })[e.state]);
 const PH = E.map((e) => (e.state === 'gas' ? 2 : e.state === 'liquid' ? 1 : 0));
 const SUBID = E.map((e) => ID[e.sub ?? e.key]);
 /** Typ-ID → Elementsymbol (Reinstoffe des Periodensystems; sonst leer) für das Valenzmodell */
-const SYM_OF: string[] = E.map(() => '');
+export const SYM_OF: string[] = E.map(() => '');
 for (const p of PERIODIC) { const k = ELEMENT_KEY[p.sym]; const id = k ? ID[k] : E.findIndex((e) => e.cat === 'element' && e.name === p.name); if (id > 0) SYM_OF[id] = p.sym; }
 /** Wasser- und Luftreaktivität je Typ-ID (Alkali- und Erdalkalimetalle) */
-const WRX: (WaterRx | undefined)[] = SYM_OF.map((s) => WATER_RX[s]);
-const ARX: (AirRx | undefined)[] = SYM_OF.map((s) => AIR_RX[s]);
-/** Bekannte Verbindungen behalten ihren abgestimmten Stoff, alle übrigen Paare werden Verbindungsklassen (OXID … MOLG) mit dem Kation im ctype */
-const KNOWN_PRODUCT: Record<string, string> = { 'Na+Cl': 'SALT', 'H+O': 'WATR', 'C+O': 'CO2', 'Fe+O': 'RUST', 'H+N': 'AMMO', 'Si+O': 'SAND' };
+export const WRX: (WaterRx | undefined)[] = SYM_OF.map((s) => WATER_RX[s]);
+export const ARX: (AirRx | undefined)[] = SYM_OF.map((s) => AIR_RX[s]);
 const CLASS_ID: Record<string, number> = { oxide: ID.OXID, halide: ID.HALD, sulfide: ID.SLFD, nitride: ID.NTRD, hydride: ID.HYDD, carbide: ID.CRBD, molecular: ID.MOLG };
 /** Feldgase, die mit Festkörpern reagieren können (Gase sind keine Pixel, sondern liegen im GasField) */
-const FIELD_REACTIVE = [ID.OXYG, ID.CHLR, ID.HYDR];
+export const FIELD_REACTIVE = [ID.OXYG, ID.CHLR, ID.HYDR];
 interface VRec { prod: number; cat: number; tact: number; dT: number }
-const VREACT_CACHE = new Map<number, VRec | null>();
-/** Reaktion zweier Stoff-IDs nach dem Valenzmodell (zwischengespeichert; null: keine) */
-function vreact(t: number, tn: number): VRec | null {
-  const k = (t << 8) | tn; let r = VREACT_CACHE.get(k);
+/** Index je Element-Stoff (0 … 117, sonst −1): Reaktionen stehen in einer festen Tabelle Element × Element */
+const EIDX = new Int16Array(E.length).fill(-1);
+let NEL = 0;
+for (let t = 0; t < E.length; t++) if (SYM_OF[t]) EIDX[t] = NEL++;
+/** undefined: noch nicht berechnet, null: keine Reaktion */
+const VREACT_TAB: (VRec | null | undefined)[] = new Array(NEL * NEL);
+/** Reaktion zweier Stoff-IDs nach dem Valenzmodell (einmal berechnet je Paar; null: keine) */
+export function vreact(t: number, tn: number): VRec | null {
+  const a = EIDX[t], b = EIDX[tn];
+  if (a < 0 || b < 0) return null;
+  const k = a * NEL + b; let r = VREACT_TAB[k];
   if (r !== undefined) return r;
   r = null;
   const solid = STATE[t] === S_SOLID || STATE[t] === S_POWDER || STATE[tn] === S_SOLID || STATE[tn] === S_POWDER;
-  const x = SYM_OF[t] && SYM_OF[tn] ? reaction(SYM_OF[t], SYM_OF[tn], solid) : null;
+  const x = reaction(SYM_OF[t], SYM_OF[tn], solid);
   if (x) {
     const known = KNOWN_PRODUCT[x.cation.sym + '+' + x.anion.sym];
+    const own = ID[compoundKey(x.cation.sym, x.anion.sym)];
     const catId = SYM_OF[t] === x.cation.sym ? t : tn;
     // Wärme: ein Zehntel der Reaktionsenthalpie bleibt im Pixel (Rest strahlt und leitet ab), deckelt bei 1200 K
     const dT = Math.min(1200, (0.12 * -x.dH * 1e6) / (x.molMass * 900));
-    r = { prod: known ? ID[known] : CLASS_ID[x.cls], cat: known ? 0 : catId, tact: x.tact, dT };
+    r = known ? { prod: ID[known], cat: 0, tact: x.tact, dT } : own !== undefined ? { prod: own, cat: 0, tact: x.tact, dT } : { prod: CLASS_ID[x.cls], cat: catId, tact: x.tact, dT };
   }
-  VREACT_CACHE.set(k, r);
+  VREACT_TAB[k] = r;
   return r;
 }
 
-const FRZN = ID.FRZN, MELT = ID.MELT, VAPR = ID.VAPR, SPRK = ID.SPRK, PWDR = ID.PWDR, DSTG = ID.DSTG;
+export const FRZN = ID.FRZN, MELT = ID.MELT, VAPR = ID.VAPR, SPRK = ID.SPRK, PWDR = ID.PWDR, DSTG = ID.DSTG;
 const GENERIC = [FRZN, MELT, VAPR];
 /** Marker (ctype) für Ziegel, die als Rohrhülle um ein Rohr wachsen */
-const SHELL = 250;
+export const SHELL = 65000; // liegt jenseits aller Stoff-IDs
 const PIPE_DIRS = [[0, -1], [1, 0], [-1, 0], [0, 1], [1, -1], [-1, -1], [1, 1], [-1, 1]];
-const CLNE = ID.CLNE, PIPE = ID.PIPE, SWCH = ID.SWCH, PSCN = ID.PSCN, NSCN = ID.NSCN, INST = ID.INST, TSNS = ID.TSNS, PSNS = ID.PSNS, LSNS = ID.LSNS;
-const V_BAT = 100; // Batteriespannung
+export const CLNE = ID.CLNE, PIPE = ID.PIPE, SWCH = ID.SWCH, PSCN = ID.PSCN, NSCN = ID.NSCN, INST = ID.INST, TSNS = ID.TSNS, PSNS = ID.PSNS, LSNS = ID.LSNS;
+export const V_BAT = 100; // Batteriespannung
 /** Haltezeit: ein Leiter bleibt nach dem letzten Strom noch so viele Schritte an (verhindert Flackern des Signals) */
 const HOLD = 4;
-const LAMP = ID.LAMP, FAN = ID.FAN, LASR = ID.LASR, SOLR = ID.SOLR, TCPL = ID.TCPL, PELT = ID.PELT, EMAG = ID.EMAG, IRNP = ID.IRNP;
+export const LAMP = ID.LAMP, FAN = ID.FAN, LASR = ID.LASR, SOLR = ID.SOLR, TCPL = ID.TCPL, PELT = ID.PELT, EMAG = ID.EMAG, IRNP = ID.IRNP;
 /** Strom-Bauteile: Verbraucher (werden durch Funken eingeschaltet) und Erzeuger */
 const DEVICE = new Uint8Array(E.length);
 for (const k of [LAMP, FAN, LASR, SOLR, TCPL, PELT, EMAG]) DEVICE[k] = 1;
-const POWERED = new Uint8Array(E.length);
+export const POWERED = new Uint8Array(E.length);
 for (const k of [LAMP, FAN, LASR, PELT, EMAG]) POWERED[k] = 1;
 /** Logik-Bauteile: lesen benachbarte Netze und speisen bei wahrer Bedingung eigene Signale ein */
-const LOGIC = new Uint8Array(E.length);
+export const LOGIC = new Uint8Array(E.length);
 /** Stoffe, die im Stromnetz eine Quelle sein können (Batterie, Funke, Logik, WiFi): ohne sie entfällt der Pixelscan in netStep */
 const NETSRC = new Uint8Array(E.length);
 for (const k of ['IF', 'TIMR', 'DLAY', 'NOT', 'WIFI']) LOGIC[ID[k]] = 1;
@@ -96,7 +107,7 @@ const RES_KEY: Record<string, number> = {
 };
 const RES = new Float32Array(E.length).fill(8);
 E.forEach((e, i) => { if (RES_KEY[e.key] !== undefined) RES[i] = RES_KEY[e.key]; });
-const NEUT = ID.NEUT, PROT = ID.PROT, ELEC = ID.ELEC, PHOT = ID.PHOT;
+export const NEUT = ID.NEUT, PROT = ID.PROT, ELEC = ID.ELEC, PHOT = ID.PHOT;
 /** Gas-Konzentrationsfeld: diese Stoffe sperren Zellen; Rauch und CO₂ leben als Menge je Zelle statt als Pixel (s. gasfield.ts) */
 const GBLOCK = new Uint8Array(E.length);
 E.forEach((e, i) => { const st = STATE[i]; GBLOCK[i] = st === S_SOLID || st === S_POWDER || st === S_LIQUID ? 1 : 0; });
@@ -106,7 +117,7 @@ const TRANSPARENT = new Set([ID.GLAS, ID.WATR, ID.ICE, ID.SLTW, ID.HEVW]);
  *  Wirkung wird mit der vierten Wurzel komprimiert (≈64×), damit beides sichtbar bleibt, ohne alles zu sprengen. */
 /** Biogas-Portionen (je 0,45 Einheiten Methan + CO₂), die ein Gärsubstrat-Pixel abgeben muss, bevor es zu Gärrest wird */
 const FERM_GAS_NEEDED = 80;
-const CHEM_P = 4; // bar je MJ/kg und Pixel
+export const CHEM_P = 4; // bar je MJ/kg und Pixel
 const FISSION_SCALE = Math.pow(80e6 / 4.6, 0.25); // ≈ 64
 const FISSION_P = 4.6 * CHEM_P * FISSION_SCALE; // ≈ 150 bar je Spaltung
 const FISSION_T = 8000;
@@ -131,7 +142,7 @@ E.forEach((e, i) => { for (let p = 0; p < 3; p++) { const c = (RHO[i * 3 + p] * 
 const PYRO = E.map((e) => !!e.flammable && e.burnTemp !== undefined && e.melt !== undefined && e.burnTemp < e.melt && (e.state === 'solid' || e.state === 'powder'));
 /** Schüttwinkel → Kipp-Parameter (k, D) je Stoff, siehe toppleParams */
 const TOPPLE = E.map((e) => toppleParams(reposeOf(e.key)));
-const FUEL_BY_ID = E.map((e) => FUEL[e.key]);
+export const FUEL_BY_ID = E.map((e) => FUEL[e.key]);
 /** Schmelzenthalpie als Temperaturäquivalent (K): Schmelzen (fester Zustand) bzw. Erstarren (flüssiger Zustand) */
 const FUS_MELT = E.map((e) => fusionK(e.key, 0));
 const FUS_FREEZE = E.map((e) => fusionK(e.key, 1));
@@ -200,7 +211,7 @@ const AD = new Float64Array(E.length), AD_SQRT = new Float64Array(E.length);
 E.forEach((e, i) => { AD[i] = AIRDRAG[e.key] ?? 1; AD_SQRT[i] = Math.sqrt(AD[i]); });
 const PHYS: Phys[] = E.map((e, i) => ({ ...BASE[STATE[i]], ...OVERRIDE[e.key] }));
 
-const KERNEL = (() => {
+export const KERNEL = (() => {
   const k: number[] = []; let s = 0;
   for (let j = -1; j <= 1; j++) for (let i = -1; i <= 1; i++) { const v = Math.exp(-2 * (i * i + j * j)); k.push(v); s += v; }
   return k.map((v) => v / s);
@@ -219,8 +230,8 @@ const FIBROUS = ['WOOD', 'PLNT', 'ALGA', 'TBUD', 'TREE'];
 const BREAK_CLS = new Uint8Array(E.length);
 E.forEach((e, k) => { const m = e.breaks?.mode; BREAK_CLS[k] = m === 'ductile' ? 1 : m === 'fibrous' ? 2 : m === 'brittle' ? 0 : DUCTILE.includes(e.key) ? 1 : FIBROUS.includes(e.key) ? 2 : 0; });
 const DMG_RATE = [255, 40, 150];
-const PIPE_SPEED = 3; // Rohrpixel pro Bild
-const STRIPE = [[190, 70, 70], [70, 170, 90], [80, 110, 210]];
+export const PIPE_SPEED = 3; // Rohrpixel pro Bild
+export const STRIPE = [[190, 70, 70], [70, 170, 90], [80, 110, 210]];
 /** Festigkeit je Stoff (Druckeinheiten), vorberechnet – gleicht strength() */
 const STR_T = new Float32Array(E.length);
 E.forEach((e, k) => { STR_T[k] = e.breaks ? e.breaks.p * (e.explosive ? 1 : 2.5) : 12 + RHO[k * 3] / 500; }); // Schaden je Schritt bei r − 0,6 = 1
@@ -252,8 +263,50 @@ const FIELDG = new Int8Array(E.length).fill(-1);
 E.forEach((e, i) => { const s = i === ID.SLTW ? ID.WATR : i, f = E[s].forms?.[2]; const g = f ? ID[f] : STATE[s] === S_GAS ? s : -1; if (g >= 0) FIELDG[i] = GAS_OF[g]; });
 
 export class Sim {
+  // Methoden aus air.ts, reactions.ts, pipes.ts, render.ts (dem Prototyp unten zugewiesen)
+  declare vort: typeof airMethods.vort;
+  declare labelAir: typeof airMethods.labelAir;
+  declare updateAir: typeof airMethods.updateAir;
+  declare thermalPressure: typeof airMethods.thermalPressure;
+  declare sameBlock: typeof airMethods.sameBlock;
+  declare airQuiet: typeof airMethods.airQuiet;
+  declare airSpans: typeof airMethods.airSpans;
+  declare airTmp: typeof airMethods.airTmp;
+  declare airStep: typeof airMethods.airStep;
+  declare react: typeof reactMethods.react;
+  declare waterReact: typeof reactMethods.waterReact;
+  declare valenceReact: typeof reactMethods.valenceReact;
+  declare fieldReact: typeof reactMethods.fieldReact;
+  declare ignite: typeof reactMethods.ignite;
+  declare detonate: typeof reactMethods.detonate;
+  declare burnOut: typeof reactMethods.burnOut;
+  declare burnBlast: typeof reactMethods.burnBlast;
+  declare electrolyse: typeof reactMethods.electrolyse;
+  declare pipeStep: typeof pipeMethods.pipeStep;
+  declare floodDir: typeof pipeMethods.floodDir;
+  declare pipeRemoved: typeof pipeMethods.pipeRemoved;
+  declare extendDir: typeof pipeMethods.extendDir;
+  declare seedNet: typeof pipeMethods.seedNet;
+  declare growStripes: typeof pipeMethods.growStripes;
+  declare pipeLeadsOn: typeof pipeMethods.pipeLeadsOn;
+  declare pipeOpen: typeof pipeMethods.pipeOpen;
+  declare pipeChannelCheck: typeof pipeMethods.pipeChannelCheck;
+  declare floodPipe: typeof pipeMethods.floodPipe;
+  declare resetPipe: typeof pipeMethods.resetPipe;
+  declare growShell: typeof pipeMethods.growShell;
+  declare paintPipe: typeof pipeMethods.paintPipe;
+  declare pipePx: typeof pipeMethods.pipePx;
+  declare color: typeof renderMethods.color;
+  declare updateGlow: typeof renderMethods.updateGlow;
+  declare updateRenderFlags: typeof renderMethods.updateRenderFlags;
+  declare updateGas: typeof renderMethods.updateGas;
+  declare gasAt: typeof renderMethods.gasAt;
+  declare glowAt: typeof renderMethods.glowAt;
+  declare modPx: typeof renderMethods.modPx;
+  declare render: typeof renderMethods.render;
+
   w: number; h: number;
-  type: Uint8Array; ctype: Uint8Array; shade: Uint8Array;
+  type: Uint16Array; ctype: Uint16Array; shade: Uint8Array;
   temp: Float32Array; life: Int16Array; moved: Uint32Array;
   pvx: Float32Array; pvy: Float32Array;
   /** Latente Energie (K): bisher aufgenommene/abgegebene Schmelzwärme; Feuchte (0..255) feuchter Pulver */
@@ -270,7 +323,7 @@ export class Sim {
   /** Geglätteter Gas-Puffer (r,g,b,Anzahl) in niedriger Auflösung → weiche Schwaden */
   gas: Float32Array; gasTmp: Float32Array;
   /** Render-Beschleunigung: Glow/Gas-Blur nur jeden 2. Frame; gedehnte Flags je Puffer-Zelle zeigen, wo überhaupt etwas zu sehen ist */
-  private renderN = 0; private ldep: Uint8Array = new Uint8Array(0); private glowD: Uint8Array = new Uint8Array(0); private gasD: Uint8Array = new Uint8Array(0); private out32: Uint32Array | null = null; private out32Buf: ArrayBufferLike | null = null;
+  renderN = 0; ldep: Uint8Array = new Uint8Array(0); glowD: Uint8Array = new Uint8Array(0); gasD: Uint8Array = new Uint8Array(0); out32: Uint32Array | null = null; out32Buf: ArrayBufferLike | null = null;
   frame = 0;
   /** Aktive 16×16-Blöcke (leere Blöcke werden nicht simuliert) */
   kw = 0; kh = 0; act: Uint8Array = new Uint8Array(0); actNext: Uint8Array = new Uint8Array(0);
@@ -278,11 +331,11 @@ export class Sim {
   chg: Uint8Array = new Uint8Array(0); quiet: Uint8Array = new Uint8Array(0); ccnt: Uint16Array = new Uint16Array(0);
   solidCnt: Uint16Array = new Uint16Array(0);
   fissions = 0;
-  en = 0; et = new Uint8Array(EMAX); ex = new Float32Array(EMAX); ey = new Float32Array(EMAX);
+  en = 0; et = new Uint16Array(EMAX); ex = new Float32Array(EMAX); ey = new Float32Array(EMAX);
   evx = new Float32Array(EMAX); evy = new Float32Array(EMAX); elife = new Int16Array(EMAX);
   count = 0;
   /** Elektronik: Spannung des Funkens, Sensor-Schwellwert, Rohrinhalt/-verbindung, E-Wand-Overlay */
-  volt: Float32Array; thr: Float32Array; pc: Uint8Array; pcc: Uint8Array; pct: Float32Array; ptr: Uint8Array; dmg: Uint8Array; statQ: number[] = []; statMark: Int32Array = new Int32Array(0); statStamp = 0;
+  volt: Float32Array; thr: Float32Array; pc: Uint16Array; pcc: Uint16Array; pct: Float32Array; ptr: Uint8Array; dmg: Uint8Array; statQ: number[] = []; statMark: Int32Array = new Int32Array(0); statStamp = 0;
   wifiOn = new Uint8Array(100);
   pnext: Int32Array; pprev: Uint8Array; pdist: Uint16Array; pvis: Uint8Array; pstamp: Int32Array; pstampN = 0; pgrow: { q: number[]; idx: number; ring: number }[] = []; pdirDirty = false; pdQ: number[] = []; ew: Uint8Array; ewOpen: Int16Array; ewList: number[] = [];
   devDx = 1; devDy = 0; lastBolt = -100;
@@ -296,11 +349,11 @@ export class Sim {
   constructor(w: number, h: number) {
     this.w = w; this.h = h;
     const n = w * h;
-    this.type = new Uint8Array(n); this.ctype = new Uint8Array(n); this.shade = new Uint8Array(n);
+    this.type = new Uint16Array(n); this.ctype = new Uint16Array(n); this.shade = new Uint8Array(n);
     this.temp = new Float32Array(n).fill(AMBIENT); this.life = new Int16Array(n); this.moved = new Uint32Array(n);
     this.pvx = new Float32Array(n); this.pvy = new Float32Array(n);
     this.lat = new Float32Array(n); this.wet = new Uint8Array(n);
-    this.volt = new Float32Array(n); this.thr = new Float32Array(n); this.pc = new Uint8Array(n); this.pcc = new Uint8Array(n); this.pct = new Float32Array(n); this.ptr = new Uint8Array(n); this.dmg = new Uint8Array(n); this.statMark = new Int32Array(n);
+    this.volt = new Float32Array(n); this.thr = new Float32Array(n); this.pc = new Uint16Array(n); this.pcc = new Uint16Array(n); this.pct = new Float32Array(n); this.ptr = new Uint8Array(n); this.dmg = new Uint8Array(n); this.statMark = new Int32Array(n);
     this.pnext = new Int32Array(n).fill(-1); this.pdist = new Uint16Array(n); this.pvis = new Uint8Array(n); this.pstamp = new Int32Array(n); this.pprev = new Uint8Array(n); this.ew = new Uint8Array(n); this.ewOpen = new Int16Array(n); this.ewStamp = new Int32Array(n); this.pwr = new Uint8Array(n); this.drv = new Int32Array(n); this.lreg = new Uint32Array(n); this.netStamp = new Int32Array(n);
     this.cw = Math.ceil(w / CELL); this.ch = Math.ceil(h / CELL);
     const cn = this.cw * this.ch;
@@ -490,12 +543,6 @@ export class Sim {
     }
   }
 
-  /** Verbrennung von Feldgas: verbrannte Menge `mass` (Pixel-Einheiten) mit Sprengwert `ex` → Druckpuls und Lufterwärmung */
-  burnBlast(x: number, y: number, mass: number, ex: number) {
-    this.blast(x, y, mass * (ex || 1) * CHEM_P * gasBurn.p);
-    this.hv[this.cell(x, y)] += mass * (ex || 1) * 3;
-  }
-
   /** Bruch als Ganzes: der zusammenhängende Körper zerfällt auf einmal zu Schutt/Pulver, dabei entsteht Staub als Gas */
   shatter(i0: number, x0: number, y0: number, pulverize: boolean) {
     const t0 = this.type[i0], sid0 = this.sub(i0), S = E[sid0], br = E[t0].breaks;
@@ -610,46 +657,6 @@ export class Sim {
     if (cy + 1 < ch && !block[c0 + cw]) { const v = Math.abs(pres[c0 + cw]); if (v > m) m = v; }
     if (cy - 1 >= 0 && !block[c0 - cw]) { const v = Math.abs(pres[c0 - cw]); if (v > m) m = v; }
     return m;
-  }
-
-  /** Detonation eines einzelnen Pixels: gespeicherte chemische Energie (MJ/kg) → Wärme + Impuls.
-   *  Druckwelle, Feuer, Staub und Brüche entstehen daraus von selbst. */
-  detonate(i: number, x: number, y: number, energy: number) {
-    // Reaktionsprodukte: heißes Gas (CO₂/Wasserdampf)
-    // Reaktionsprodukte: glühend heißes Gas (Flamme), nur ein kleiner Teil bleibt als CO₂ zurück
-    this.place(i, rnd() < 0.05 ? ID.CO2 : ID.FIRE, 2200 + rnd() * 400);
-    if (this.type[i] === ID.FIRE) this.life[i] = 80 + ((rnd() * 80) | 0);
-    const c = this.cell(x, y);
-    // Gasexpansion: Druckpuls ∝ freigesetzter Energie (1 Einheit ≈ 1 bar)
-    this.blast(x, y, energy * CHEM_P);
-    this.hv[c] += energy * 4;
-    // Feuerball: freie Nachbarzellen füllen sich mit heißem Reaktionsgas, das nach außen strömt
-    for (let k = 0; k < 6; k++) {
-      const j = this.randNeighbor(x, y);
-      if (j < 0 || (this.type[j] && STATE[this.type[j]] !== S_GAS)) continue;
-      this.place(j, ID.FIRE, Math.min(2500, 2000 + energy * 60 + rnd() * 200)); this.life[j] = 70 + ((rnd() * 90) | 0);
-      const jx = j % this.w - x, jy = ((j / this.w) | 0) - y;
-      this.pvx[j] = jx * energy * 0.5; this.pvy[j] = jy * energy * 0.5;
-    }
-    for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) {
-      if (!dx && !dy) continue;
-      const nx = x + dx, ny = y + dy;
-      if (nx < 0 || ny < 0 || nx >= this.w || ny >= this.h) continue;
-      const j = ny * this.w + nx, tj = this.type[j];
-      if (!tj || tj === ID.WALL) continue;
-      this.temp[j] += energy * 80; // Wärmeübertrag an direkte Nachbarn
-      if (STATE[tj] !== S_SOLID) { const d = Math.hypot(dx, dy); this.pvx[j] += (dx / d) * energy * 0.6; this.pvy[j] += (dy / d) * energy * 0.6; }
-    }
-  }
-
-  /** Flamme erlischt: je nach Brennstoff bleiben Asche oder Rauch zurück, sonst verschwindet sie */
-  burnOut(i: number) {
-    const f = FUEL_BY_ID[this.ctype[i]];
-    const r = rnd();
-    const ash = f?.ash ?? 0, smoke = f ? f.smoke : 0.06;
-    if (r < ash) { this.change(i, 'ASH'); this.temp[i] = Math.min(this.temp[i], 700); }
-    else if (r < ash + smoke) this.change(i, 'SMKE');
-    else this.type[i] = 0;
   }
 
   /** Wasser, nasses Pulver oder Holz im Umkreis r? (Wasser-/Nährstoffversorgung von Pflanzen) */
@@ -808,50 +815,6 @@ export class Sim {
     if (rnd() < 0.002 * act * wet) this.change(i, 'HYDL'); // Silage
   }
 
-  ignite(i: number, x: number, y: number) {
-    const t = this.type[i];
-    const S = E[this.sub(i)];
-    if (t === ID.THRM) { this.setPhase(i, ID.METL, 1, 2700); return; }
-    if (STATE[t] === S_GAS && S.flammable) {
-      // Brennendes Gas: Flamme + heißes Reaktionsgas (CO₂ bzw. Wasserdampf); die Expansion erzeugt einen Druckpuls und erwärmt die Luft
-      const old = this.temp[i];
-      this.blast(x, y, (S.explosive || 1) * CHEM_P * gasBurn.p);
-      this.hv[this.cell(x, y)] += (S.explosive || 1) * 3;
-      this.place(i, ID.FIRE, Math.max(old, S.key === 'HYDR' ? 1300 : 1000));
-      this.life[i] = 28 + ((rnd() * 40) | 0); // Gasflammen sind kurz und zucken
-      this.ctype[i] = 0;
-      // Kettenreaktion: brennbare Gas-Nachbarn im Umkreis 2 werden sofort über ihre Zündtemperatur gehoben → Flammenfront rast durch die Wolke
-      for (let dy = -2; dy <= 2; dy++) for (let dx = -2; dx <= 2; dx++) {
-        const nx = x + dx, ny = y + dy;
-        if ((!dx && !dy) || nx < 0 || ny < 0 || nx >= this.w || ny >= this.h) continue;
-        const nj = ny * this.w + nx, tn = this.type[nj];
-        if (tn && STATE[tn] === S_GAS && E[this.sub(nj)].flammable) this.temp[nj] = Math.max(this.temp[nj], (E[this.sub(nj)].burnTemp ?? 540) + 150);
-      }
-      const j = this.randNeighbor(x, y);
-      if (j >= 0 && !this.type[j] && rnd() < 0.5) this.place(j, S.key === 'HYDR' ? ID.STEM : ID.CO2, 600);
-      return;
-    }
-    if (S.explosive) { this.detonate(i, x, y, S.explosive); return; }
-    if (S.key === 'HYDR') { this.setPhase(i, ID.WATR, 2, 1200); this.addPressure(x, y, 0.6); return; }
-    const fuel = FUEL_BY_ID[t];
-    if (fuel?.char && rnd() < fuel.charP!) {
-      // Pyrolyse: Holzkohle bleibt zurück, flüchtige Bestandteile entweichen als Rauch
-      const j = this.randNeighbor(x, y);
-      this.change(i, fuel.char);
-      if (j >= 0 && !this.type[j]) this.place(j, ID.SMKE, Math.max(this.temp[i], 300));
-      return;
-    }
-    const old = this.temp[i];
-    this.place(i, ID.FIRE, Math.max(old, 900));
-    if (fuel) this.ctype[i] = t; // Flamme merkt sich ihren Brennstoff → Rückstände beim Erlöschen
-    if (t === ID.COAL) { this.life[i] = 260; this.temp[i] = 1300; }
-    if (t === ID.NAPM) { this.life[i] = 320; this.temp[i] = 1250; }
-    if (t === ID.FUSE) { this.life[i] = 25; this.temp[i] = 700; }
-    if (S.key === 'MGNS') { this.life[i] = 150; this.temp[i] = 3000; }
-    if (t === ID.DUST) this.pres[this.cell(x, y)] += 0.3;
-    if (rnd() < 0.1) { /* Verbrennung erzeugt CO2 */ const j = this.randNeighbor(x, y); if (j >= 0 && !this.type[j]) this.place(j, ID.CO2, 600); }
-  }
-
   /** Darf Teilchen a in Zelle b? Konsistente Dichte-Regel: schwer sinkt, leicht steigt. */
   canMove(a: number, b: number, dir: number) {
     if (this.ew[b] && !this.ewOpen[b]) return false;
@@ -946,253 +909,14 @@ export class Sim {
     this.swap(i, j);
     return j;
   }
-
-  vort(c: number) {
-    const { vx, vy, block, cw } = this;
-    const dvydx = block[c] || block[c + 1] || block[c - 1] ? 0 : vy[c + 1] - vy[c - 1];
-    const dvxdy = block[c] || block[c + cw] || block[c - cw] ? 0 : vx[c + cw] - vx[c - cw];
-    return (dvydx - dvxdy) * 0.5;
-  }
-
-  /** Zusammenhängende Luftzellen bestimmen (4er-Nachbarschaft); Komponenten am Weltrand sind offen, alle anderen geschlossen */
-  labelAir() {
-    const { cw, ch, block } = this, n = cw * ch;
-    if (this.airLab.length !== n) this.airLab = new Int32Array(n);
-    const lab = this.airLab; lab.fill(-1);
-    const open: number[] = [], stack: number[] = [];
-    let id = 0;
-    for (let c0 = 0; c0 < n; c0++) {
-      if (block[c0] || lab[c0] >= 0) continue;
-      let isOpen = 0;
-      lab[c0] = id; stack.push(c0);
-      while (stack.length) {
-        const c = stack.pop()!, x = c % cw, y = (c / cw) | 0;
-        if (x <= 2 || y <= 2 || x >= cw - 3 || y >= ch - 3) isOpen = 1;
-        if (x > 0 && !block[c - 1] && lab[c - 1] < 0) { lab[c - 1] = id; stack.push(c - 1); }
-        if (x < cw - 1 && !block[c + 1] && lab[c + 1] < 0) { lab[c + 1] = id; stack.push(c + 1); }
-        if (y > 0 && !block[c - cw] && lab[c - cw] < 0) { lab[c - cw] = id; stack.push(c - cw); }
-        if (y < ch - 1 && !block[c + cw] && lab[c + cw] < 0) { lab[c + cw] = id; stack.push(c + cw); }
-      }
-      open.push(isOpen); id++;
-    }
-    this.airN = id; this.airOpen = Uint8Array.from(open); this.airClosed = open.some((o) => !o);
-    if (this.airSum.length < id) { this.airSum = new Float64Array(id); this.airCnt = new Int32Array(id); }
-    this.airCnt.fill(0);
-    for (let c = 0; c < n; c++) if (lab[c] >= 0) this.airCnt[lab[c]]++;
-    if (this.airBlk.length !== n) this.airBlk = new Uint8Array(n);
-    this.airBlk.set(block);
-    // Wandzellen im 5×5-Umfeld jeder Zelle (für den Strahl: nur freier Raum bündelt) – ändert sich nur mit der Wandkarte
-    if (this.airNb.length !== n) this.airNb = new Uint8Array(n);
-    const nbA = this.airNb; nbA.fill(255);
-    for (let y = 3; y < ch - 3; y++) for (let x = 3; x < cw - 3; x++) {
-      let nb = 0; const c = y * cw + x;
-      for (let j = -2; j <= 2; j++) for (let i = -2; i <= 2; i++) nb += block[c + j * cw + i];
-      nbA[c] = nb;
-    }
-    this.airLabFrame = this.frame;
-  }
-  private airNb: Uint8Array = new Uint8Array(0);
-  private airClosed = false;
-
-  updateAir() {
-    // Geschlossene Räume: Gesamtdruck bleibt erhalten (Wellen und Ausgleich ja, Verlust nein) – Summe vor dem Schritt merken
-    if (this.airLabFrame !== this.frame) {
-      // Zusammenhang nur neu bestimmen, wenn sich die Wandkarte wirklich geändert hat
-      if (this.airBlk.length !== this.block.length || this.airN === 0 || !this.sameBlock()) this.labelAir(); else this.airLabFrame = this.frame;
-    }
-    if (this.airQuiet()) return; // völlig ruhige Luft: nichts zu rechnen (Druck, Strömung und Temperatur liegen unter der Wahrnehmungsgrenze)
-    this.thermalPressure();
-    const { airLab: lab, airOpen, airN, airSum, airCnt } = this;
-    if (!this.airClosed) { this.airStep(); return; } // keine geschlossenen Räume: nichts zu erhalten
-    airSum.fill(0, 0, airN);
-    { const pv0 = this.pres; for (let c = 0; c < lab.length; c++) { const l = lab[c]; if (l >= 0 && !airOpen[l]) airSum[l] += pv0[c]; } }
-    this.airStep();
-    { const pv1 = this.pres, S1 = this.airTmp(airN);
-      for (let c = 0; c < lab.length; c++) { const l = lab[c]; if (l >= 0 && !airOpen[l]) S1[l] += pv1[c]; }
-      for (let l = 0; l < airN; l++) if (!airOpen[l] && airCnt[l] > 0) S1[l] = (airSum[l] - S1[l]) / airCnt[l];
-      for (let c = 0; c < lab.length; c++) { const l = lab[c]; if (l >= 0 && !airOpen[l]) pv1[c] += S1[l]; }
-    }
-  }
-  private hvPrev = new Float32Array(0);
-  /** Wärmeausdehnung: steigt die Lufttemperatur einer Zelle, steigt ihr Druck (ideales Gas bei festem Volumen: ΔP/P = ΔT/T); sinkt sie, sinkt der Druck.
-   *  Vor der Druckbilanz geschlossener Räume, damit der Druckaufbau dort erhalten bleibt; in offenen Räumen gleicht er sich über die Strömung aus. */
-  private thermalPressure() {
-    const { hv, pres, block } = this, k = airCfg.thermal / (AMBIENT + 273.15);
-    let hp = this.hvPrev;
-    if (hp.length !== hv.length) { this.hvPrev = hp = Float32Array.from(hv); return; }
-    for (let c = 0; c < hv.length; c++) {
-      const h = hv[c], d = h - hp[c]; hp[c] = h;
-      if (d !== 0 && !block[c]) { const p = pres[c] + k * d; pres[c] = p > MAX_P ? MAX_P : p < MIN_P ? MIN_P : p; }
-    }
-  }
-  private airBlk: Uint8Array = new Uint8Array(0);
-  private vortArr: Float64Array = new Float64Array(0);
-  /** Wandkarte mit der beim letzten Beschriften gemerkten vergleichen (und bei Abweichung sofort übernehmen) */
-  private sameBlock() {
-    const b = this.block, k = this.airBlk;
-    for (let c = 0; c < b.length; c++) if (b[c] !== k[c]) { k.set(b); return false; }
-    return true;
-  }
-  /** Alle Zellen praktisch in Ruhe? Dann kann der Luftschritt komplett entfallen */
-  private airQuiet() {
-    const { pres, vx, vy, hv } = this, n = pres.length;
-    for (let c = 0; c < n; c++) {
-      const p = pres[c], u = vx[c], v = vy[c], h = hv[c] - AMBIENT;
-      if (p > 0.004 || p < -0.004 || u > 0.004 || u < -0.004 || v > 0.004 || v < -0.004 || h > 0.2 || h < -0.2) return false;
-    }
-    return true;
-  }
+  airNb: Uint8Array = new Uint8Array(0);
+  airClosed = false;
+  hvPrev = new Float32Array(0);
+  airBlk: Uint8Array = new Uint8Array(0);
+  vortArr: Float64Array = new Float64Array(0);
   /** Zeilenspannen der unruhigen Luftzellen, je Stufe des Luftschritts erweitert (Druck/Geschwindigkeit/Wirbel/Ausgabe) */
-  private spanBuf = (() => { const mk = () => ({ lo: new Int32Array(0), hi: new Int32Array(0) }); return { f: mk(), vort: mk(), vel: mk(), pres: mk(), rmin: new Int32Array(0), rmax: new Int32Array(0) }; })();
-  private airSpans() {
-    const { cw, ch, pres, vx, vy, hv } = this, B = this.spanBuf;
-    if (B.rmin.length !== ch) { B.rmin = new Int32Array(ch); B.rmax = new Int32Array(ch); for (const k of [B.f, B.vort, B.vel, B.pres]) { k.lo = new Int32Array(ch); k.hi = new Int32Array(ch); } }
-    const { rmin, rmax } = B;
-    for (let y = 0; y < ch; y++) {
-      let a = cw, b = -1; const r = y * cw;
-      for (let x = 0; x < cw; x++) {
-        const c = r + x, p = pres[c], u = vx[c], v = vy[c], h = hv[c] - AMBIENT;
-        if (p > SPARSE_Q || p < -SPARSE_Q || u > SPARSE_Q || u < -SPARSE_Q || v > SPARSE_Q || v < -SPARSE_Q || h > 0.3 || h < -0.3) { if (a === cw) a = x; b = x; }
-      }
-      rmin[y] = a; rmax[y] = b;
-    }
-    const grow = (k: { lo: Int32Array; hi: Int32Array }, e: number) => {
-      for (let y = 0; y < ch; y++) {
-        let a = cw, b = -1;
-        for (let j = Math.max(0, y - e); j <= Math.min(ch - 1, y + e); j++) if (rmax[j] >= 0) { if (rmin[j] < a) a = rmin[j]; if (rmax[j] > b) b = rmax[j]; }
-        if (b < 0) { k.lo[y] = 1; k.hi[y] = 0; } else { k.lo[y] = Math.max(0, a - e); k.hi[y] = Math.min(cw - 1, b + e); }
-      }
-    };
-    grow(B.f, 2); grow(B.vort, 3); grow(B.vel, 4); grow(B.pres, 5);
-    return B;
-  }
-  private airScratch: Float64Array = new Float64Array(0);
-  private airTmp(n: number) { if (this.airScratch.length < n) this.airScratch = new Float64Array(n); this.airScratch.fill(0, 0, n); return this.airScratch; }
-
-  airStep() {
-    const { cw, ch, pres: pv, vx, vy, hv, block } = this;
-    for (let y = 0; y < ch; y++) for (let x = 0; x < cw; x++) {
-      if (x > 1 && x < cw - 2 && y > 1 && y < ch - 2) continue;
-      const c = y * cw + x;
-      // Offener Rand: Druck entweicht, Strömung fließt ungehindert hinaus (keine Reflexion)
-      const ix = Math.min(cw - 3, Math.max(2, x)), iy = Math.min(ch - 3, Math.max(2, y));
-      const inner = iy * cw + ix;
-      // nicht-reflektierender Rand: Werte von innen übernehmen (Welle läuft hinaus), leicht gedämpft
-      pv[c] = pv[inner] * 0.85; vx[c] = vx[inner]; vy[c] = vy[inner]; hv[c] = hv[inner] * 0.5 + AMBIENT * 0.5;
-    }
-    for (let y = 1; y < ch - 1; y++) for (let x = 1; x < cw - 1; x++) {
-      const c = y * cw + x;
-      if (block[c]) { vx[c] = vx[c - 1] = vx[c + 1] = 0; vy[c] = vy[c - cw] = vy[c + cw] = 0; }
-    }
-    // Nur Bereiche rechnen, in denen sich etwas tut: Zeilenweise Spannen um die unruhigen Zellen (Rand je Stufe um die Reichweite der Stufe
-    // erweitert: Druck 5 → Geschwindigkeit 4 → Wirbel 3 → Ausgabe 2 Zellen); der Rest klingt nur ab
-    const sp = this.airSpans(), F = sp.f, Vt = sp.vort, Ve = sp.vel, Pr = sp.pres;
-    for (let y = 1; y < ch - 1; y++) for (let x = Math.max(1, Pr.lo[y]), xe = Math.min(cw - 2, Pr.hi[y]); x <= xe; x++) {
-      const c = y * cw + x;
-      const dp = vx[c - 1] - vx[c + 1] + vy[c - cw] - vy[c + cw];
-      pv[c] = pv[c] * AIR_PLOSS + dp * AIR_TSTEPP * 0.5;
-    }
-    for (let y = 1; y < ch - 1; y++) for (let x = Math.max(1, Ve.lo[y]), xe = Math.min(cw - 2, Ve.hi[y]); x <= xe; x++) {
-      const c = y * cw + x;
-      let ax = (pv[c - 1] - pv[c + 1]) * AIR_TSTEPV * 0.5, ay = (pv[c - cw] - pv[c + cw]) * AIR_TSTEPV * 0.5;
-      const u0 = vx[c], v0 = vy[c];
-      // Strahlbildung: bei schneller Strömung wirkt die Druckkraft vor allem entlang der Strömung; der Anteil quer dazu wird abgeschwächt
-      if (airCfg.jet > 0) {
-        const sp = Math.sqrt(u0 * u0 + v0 * v0);
-        if (sp > 0.05) {
-          // nur im freien Raum: in der Nähe von Wänden (Rohre, Kanäle) müssen die Querkräfte die Strömung um Kurven lenken
-          const free = 1 - Math.min(1, this.airNb[c] / 4); // Wandzellen im 5×5-Umfeld (airNb, beim Beschriften der Luft berechnet; Rand = 255)
-          const g = Math.min(1, sp / airCfg.jetRef) * free, ex = u0 / sp, ey = v0 / sp, par = ax * ex + ay * ey, kp = 1 - airCfg.jet * g;
-          ax = par * ex + (ax - par * ex) * kp; ay = par * ey + (ay - par * ey) * kp;
-        }
-      }
-      vx[c] = u0 * AIR_VLOSS + ax;
-      vy[c] = v0 * AIR_VLOSS + ay;
-      // Durchlässigkeit: Luft strömt in einem festen Verhältnis durch Pulver (stark gebremst) und Flüssigkeiten (nur leicht) – so überträgt sich der Druck
-      // auf die Körner (Druckgradient → Kraft auf das Korn) und verdichtet bzw. schiebt sie
-      const pf = this.powCnt[c], lf = this.liqCnt[c];
-      if (pf | lf) { const k = 1 - airCfg.porous * (pf / (CELL * CELL)) - airCfg.porousLiq * (lf / (CELL * CELL)); vx[c] *= k; vy[c] *= k; }
-      // Wandkontakt: in der Wand selbst keine Strömung; vor einer Wand prallt die Normalkomponente zurück (Einfallswinkel = Ausfallswinkel),
-      // die Komponente entlang der Wand bleibt (schräge Stöße lenken ab, statt die Strömung zu stoppen)
-      if (airCfg.wallRest <= 0) {
-        // klassische Randbedingung: in und unmittelbar neben der Wand keine Strömung quer zur Wand (der Rückprall entsteht durch den Druckaufbau)
-        if (block[c - 1] || block[c] || block[c + 1]) vx[c] = 0;
-        if (block[c - cw] || block[c] || block[c + cw]) vy[c] = 0;
-      } else if (block[c]) { vx[c] = 0; vy[c] = 0; }
-      else {
-        const bl = block[c - 1], br = block[c + 1], bu = block[c - cw], bd = block[c + cw];
-        if ((bl && vx[c] < 0) || (br && vx[c] > 0)) { vx[c] = -vx[c] * airCfg.wallRest; if (bu || bd) vy[c] *= airCfg.wallSlip; }
-        if ((bu && vy[c] < 0) || (bd && vy[c] > 0)) { vy[c] = -vy[c] * airCfg.wallRest; if (bl || br) vx[c] *= airCfg.wallSlip; }
-      }
-    }
-    const { opv, ovx, ovy, ohv } = this;
-    // Wirbelstärke aller Zellen einmal vorberechnen (statt fünfmal je Zelle)
-    if (this.vortArr.length !== cw * ch) this.vortArr = new Float64Array(cw * ch);
-    const vortArr = this.vortArr;
-    for (let y = 1; y < ch - 1; y++) for (let x = Math.max(1, Vt.lo[y]), xe = Math.min(cw - 2, Vt.hi[y]); x <= xe; x++) vortArr[y * cw + x] = this.vort(y * cw + x);
-    for (let y = 0; y < ch; y++) {
-      const lo = Math.max(0, F.lo[y]), hi = Math.min(cw - 1, F.hi[y]);
-      // ruhige Zellen außerhalb: nur abklingen (Druck, Strömung) bzw. langsam zur Umgebungstemperatur
-      for (let x = 0; x < cw; x++) {
-        if (x === lo) x = Math.max(lo, hi + 1);
-        if (x >= cw) break;
-        const c = y * cw + x;
-        this.ovx[c] = vx[c] * AIR_VLOSS; this.ovy[c] = vy[c] * AIR_VLOSS; this.opv[c] = pv[c] * AIR_PLOSS; this.ohv[c] = hv[c] + (AMBIENT - hv[c]) * 0.0005;
-      }
-      if (lo > hi) continue;
-      for (let x = lo; x <= hi; x++) {
-      const c = y * cw + x;
-      let dx = 0, dy = 0, dp = 0, dh = 0, k = 0;
-      if (y > 1 && y < ch - 2 && x > 1 && x < cw - 2) {
-        // Randzellen ausgenommen: das 3×3-Gewicht ausgerollt (gesperrte Nachbarn zählen als die Mitte)
-        let n: number;
-        n = block[c - cw - 1] ? c : c - cw - 1; dx += vx[n] * KERNEL[0]; dy += vy[n] * KERNEL[0]; dp += pv[n] * KERNEL[0]; dh += hv[n] * KERNEL[0];
-        n = block[c - cw] ? c : c - cw; dx += vx[n] * KERNEL[1]; dy += vy[n] * KERNEL[1]; dp += pv[n] * KERNEL[1]; dh += hv[n] * KERNEL[1];
-        n = block[c - cw + 1] ? c : c - cw + 1; dx += vx[n] * KERNEL[2]; dy += vy[n] * KERNEL[2]; dp += pv[n] * KERNEL[2]; dh += hv[n] * KERNEL[2];
-        n = block[c - 1] ? c : c - 1; dx += vx[n] * KERNEL[3]; dy += vy[n] * KERNEL[3]; dp += pv[n] * KERNEL[3]; dh += hv[n] * KERNEL[3];
-        n = block[c] ? c : c; dx += vx[n] * KERNEL[4]; dy += vy[n] * KERNEL[4]; dp += pv[n] * KERNEL[4]; dh += hv[n] * KERNEL[4];
-        n = block[c + 1] ? c : c + 1; dx += vx[n] * KERNEL[5]; dy += vy[n] * KERNEL[5]; dp += pv[n] * KERNEL[5]; dh += hv[n] * KERNEL[5];
-        n = block[c + cw - 1] ? c : c + cw - 1; dx += vx[n] * KERNEL[6]; dy += vy[n] * KERNEL[6]; dp += pv[n] * KERNEL[6]; dh += hv[n] * KERNEL[6];
-        n = block[c + cw] ? c : c + cw; dx += vx[n] * KERNEL[7]; dy += vy[n] * KERNEL[7]; dp += pv[n] * KERNEL[7]; dh += hv[n] * KERNEL[7];
-        n = block[c + cw + 1] ? c : c + cw + 1; dx += vx[n] * KERNEL[8]; dy += vy[n] * KERNEL[8]; dp += pv[n] * KERNEL[8]; dh += hv[n] * KERNEL[8];
-      } else for (let j = -1; j <= 1; j++) for (let i = -1; i <= 1; i++, k++) {
-        const f = KERNEL[k];
-        const yy = y + j, xx = x + i;
-        const n = yy > 0 && yy < ch - 1 && xx > 0 && xx < cw - 1 && !block[yy * cw + xx] ? yy * cw + xx : c;
-        dx += vx[n] * f; dy += vy[n] * f; dp += pv[n] * f; dh += hv[n] * f;
-      }
-      let tx = x - dx * ADV_DIST, ty = y - dy * ADV_DIST;
-      const ii = Math.floor(tx), jj = Math.floor(ty);
-      if (!block[c] && ii >= 2 && ii < cw - 3 && jj >= 2 && jj < ch - 3) {
-        tx -= ii; ty -= jj;
-        const a = jj * cw + ii, b = a + 1, d = a + cw, e = d + 1;
-        const wa = (1 - tx) * (1 - ty), wb = tx * (1 - ty), wd = (1 - tx) * ty, we = tx * ty;
-        dx = dx * (1 - AIR_VADV) + AIR_VADV * (wa * vx[a] + wb * vx[b] + wd * vx[d] + we * vx[e]);
-        dy = dy * (1 - AIR_VADV) + AIR_VADV * (wa * vy[a] + wb * vy[b] + wd * vy[d] + we * vy[e]);
-        dh = dh * (1 - AIR_VADV) + AIR_VADV * (wa * hv[a] + wb * hv[b] + wd * hv[d] + we * hv[e]);
-        // Druck wird mit der Strömung mitgetragen: starke Wellen laufen schneller (amplitudenabhängig)
-        // (nicht über Wände hinweg: gesperrte Zellen tragen Mischwerte beider Seiten und würden Druck durch dünne Wände lecken)
-        if (!(block[a] || block[b] || block[d] || block[e])) dp = dp * (1 - AIR_VADV * 0.4) + AIR_VADV * 0.4 * (wa * pv[a] + wb * pv[b] + wd * pv[d] + we * pv[e]);
-      }
-      if (x > 1 && x < cw - 2 && y > 1 && y < ch - 2) {
-        const dwx = (Math.abs(vortArr[c + 1]) - Math.abs(vortArr[c - 1])) * 0.5;
-        const dwy = (Math.abs(vortArr[c + cw]) - Math.abs(vortArr[c - cw])) * 0.5;
-        const norm = Math.sqrt(dwx * dwx + dwy * dwy) + 0.001;
-        const wv = vortArr[c];
-        dx += (VORTICITY / 5) * airCfg.swirl * (dwy / norm) * wv;
-        dy += (VORTICITY / 5) * airCfg.swirl * (-dwx / norm) * wv;
-        dy -= Math.min(0.01, (hv[c] - AMBIENT) / 10000); // Boussinesq-Konvektion
-      }
-      if (block[c]) dh = hv[c];
-      ovx[c] = Math.max(-MAX_P, Math.min(MAX_P, dx));
-      ovy[c] = Math.max(-MAX_P, Math.min(MAX_P, dy));
-      opv[c] = Math.max(MIN_P, Math.min(MAX_P, dp < 0 ? dp * 0.9 : dp)); // Unterdruck schwächer, absolutes Vakuum = −1 bar
-      ohv[c] = dh + (AMBIENT - dh) * 0.0005;
-      }
-    }
-    this.vx = ovx; this.ovx = vx; this.vy = ovy; this.ovy = vy;
-    this.pres = opv; this.opv = pv; this.hv = ohv; this.ohv = hv;
-  }
+  spanBuf = (() => { const mk = () => ({ lo: new Int32Array(0), hi: new Int32Array(0) }); return { f: mk(), vort: mk(), vel: mk(), pres: mk(), rmin: new Int32Array(0), rmax: new Int32Array(0) }; })();
+  airScratch: Float64Array = new Float64Array(0);
 
   step() {
     this.frame++;
@@ -1838,128 +1562,6 @@ export class Sim {
     return true;
   }
 
-  react(i: number, x: number, y: number, t: number, n: number): boolean {
-    const { type, temp } = this;
-    const tn = type[n];
-    if (!tn) return false;
-    const nx = n % this.w, ny = (n / this.w) | 0;
-    const wr = WRX[t];
-    if (wr && (tn === ID.WATR || tn === ID.SLTW) && this.waterReact(i, x, y, t, n, nx, ny, wr)) return true;
-    switch (t) {
-      case ID.FIRE: {
-        const Sn = E[this.sub(n)];
-        if (tn === ID.OXYG || tn === ID.LOXY) { this.place(n, ID.FIRE, 1100); this.life[i] += 10; this.temp[i] += 100; return false; }
-        if (tn === ID.CO2 && rnd() < 0.3) { type[i] = 0; return true; }
-        if (Sn.flammable && rnd() < Math.min(1, Sn.flammable * 2.5) && !(Sn.explosive && Sn.burnTemp! > 800)) { this.ignite(n, nx, ny); return false; }
-        if ((tn === ID.WATR || tn === ID.SLTW) && rnd() < 0.5) { type[i] = 0; return true; }
-        return false;
-      }
-      case ID.WATR: case ID.SLTW:
-        if (tn === ID.LAVA) { this.setPhase(i, ID.WATR, 2, 150); this.place(n, PWDR, 600); this.ctype[n] = ID.BASL; this.addPressure(x, y, 0.3); return true; } // Lava erstarrt am Wasser zu Basaltschutt (Pulver), nicht zu einem festen Block
-        return false;
-      case ID.SALT:
-        if (tn === ID.WATR && rnd() < 0.05) { this.change(n, 'SLTW'); type[i] = 0; return true; }
-        return false;
-      case ID.ACID:
-        if (tn !== ID.ACID && tn !== ID.WALL && tn !== ID.GLAS && tn !== CLNE && tn !== PIPE && STATE[tn] !== S_GAS && rnd() < 0.08) {
-          type[n] = 0; temp[i] += 15;
-          if (rnd() < 0.3) { type[i] = 0; return true; }
-        }
-        return false;
-      case ID.PLNT:
-        if (tn === ID.CO2 && rnd() < 0.01) this.change(n, 'OXYG'); // Photosynthese
-        return false;
-      case ID.LAVA: case MELT:
-        if (E[this.sub(n)].flammable && rnd() < 0.2) this.ignite(n, nx, ny);
-        return false;
-      case ID.SODM: case ID.LITH:
-        if (t === ID.SODM && tn === ID.CHLR && rnd() < 0.2) { this.change(i, 'SALT'); type[n] = 0; temp[i] += 400; return true; }
-        return false;
-      case ID.DEUT:
-        // Kernfusion D + D → He + n bei Plasmatemperatur
-        if (tn === ID.DEUT && temp[i] > 3000 && rnd() < 0.05) {
-          this.change(i, 'HELI'); type[n] = 0; temp[i] += 3000; this.emit(x, y, NEUT, 4); this.addPressure(x, y, 40); return true;
-        }
-        return false;
-      case ID.CAUS:
-        // Neutralisation: NaOH + Säure → Salzwasser + Wärme
-        if (tn === ID.ACID && rnd() < 0.2) { this.change(i, 'SLTW'); this.change(n, 'SLTW'); temp[i] += 60; temp[n] += 60; return true; }
-        return false;
-      case ID.CMNT:
-        if ((tn === ID.WATR || tn === ID.SLTW) && rnd() < 0.02) { type[n] = 0; this.change(i, 'CNCR'); temp[i] += 15; return true; } // Hydratation
-        return false;
-      case IRNP:
-        if ((tn === ID.WATR || tn === ID.SLTW) && rnd() < 0.003) { this.change(i, 'RUST'); return true; }
-        return false;
-      case ID.BTRY:
-        if (E[tn].semiconductor !== undefined && this.temp[n] > E[tn].semiconductor && this.life[n] === 0) this.sparkAt(n, V_BAT); // Leiter speist das Netz direkt
-        return false;
-    }
-    return SYM_OF[t] && SYM_OF[tn] ? this.valenceReact(i, x, y, t, n, tn) : false;
-  }
-
-  /** Alkali-/Erdalkalimetall im Wasser: Metall → Hydroxid, ein Teil des Wassers → Wasserstoff, Reaktionswärme erhitzt das Wasser (Dampf), je nach Metall
-   *  entzündet sich der Wasserstoff (K) oder es kommt zur Explosion (Rb, Cs) */
-  waterReact(i: number, x: number, y: number, t: number, n: number, nx: number, ny: number, wr: WaterRx): boolean {
-    const { temp } = this;
-    if (Math.max(temp[i], temp[n]) < wr.minT || rnd() > wr.rate * 2.5) return false; // je Bild wird nur ein zufälliger der 8 Nachbarn geprüft
-    this.place(i, wr.alkali ? ID.CAUS : ID.OXID, 90);
-    if (!wr.alkali) this.ctype[i] = t;
-    this.moved[i] = this.frame;
-    const h2 = rnd() < 0.5;
-    if (h2) { this.place(n, ID.HYDR, temp[n] + wr.dT); this.moved[n] = this.frame; } else temp[n] += wr.dT;
-    this.hv[this.cell(x, y)] += wr.dT * 0.05;
-    this.addPressure(x, y, 0.15 + wr.blast * 0.3);
-    if (h2 && rnd() < wr.ignite) this.ignite(n, nx, ny);
-    if (wr.blast >= 1 && rnd() < wr.blast / 12) { this.blast(x, y, wr.blast * 1.5); this.place(n, ID.FIRE, 1500); }
-    return true;
-  }
-
-  /** Valenzmodell (valence.ts): zwei Elemente verbinden sich ab ihrer Zündtemperatur, die Reaktionswärme heizt das Produkt */
-  valenceReact(i: number, x: number, y: number, t: number, n: number, tn: number): boolean {
-    const r = vreact(t, tn);
-    if (!r) return false;
-    const T = (this.temp[i] + this.temp[n]) * 0.5;
-    // Kontakt mit Sauerstoff-Pixeln: Alkali-/Erdalkalimetalle laufen unter ihrer Zündtemperatur nur langsam an
-    const ar = tn === ID.OXYG ? ARX[t] : t === ID.OXYG ? ARX[tn] : undefined;
-    if (ar ? rnd() >= (T >= ar.ignitC ? 0.25 : ar.room) : T < r.tact || rnd() > 0.25 * Math.min(1, 0.1 + (T - r.tact) / 120)) return false;
-    this.place(i, r.prod, T + (ar && T < ar.ignitC ? r.dT * 0.03 : r.dT));
-    if (r.cat) this.ctype[i] = r.cat;
-    this.type[n] = 0;
-    this.moved[i] = this.frame;
-    if (STATE[r.prod] === S_GAS) this.addPressure(x, y, Math.min(2, r.dT / 600));
-    return true;
-  }
-
-  /** Valenzmodell mit Feldgasen: ein Element-Pixel reagiert mit Sauerstoff, Chlor oder Wasserstoff aus seiner Zelle */
-  fieldReact(i: number, x: number, y: number, t: number): boolean {
-    const T = this.temp[i];
-    for (let k = 0; k < FIELD_REACTIVE.length; k++) {
-      const ge = FIELD_REACTIVE[k], r = vreact(t, ge);
-      if (!r) continue;
-      // Alkali-/Erdalkalimetalle: unter der Zündtemperatur nur Anlaufen (Oxidhaut), darüber Verbrennung
-      const ar = ge === ID.OXYG ? ARX[t] : undefined;
-      if (ar ? rnd() >= (T >= ar.ignitC ? 0.12 : ar.room) : T < r.tact || rnd() > 0.12 * Math.min(1, 0.1 + (T - r.tact) / 120)) continue;
-      const sp = GAS_OF[ge];
-      if (sp < 0) continue;
-      // Gas liegt nur in freien Zellen: das eigene Pixel und die vier Nachbarn absuchen
-      let gx = -1, gy = -1;
-      for (let q = 0; q < 5 && gx < 0; q++) {
-        const qx = x + (q === 1 ? 1 : q === 2 ? -1 : 0), qy = y + (q === 3 ? 1 : q === 4 ? -1 : 0);
-        if (qx >= 0 && qy >= 0 && qx < this.w && qy < this.h && this.gf.at(sp, qx, qy) >= 0.2) { gx = qx; gy = qy; }
-      }
-      if (gx < 0) continue;
-      this.gf.take(sp, gx, gy, 0.5);
-      const dT = ar && T < ar.ignitC ? r.dT * 0.03 : r.dT; // Anlaufen unter der Zündtemperatur gibt kaum Wärme ab
-      this.place(i, r.prod, T + dT);
-      if (r.cat) this.ctype[i] = r.cat;
-      this.moved[i] = this.frame;
-      if (STATE[r.prod] === S_GAS) this.addPressure(x, y, Math.min(2, dT / 600));
-      return true;
-    }
-    return false;
-  }
-
   /** Funke mit Spannung v: Joule-Wärme I²R, schmale Leiter (wenige Nachbarn) heizen stärker */
   sparkAt(j: number, v = V_BAT) {
     const sid = this.type[j];
@@ -2016,15 +1618,6 @@ export class Sim {
       if (only && tj !== only) continue;
       if (tj && E[tj].conductor && this.life[j] === 0) this.sparkAt(j, v);
     }
-  }
-
-  /** Elektrolyse: Strom zersetzt Wasser in H₂ + O₂ (2:1), Salzwasser in H₂ + Cl₂ */
-  electrolyse(j: number, x: number, y: number, tj: number) {
-    const T = this.temp[j], h2 = GAS_OF[ID.HYDR];
-    const other = tj === ID.SLTW ? GAS_OF[ID.CHLR] : GAS_OF[ID.OXYG];
-    const sp = rnd() < 0.667 ? h2 : other;
-    if (sp >= 0) this.gf.add(x, y, sp, 0.35, T);
-    if (rnd() < 0.06) this.type[j] = 0; // Wasser wird verbraucht
   }
 
   /** Strom-Bauteile: Glühbirne, Ventilator, Laser, Peltier, Elektromagnet (Verbraucher) · Solarzelle, Thermoelement (Erzeuger) */
@@ -2165,258 +1758,6 @@ export class Sim {
     if (STATE[ct] === S_ENERGY) { if (rnd() < 0.15) this.place(j, ct); return; }
     this.place(j, ct, this.thr[i]);
     this.moved[j] = this.frame;
-  }
-
-  /** Rohr wie in TPT: ein Pixel trägt ein Teilchen (pc/pcc/pct) und reicht es je Bild an einen freien Nachbar-Rohrpixel gleichen Kanals weiter,
-   *  nie zurück zur Quelle (pnext = Herkunft, −1 = von außen aufgenommen). Offene Rohrpixel saugen angrenzende Teilchen/Gas auf;
-   *  steckt das Teilchen fest und kam aus dem Rohr, wird es in eine freie Nachbarzelle ausgegeben (danach saugt dieses Pixel eine Weile nicht). */
-  pipeStep(i: number, x: number, y: number) {
-    const { pc, pnext, pprev, type, w, h } = this;
-    const ch = pprev[i], pd = this.pdist;
-    if ((this.frame & 3) === 0) this.pipeChannelCheck(i, x, y);
-    if (this.ptr[i] > 0 && !pc[i]) this.ptr[i] = Math.max(0, this.ptr[i] - 4); // Spur des Flusses verblasst
-    if (!pd[i] && (pc[i] || this.pipeOpen(i))) this.seedNet(i);
-    if (pc[i]) {
-      if (this.moved[i] === this.frame) return;
-      if (!pd[i] || !this.pvis[i]) return; // Streifen ist noch nicht bis hierher gewachsen
-      const from = pnext[i];
-      // Fluss wie in einer echten Strömung: in der Rohrmitte schneller (bis 3 Pixel/Bild), an der Wand langsamer; bevorzugt vorwärts mit etwas Zufall,
-      // in breiten Rohren gelegentlich seitlich versetzt (Durchmischung, keine festen Linien); Sackgassen-Pixel werden nie betreten
-      let cur = i, cx = x, cy = y, prev = from, steps = 0, budget = PIPE_SPEED;
-      while (steps < budget) {
-        const dc = pd[cur], fx0 = prev >= 0 ? cx - (prev % w) : 0, fy0 = prev >= 0 ? cy - ((prev / w) | 0) : 0;
-        let inner = 0;
-        for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) {
-          const nx = cx + dx, ny = cy + dy;
-          if ((!dx && !dy) || nx < 0 || ny < 0 || nx >= w || ny >= h) continue;
-          const j = ny * w + nx; if (type[j] === PIPE && pprev[j] === ch) inner++;
-        }
-        if (steps === 0) budget = inner <= 3 || inner >= 8 ? PIPE_SPEED : inner >= 6 ? 2 : 1; // Wandreibung: Randpixel in breiten Rohren langsamer
-        const lateral = inner >= 4 && rnd() < 0.1; // breites Rohr: gelegentlicher Seitenversatz
-        let cand = -1, bs = -9, fwd = -1, fs = -9;
-        for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) {
-          const nx = cx + dx, ny = cy + dy;
-          if ((!dx && !dy) || nx < 0 || ny < 0 || nx >= w || ny >= h) continue;
-          const j = ny * w + nx, dj = pd[j];
-          if (dj < dc || j === prev || type[j] !== PIPE || pprev[j] !== ch || pc[j] || this.moved[j] === this.frame || !this.pvis[j]) continue;
-          if (!this.pipeLeadsOn(j, ch)) continue;
-          let cj = 0; // Mittigkeit: Nachbarn im Rohr
-          for (let ey = -1; ey <= 1; ey++) for (let ex = -1; ex <= 1; ex++) { const kx = nx + ex, ky = ny + ey; if ((ex || ey) && kx >= 0 && ky >= 0 && kx < w && ky < h) { const k = ky * w + kx; if (type[k] === PIPE && pprev[k] === ch) cj++; } }
-          if (dj === dc) { const sc = cj * 0.12 + rnd(); if (sc > bs) { bs = sc; cand = j; } continue; } // seitlich (gleicher Abstand)
-          const dot = dx * fx0 + dy * fy0, sc = (dj - dc) / (dx && dy ? 1.414 : 1) + dot * 0.5 + cj * 0.1 + rnd() * 0.45;
-          if (sc > fs) { fs = sc; fwd = j; }
-        }
-        if (!lateral || cand < 0) cand = fwd;
-        if (cand < 0) break;
-        pc[cand] = pc[cur]; this.pcc[cand] = this.pcc[cur]; this.pct[cand] = this.pct[cur]; pnext[cand] = cur; this.moved[cand] = this.frame; pc[cur] = 0; this.ptr[cand] = 255; this.ptr[cur] = 255;
-        prev = cur; cur = cand; cx = cur % w; cy = (cur / w) | 0; steps++;
-      }
-      if (steps > 0) return;
-      const fx = from >= 0 ? x - (from % w) : 0, fy = from >= 0 ? y - ((from / w) | 0) : 0;
-      let hasNext = false; // nur am wirklichen Ende (kein Nachbar mit größerem Abstand, auch nicht unsichtbar) wird ausgegeben
-      for (let dy = -1; dy <= 1 && !hasNext; dy++) for (let dx = -1; dx <= 1; dx++) {
-        const nx = x + dx, ny = y + dy; if ((!dx && !dy) || nx < 0 || ny < 0 || nx >= w || ny >= h) continue;
-        const j = ny * w + nx; if (type[j] === PIPE && pprev[j] === ch && pd[j] > pd[i]) { hasNext = true; break; }
-      }
-      if (from >= 0 && !hasNext) { // kam aus dem Rohr, kein Weg weiter → am offenen Ende ausgeben
-        let ej = -1, bd = -9, bn = 0; // Ausgabe bevorzugt in Flussrichtung (Strahl statt Streuung)
-        for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) {
-          const nx = x + dx, ny = y + dy;
-          if ((!dx && !dy) || nx < 0 || ny < 0 || nx >= w || ny >= h) continue;
-          const j = ny * w + nx;
-          if (type[j] || (this.ew[j] && !this.ewOpen[j])) continue;
-          const dot = dx * fx + dy * fy;
-          if (dot > bd) { bd = dot; bn = 1; ej = j; } else if (dot === bd && rnd() * ++bn < 1) ej = j;
-        }
-        if (ej >= 0) {
-          this.place(ej, pc[i], this.pct[i]); this.ctype[ej] = this.pcc[i]; this.moved[ej] = this.frame; pc[i] = 0; this.ptr[i] = 255;
-          this.life[i] = 255; // Ausgabeende: saugt vorerst nicht
-          return;
-        }
-      }
-      return;
-    }
-    if (this.life[i] > 0) { this.life[i]--; return; }
-    if (this.moved[i] === this.frame) return;
-    if (!pd[i]) return;
-    if (!this.pvis[i] || pd[i] > 1) return; // nur der Anfang des Streifens saugt, alle anderen offenen Enden geben nur aus
-    let open = -1;
-    for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) {
-      const nx = x + dx, ny = y + dy;
-      if ((!dx && !dy) || nx < 0 || ny < 0 || nx >= w || ny >= h) continue;
-      const j = ny * w + nx, tj = type[j], st = STATE[tj];
-      if (!tj) { if (open < 0 && !(this.ew[j] && !this.ewOpen[j])) open = j; continue; }
-      if ((st !== S_POWDER && st !== S_LIQUID && st !== S_GAS) || this.moved[j] === this.frame) continue;
-      pc[i] = tj; this.pcc[i] = this.ctype[j]; this.pct[i] = this.temp[j]; pnext[i] = -1; type[j] = 0; this.moved[i] = this.frame; this.ptr[i] = 255;
-      return;
-    }
-    if (open < 0) return;
-    // Sog: ein Teilchen in 2–3 Zellen Abstand wird je Bild eine Zelle zum offenen Rohrende gezogen (sichtbares Einsaugen); direkt angrenzende werden oben aufgenommen
-    {
-      let pj = -1, pk = -1, np = 0;
-      for (let d = 2; d <= 3 && pj < 0; d++) {
-        for (let dy = -d; dy <= d; dy++) for (let dx = -d; dx <= d; dx++) {
-          if (Math.max(Math.abs(dx), Math.abs(dy)) !== d) continue;
-          const nx = x + dx, ny = y + dy;
-          if (nx < 0 || ny < 0 || nx >= w || ny >= h) continue;
-          const j = ny * w + nx, tj = type[j], st = STATE[tj];
-          if (!tj || (st !== S_POWDER && st !== S_LIQUID) || this.moved[j] === this.frame) continue;
-          const kx = nx - Math.sign(dx), ky = ny - Math.sign(dy), k = ky * w + kx;
-          if (type[k] || (this.ew[k] && !this.ewOpen[k])) continue;
-          if (++np && rnd() * np < 1) { pj = j; pk = k; }
-        }
-      }
-      if (pj >= 0) { this.swap(pj, pk); this.moved[pk] = this.frame; }
-    }
-    // offenes Pixel zieht die Luft zu sich und saugt Gas aus dem Konzentrationsfeld an
-    const c = this.cell(x, y); this.pres[c] = Math.max(this.pres[c] - 0.01, -MAX_P);
-    if (!this.gf.active) return;
-    const ox = open % w, oy = (open / w) | 0;
-    let best = -1, bv = 0.12;
-    for (let k = 0; k < GAS_SPECIES.length; k++) { const v = this.gf.at(k, ox, oy); if (v > bv) { bv = v; best = k; } }
-    if (best >= 0 && this.gf.take(best, ox, oy, 1) > 0.05) { pc[i] = GAS_SPECIES[best].eid; this.pcc[i] = 0; this.pct[i] = this.temp[i]; pnext[i] = -1; this.moved[i] = this.frame; }
-  }
-
-  /** Richtung wie in TPT: vom Einlass (Seed + offene Rohrpixel in 2 Zellen Umkreis = Abstand 1) breitet sich der Abstand durch das ganze Rohr aus;
-   *  Teilchen wandern nur zu Nachbarn mit größerem Abstand. */
-  floodDir(seed: number, ch: number) {
-    const { pdist: pd, type, w, h } = this, q = this.pdQ; q.length = 0;
-    const sx = seed % w, sy = (seed / w) | 0;
-    if (type[seed] !== PIPE) return;
-    for (let dy = -2; dy <= 2; dy++) for (let dx = -2; dx <= 2; dx++) {
-      const nx = sx + dx, ny = sy + dy; if (nx < 0 || ny < 0 || nx >= w || ny >= h) continue;
-      const j = ny * w + nx;
-      if (type[j] === PIPE && this.pprev[j] === ch && (j === seed || this.pipeOpen(j))) { pd[j] = 1; this.pvis[j] = 1; q.push(j); }
-    }
-    for (let k = 0; k < q.length; k++) {
-      const c = q[k], cx = c % w, cy = (c / w) | 0, d = pd[c] + 1;
-      for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) {
-        const nx = cx + dx, ny = cy + dy; if ((!dx && !dy) || nx < 0 || ny < 0 || nx >= w || ny >= h) continue;
-        const j = ny * w + nx;
-        if (type[j] === PIPE && this.pprev[j] === ch && (!pd[j])) { pd[j] = Math.min(d, 65535); q.push(j); }
-      }
-    }
-    this.pgrow.push({ q: q.slice(), idx: 0, ring: 0 });
-  }
-
-  /** Rohrpixel verschwindet: die festgelegte Richtung bleibt überall erhalten; nur wenn es der Einlass war, rückt der Einlass ein Pixel weiter */
-  pipeRemoved(i: number) {
-    const { pdist: pd, type, w, h } = this;
-    if (pd[i] > 1) { pd[i] = 0; this.pvis[i] = 0; return; }
-    const x = i % w, y = (i / w) | 0;
-    for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) {
-      const nx = x + dx, ny = y + dy; if ((!dx && !dy) || nx < 0 || ny < 0 || nx >= w || ny >= h) continue;
-      const j = ny * w + nx;
-      if (type[j] === PIPE && pd[j] === 2) pd[j] = 1;
-    }
-    pd[i] = 0; this.pvis[i] = 0;
-  }
-
-  /** Neu gemalte Rohrpixel setzen den bestehenden Streifen fort: von den bereits gerichteten Nachbarn aus Abstand +1, nach aufsteigendem Abstand ausgebreitet */
-  extendDir(fresh: number[]) {
-    const { pdist: pd, type, w, h } = this, isNew = new Set(fresh), buckets = new Map<number, number[]>();
-    const push = (j: number, d: number) => { let l = buckets.get(d); if (!l) buckets.set(d, l = []); l.push(j); };
-    for (const i of fresh) {
-      const x = i % w, y = (i / w) | 0; let m = 65535;
-      for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) {
-        const nx = x + dx, ny = y + dy; if ((!dx && !dy) || nx < 0 || ny < 0 || nx >= w || ny >= h) continue;
-        const j = ny * w + nx;
-        if (type[j] === PIPE && !isNew.has(j) && pd[j] && this.pprev[j] === this.pprev[i] && pd[j] < m) m = pd[j];
-      }
-      if (m < 65535) push(i, m + 1);
-    }
-    if (!buckets.size) return;
-    const q: number[] = []; let d0 = Math.min(...buckets.keys());
-    for (let d = d0; buckets.size; d++) {
-      const l = buckets.get(d); if (!l) continue; buckets.delete(d);
-      for (const i of l) {
-        if (pd[i] || type[i] !== PIPE) continue;
-        pd[i] = Math.min(d, 65535); q.push(i);
-        const x = i % w, y = (i / w) | 0;
-        for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) {
-          const nx = x + dx, ny = y + dy; if ((!dx && !dy) || nx < 0 || ny < 0 || nx >= w || ny >= h) continue;
-          const j = ny * w + nx;
-          if (isNew.has(j) && !pd[j] && this.pprev[j] === this.pprev[i]) push(j, d + 1);
-        }
-      }
-    }
-    if (q.length) this.pgrow.push({ q, idx: 0, ring: d0 - 1 });
-  }
-
-  /** Streifen wachsen wie in TPT: der Anfang liegt am ältesten gemalten offenen Rohrende des Netzes, von dort wächst je Bild 2 Pixel weiter */
-  seedNet(i: number) {
-    const { type, w, h, pstamp, pprev } = this, ch = pprev[i], seen = new Set<number>([i]), st = [i];
-    let best = -1, bs = 1e18;
-    while (st.length) {
-      const c = st.pop()!, cx = c % w, cy = (c / w) | 0;
-      if (this.pdist[c]) return; // Netz hat schon eine Richtung → kein neuer Einlass
-      if (this.pipeOpen(c) && pstamp[c] < bs) { bs = pstamp[c]; best = c; }
-      for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) {
-        const nx = cx + dx, ny = cy + dy; if ((!dx && !dy) || nx < 0 || ny < 0 || nx >= w || ny >= h) continue;
-        const j = ny * w + nx;
-        if (type[j] === PIPE && pprev[j] === ch && !seen.has(j)) { seen.add(j); st.push(j); }
-      }
-    }
-    if (best >= 0) this.floodDir(best, ch);
-  }
-  growStripes() {
-    const g = this.pgrow; if (!g.length) return;
-    for (let k = g.length - 1; k >= 0; k--) {
-      const j = g[k];
-      j.ring += 2; // Streifen wachsen 2 Pixel je Bild
-      while (j.idx < j.q.length && this.pdist[j.q[j.idx]] <= j.ring) { if (this.type[j.q[j.idx]] === PIPE) this.pvis[j.q[j.idx]] = 1; j.idx++; }
-      if (j.idx >= j.q.length) g.splice(k, 1);
-    }
-  }
-
-  /** Führt das Rohrpixel weiter? (ein Nachbar mit größerem Abstand oder offenes Ende) */
-  pipeLeadsOn(j: number, ch: number): boolean {
-    const { pdist: pd, type, w, h } = this, x = j % w, y = (j / w) | 0, d = pd[j];
-    for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) {
-      const nx = x + dx, ny = y + dy; if ((!dx && !dy) || nx < 0 || ny < 0 || nx >= w || ny >= h) continue;
-      const k = ny * w + nx;
-      if (type[k] === PIPE && this.pprev[k] === ch && pd[k] > d) return true;
-    }
-    return this.pipeOpen(j);
-  }
-
-  /** Hat das Rohrpixel eine freie Nachbarzelle (offenes Ende)? */
-  pipeOpen(i: number) {
-    const x = i % this.w, y = (i / this.w) | 0;
-    for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) {
-      const nx = x + dx, ny = y + dy;
-      if ((!dx && !dy) || nx < 0 || ny < 0 || nx >= this.w || ny >= this.h) continue;
-      const j = ny * this.w + nx;
-      if (!this.type[j] && !(this.ew[j] && !this.ewOpen[j])) return true;
-    }
-    return false;
-  }
-
-  /** Kanäle wie in TPT: ein bestromtes PSCN (rot), INST (grün) oder NSCN (blau) am Rohr färbt das ganze zusammenhängende Rohr ein */
-  pipeChannelCheck(i: number, x: number, y: number) {
-    for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) {
-      const nx = x + dx, ny = y + dy;
-      if ((!dx && !dy) || nx < 0 || ny < 0 || nx >= this.w || ny >= this.h) continue;
-      const j = ny * this.w + nx, t = this.type[j];
-      if ((t === PSCN || t === INST || t === NSCN) && this.pwr[j] > 0) {
-        const ch = t === PSCN ? 1 : t === INST ? 2 : 3;
-        if (this.pprev[i] !== ch) this.floodPipe(i, ch);
-        return;
-      }
-    }
-  }
-  floodPipe(i: number, ch: number) {
-    const stack = [i], w = this.w;
-    this.pprev[i] = ch;
-    while (stack.length) {
-      const q = stack.pop()!, qx = q % w, qy = (q / w) | 0;
-      for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) {
-        const nx = qx + dx, ny = qy + dy;
-        if ((!dx && !dy) || nx < 0 || ny < 0 || nx >= w || ny >= this.h) continue;
-        const j = ny * w + nx;
-        if (this.type[j] === PIPE && this.pprev[j] !== ch) { this.pprev[j] = ch; stack.push(j); }
-      }
-    }
   }
 
   /** Regeltabelle: gibt die Nummer einer Regel zurück (gleiche Regeln teilen sich einen Eintrag) */
@@ -2623,45 +1964,6 @@ export class Sim {
     this.ewList.length = alive;
   }
 
-  /** (früher: neuer Strich = neues Rohr; im TPT-System nicht mehr nötig) */
-  resetPipe() { /* nichts */ }
-
-  /** Rohrhülle: um jedes gemalte Rohrpixel wächst Ziegel in die freien Nachbarzellen – das Rohr ist geschlossen, bis man Hülle/Rohr wegnimmt (dort entsteht der Durchgang) */
-  growShell(i: number) {
-    const x = i % this.w, y = (i / this.w) | 0;
-    for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) {
-      const nx = x + dx, ny = y + dy;
-      if ((!dx && !dy) || nx < 0 || ny < 0 || nx >= this.w || ny >= this.h) continue;
-      const j = ny * this.w + nx;
-      if (this.type[j] || (this.ew[j] && !this.ewOpen[j])) continue;
-      this.place(j, ID.BRCK); this.ctype[j] = SHELL;
-    }
-  }
-
-  /** Rohr malen: Pinselscheibe aus Rohrpixeln (ersetzt Hülle-Ziegel), danach wächst die Hülle um alle neuen Pixel; Nachbarn übernehmen den Kanal */
-  paintPipe(cx: number, cy: number, r: number) {
-    r = Math.min(r, 31);
-    const placed: number[] = [];
-    for (let dy = -r; dy <= r; dy++) for (let dx = -r; dx <= r; dx++) {
-      if (dx * dx + dy * dy > r * r + r) continue;
-      const x = cx + dx, y = cy + dy;
-      if (x < 0 || y < 0 || x >= this.w || y >= this.h) continue;
-      const i = y * this.w + x, cur = this.type[i];
-      if (cur && !(cur === ID.BRCK && this.ctype[i] === SHELL)) continue;
-      this.place(i, PIPE); placed.push(i); this.pstamp[i] = ++this.pstampN;
-      let ch = 0;
-      for (let ey = -1; ey <= 1 && !ch; ey++) for (let ex = -1; ex <= 1; ex++) {
-        const nx = x + ex, ny = y + ey;
-        if (nx < 0 || ny < 0 || nx >= this.w || ny >= this.h) continue;
-        const j = ny * this.w + nx;
-        if (j !== i && this.type[j] === PIPE && this.pprev[j]) { ch = this.pprev[j]; break; }
-      }
-      this.pprev[i] = ch;
-    }
-    this.extendDir(placed);
-    for (const i of placed) this.growShell(i);
-  }
-
   move(i: number, x: number, y: number, st: number, t: number) {
     if (st === S_POWDER) {
       if (this.tryMove(i, x, y, 0, 1) >= 0) return;
@@ -2804,303 +2106,6 @@ export class Sim {
     }
   }
 
-  color(i: number, t: number): [number, number, number] {
-    if (t === FRZN || t === MELT || t === VAPR || t === PWDR || t === DSTG) {
-      const c = variant(this.ctype[i], this.shade[i]);
-      if (t === PWDR) return [c[0] * 0.85 + 15, c[1] * 0.85 + 15, c[2] * 0.85 + 15];
-      if (t === FRZN) return [c[0] * 0.6 + 100, c[1] * 0.6 + 100, c[2] * 0.6 + 110];
-      return [c[0], c[1], c[2]];
-    }
-    return variant(t, this.shade[i]);
-  }
-
-  /** Weicher Gas-Look wie in TPT: Gase zeichnen in einen niedrig aufgelösten Leuchtpuffer, der geblurrt wird und abklingt */
-  updateGlow() {
-    const { gw, gh, glow, glowTmp, type, w, h, life } = this;
-    for (let gy = 0; gy < gh; gy++) for (let gx = 0; gx < gw; gx++) {
-      let r = 0, g = 0, b = 0, k = 0;
-      for (let j = -1; j <= 1; j++) for (let i = -1; i <= 1; i++, k++) {
-        const xx = Math.min(gw - 1, Math.max(0, gx + i)), yy = Math.min(gh - 1, Math.max(0, gy + j));
-        const o = (yy * gw + xx) * 3, f = KERNEL[k];
-        r += glow[o] * f; g += glow[o + 1] * f; b += glow[o + 2] * f;
-      }
-      const o = (gy * gw + gx) * 3;
-      glowTmp[o] = r * GLOW_DECAY; glowTmp[o + 1] = g * GLOW_DECAY; glowTmp[o + 2] = b * GLOW_DECAY;
-    }
-    for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
-      const i = y * w + x, t = type[i];
-      if (false) { const c = E[t].color; glowTmp[(((y / GLOW) | 0) * gw + ((x / GLOW) | 0)) * 3] += c[0] * 0.15; glowTmp[(((y / GLOW) | 0) * gw + ((x / GLOW) | 0)) * 3 + 1] += c[1] * 0.15; glowTmp[(((y / GLOW) | 0) * gw + ((x / GLOW) | 0)) * 3 + 2] += c[2] * 0.15; continue; }
-      if (t === ID.NEON) { const o = (((y / GLOW) | 0) * gw + ((x / GLOW) | 0)) * 3, f = (life[i] > 0 ? 1 : 0.18) * GLOW_GAIN; glowTmp[o] += 60 * f; glowTmp[o + 1] += 12 * f; glowTmp[o + 2] += 8 * f; continue; }
-      // Glühende Schmelzen (Lava) strahlen leicht
-      if ((t === ID.LAVA || t === MELT) && this.temp[i] > 900) {
-        const o = (((y / GLOW) | 0) * gw + ((x / GLOW) | 0)) * 3, bb = blackbody(this.temp[i]), f = Math.min(1, (this.temp[i] - 900) / 1200) * 0.05 * GLOW_GAIN;
-        glowTmp[o] += bb[0] * f; glowTmp[o + 1] += bb[1] * f; glowTmp[o + 2] += bb[2] * f; continue;
-      }
-      // Leuchten nur durch Flammen (und Neon) – andere Gase bleiben matt
-      if (t !== ID.FIRE) continue;
-      const o = (((y / GLOW) | 0) * gw + ((x / GLOW) | 0)) * 3;
-      {
-        const bb = blackbody(this.temp[i]), f = Math.max(0, Math.min(1, (this.temp[i] - 500) / 1500)) * 0.3 * GLOW_GAIN;
-        glowTmp[o] += bb[0] * f; glowTmp[o + 1] += bb[1] * f; glowTmp[o + 2] += bb[2] * f;
-      }
-    }
-    for (let k = 0; k < this.en; k++) {
-      const c = E[this.et[k]].color, o = ((((this.ey[k] / GLOW) | 0) * gw) + ((this.ex[k] / GLOW) | 0)) * 3;
-      if (o >= 0 && o < glowTmp.length) { const gf = 0.15 * GLOW_GAIN; glowTmp[o] += c[0] * gf; glowTmp[o + 1] += c[1] * gf; glowTmp[o + 2] += c[2] * gf; }
-    }
-    // zweiter Weichzeichner-Durchgang
-    for (let gy = 0; gy < gh; gy++) for (let gx = 0; gx < gw; gx++) {
-      let r = 0, g = 0, b = 0, k = 0;
-      for (let j = -1; j <= 1; j++) for (let i = -1; i <= 1; i++, k++) {
-        const xx = Math.min(gw - 1, Math.max(0, gx + i)), yy = Math.min(gh - 1, Math.max(0, gy + j));
-        const o = (yy * gw + xx) * 3, f = KERNEL[k];
-        r += glowTmp[o] * f; g += glowTmp[o + 1] * f; b += glowTmp[o + 2] * f;
-      }
-      const o = (gy * gw + gx) * 3;
-      glow[o] = r; glow[o + 1] = g; glow[o + 2] = b;
-    }
-  }
-
-  /** Je Puffer-Zelle vermerken, ob in ihrer 3×3-Umgebung überhaupt Glow bzw. Gasschleier liegt – nur dort wird pro Pixel abgetastet */
-  private updateRenderFlags() {
-    const { gw, gh, glow, gas } = this, nc = gw * gh;
-    if (this.glowD.length !== nc) { this.glowD = new Uint8Array(nc); this.gasD = new Uint8Array(nc); }
-    const gl = new Uint8Array(nc), ga = new Uint8Array(nc);
-    for (let c = 0; c < nc; c++) { gl[c] = glow[c * 3] + glow[c * 3 + 1] + glow[c * 3 + 2] > 0.3 ? 1 : 0; ga[c] = gas[c * 4 + 3] > 0.004 ? 1 : 0; }
-    const { glowD, gasD } = this;
-    for (let y = 0; y < gh; y++) for (let x = 0; x < gw; x++) {
-      let a = 0, b = 0;
-      for (let j = Math.max(0, y - 1); j <= Math.min(gh - 1, y + 1); j++) for (let i = Math.max(0, x - 1); i <= Math.min(gw - 1, x + 1); i++) { a |= gl[j * gw + i]; b |= ga[j * gw + i]; }
-      glowD[y * gw + x] = a; gasD[y * gw + x] = b;
-    }
-  }
-
-  /** Gase physikalisch als Teilchen, grafisch als geglättete Konzentration (zwei Weichzeichner-Durchgänge) */
-  updateGas() {
-    const { gw, gh, gas, gasTmp, type, w, h } = this;
-    gasTmp.fill(0);
-    for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
-      const i = y * w + x, t = type[i];
-      if (!t || t === ID.FIRE || STATE[t] !== S_GAS) continue;
-      const c = this.color(i, t), o = (((y / GLOW) | 0) * gw + ((x / GLOW) | 0)) * 4;
-      gasTmp[o] += c[0]; gasTmp[o + 1] += c[1]; gasTmp[o + 2] += c[2]; gasTmp[o + 3] += 1;
-    }
-    for (let pass = 0; pass < 2; pass++) {
-      const src = pass ? gas : gasTmp, dst = pass ? gasTmp : gas;
-      for (let gy = 0; gy < gh; gy++) for (let gx = 0; gx < gw; gx++) {
-        let r = 0, g = 0, b = 0, a = 0, k = 0;
-        for (let j = -1; j <= 1; j++) for (let i = -1; i <= 1; i++, k++) {
-          const xx = gx + i, yy = gy + j;
-          if (xx < 0 || yy < 0 || xx >= gw || yy >= gh) continue;
-          const o = (yy * gw + xx) * 4, f = KERNEL[k];
-          r += src[o] * f; g += src[o + 1] * f; b += src[o + 2] * f; a += src[o + 3] * f;
-        }
-        const o = (gy * gw + gx) * 4;
-        dst[o] = r; dst[o + 1] = g; dst[o + 2] = b; dst[o + 3] = a;
-      }
-    }
-    // Ergebnis liegt in gasTmp → tauschen
-    this.gas = gasTmp; this.gasTmp = gas;
-  }
-
-  gasAt(x: number, y: number, out: number[]) {
-    const { gw, gh, gas } = this;
-    const fx = Math.min(gw - 1.001, Math.max(0, (x + 0.5) / GLOW - 0.5)), fy = Math.min(gh - 1.001, Math.max(0, (y + 0.5) / GLOW - 0.5));
-    const ix = fx | 0, iy = fy | 0, tx = fx - ix, ty = fy - iy;
-    const a = (iy * gw + ix) * 4, b = ix + 1 < gw ? a + 4 : a, d = iy + 1 < gh ? a + gw * 4 : a, e = d + (b - a);
-    for (let c = 0; c < 4; c++) out[c] = (gas[a + c] * (1 - tx) + gas[b + c] * tx) * (1 - ty) + (gas[d + c] * (1 - tx) + gas[e + c] * tx) * ty;
-  }
-
-  /** Glow bilinear abtasten */
-  glowAt(x: number, y: number, out: number[]) {
-    const { gw, gh, glow } = this;
-    const fx = Math.min(gw - 1.001, Math.max(0, (x + 0.5) / GLOW - 0.5)), fy = Math.min(gh - 1.001, Math.max(0, (y + 0.5) / GLOW - 0.5));
-    const ix = fx | 0, iy = fy | 0, tx = fx - ix, ty = fy - iy;
-    const a = (iy * gw + ix) * 3, b = ix + 1 < gw ? a + 3 : a, d = iy + 1 < gh ? a + gw * 3 : a, e = d + (b - a);
-    for (let c = 0; c < 3; c++) out[c] = (glow[a + c] * (1 - tx) + glow[b + c] * tx) * (1 - ty) + (glow[d + c] * (1 - tx) + glow[e + c] * tx) * ty;
-  }
-
-  /** Schneller Pfad mit Zusätzen: Grundfarbe `base` (gepackt) plus Strom/Logik-Tönung, Risse, Nässe, Glut – gleiche Formeln wie der allgemeine Pfad, ohne Arrays und Gleitkomma-Umwege je Pixel */
-  private modPx(i: number, t: number, x: number, y: number, base: number): number {
-    let r = base & 255, g = (base >> 8) & 255, b = (base >> 16) & 255;
-    const lf = this.life[i] > 0;
-    if (t === SPRK) { r = r * 0.3 + 178.5; g = g * 0.3 + 157.5; b = b * 0.3 + 98; }
-    else if (t === ID.NEON && lf) { r = 255; g = 80; b = 60; }
-    else if (this.pwr[i] && CONDT[t]) { r = r * 0.3 + 178.5; g = g * 0.3 + 157.5; b = b * 0.3 + 98; }
-    else if (t === ID.SWCH) { if (this.ctype[i] === 1) { r = 150; g = 230; b = 90; } }
-    else if (t === ID.CLNE) { const c = this.ctype[i]; if (c) { const cc = E[c].color; r = r * 0.75 + cc[0] * 0.25; g = g * 0.75 + cc[1] * 0.25; b = b * 0.75 + cc[2] * 0.25; } }
-    else if (SENST[t] && lf) { r += 50; g += 50; b += 30; }
-    else if (LOGIC[t] && lf) { r = r * 0.35 + 165.75; g = g * 0.35 + 165.75; b = b * 0.35 + 143; }
-    else if (t === ID.LAMP && lf) { r = 255; g = 240; b = 200; }
-    else if (POWERED[t] && lf) { r += 45; g += 45; b += 45; }
-    const st = STATE[t], d = this.dmg[i];
-    if (d && st === S_SOLID) { let k = 1 - 0.0022 * Math.max(0, d - 40); if (d >= 128 && ((x * 5 + y * 3) & 7) < 2) k *= 0.45; r *= k; g *= k; b *= k; }
-    if (this.wet[i] && st === S_POWDER) { const k = 1 - 0.42 * (this.wet[i] / 255); r *= k; g *= k; b *= k; }
-    const tt = this.temp[i];
-    if (tt > 450) {
-      const f = Math.min(1, (tt - 450) / 1100);
-      r += (255 - r) * f; g += (110 + f * 80 - g) * f; b += (30 - b) * f;
-      if (tt > 1550) { const g2 = Math.min(1, (tt - 1550) / 600); g += (250 - g) * g2; b += (235 - b) * g2; }
-    }
-    const q = (v: number) => (v < 0 ? 0 : v > 255 ? 255 : (v + 0.5) | 0);
-    return (0xff000000 | (q(b) << 16) | (q(g) << 8) | q(r)) >>> 0;
-  }
-
-  /** Rohrpixel (kalt, ohne Risse): Kanalfarbe, Flussstreifen, Inhalt – ohne die allgemeine Farbrechnung */
-  private pipePx(i: number): number {
-    const k = this.pprev[i], sh = this.shade[i];
-    let cr = 60 + (k === 1 ? 110 : 0), cg = 62 + (k === 2 ? 110 : 0), cb = 66 + (k === 3 ? 110 : 0);
-    if (k) { cr *= k === 1 ? 1 : 0.55; cg *= k === 2 ? 1 : 0.55; cb *= k === 3 ? 1 : 0.55; }
-    if (!k && this.pvis[i]) { const sc = STRIPE[this.pdist[i] % 3]; cr = sc[0]; cg = sc[1]; cb = sc[2]; }
-    const pt = this.pc[i];
-    if (pt) {
-      const g2 = pt === FRZN || pt === MELT || pt === VAPR || pt === PWDR || pt === DSTG, sid = g2 ? this.pcc[i] : pt;
-      const v = VTAB[sid * 256 + sh] || vfill(sid, sh);
-      cr = (v & 255) * 0.92 + 12; cg = ((v >> 8) & 255) * 0.92 + 12; cb = ((v >> 16) & 255) * 0.92 + 12;
-    } else { const tr = this.ptr[i] / 255; if (tr > 0) { cr += tr * 55; cg += tr * 55; cb += tr * 60; } }
-    const q = (v: number) => (v < 0 ? 0 : v > 255 ? 255 : (v + 0.5) | 0);
-    return (0xff000000 | (q(cb) << 16) | (q(cg) << 8) | q(cr)) >>> 0;
-  }
-
-  render(data: Uint8ClampedArray, view: View) {
-    const { type, temp, shade, life, w } = this;
-    const n = type.length;
-    if (view === 'normal' && (this.renderN++ & 1) === 0) { this.updateGlow(); this.updateGas(); this.updateRenderFlags(); }
-    const gc = [0, 0, 0], gs = [0, 0, 0, 0], fs = [0, 0, 0, 0];
-    const PL = Math.log1p(MAX_P);
-    if (!this.out32 || this.out32Buf !== data.buffer || this.out32.length !== n) { this.out32 = new Uint32Array(data.buffer, data.byteOffset, n); this.out32Buf = data.buffer; }
-    if (this.ldep.length !== n) this.ldep = new Uint8Array(n);
-    const ldep = this.ldep;
-    const out32 = this.out32, ew = this.ew, wet = this.wet, glowD = this.glowD, gasD = this.gasD, gwid = this.gw, normal = view === 'normal', gfOn = this.gf.active;
-    const q8 = (v: number) => (v < 0 ? 0 : v > 255 ? 255 : (v + 0.5) | 0);
-    for (let y = 0, i = 0; y < this.h; y++) for (let x = 0; x < w; x++, i++) {
-      const t = type[i];
-      // Flüssigkeitstiefe = Zahl zusammenhängender Flüssigkeitspixel darüber (eine Rechnung je Pixel, Zeile für Zeile von oben)
-      let ld = 0;
-      if (STATE[t] === S_LIQUID) {
-        // über der Flüssigkeit: Flüssigkeit → Tiefe zählt weiter · Block/Pulver (abgedeckt) → sofort dunkel wie in der Tiefe · Luft/Gas → freie Oberfläche (hell)
-        const ua = i >= w ? STATE[type[i - w]] : S_NONE;
-        ld = ua === S_LIQUID ? ldep[i - w] + 1 : ua === S_SOLID || ua === S_POWDER ? LCOVER : 0;
-        ldep[i] = ld > 255 ? 255 : ld;
-      }
-      if (normal && !ew[i]) {
-        // Schnellpfade: leere Pixel und schlichte Feststoffe/Pulver/Flüssigkeiten ohne Rechnen in Gleitkomma-Arrays
-        const gci = ((y / GLOW) | 0) * gwid + ((x / GLOW) | 0);
-        if (!t) {
-          let r = 13, g = 14, b = 18;
-          if (gasD[gci]) { this.gasAt(x, y, gs); if (gs[3] > 0.01) { const a = Math.min(0.85, (gs[3] / (GLOW * GLOW)) * 1.4); r += (gs[0] / gs[3] - r) * a; g += (gs[1] / gs[3] - g) * a; b += (gs[2] / gs[3] - b) * a; } }
-          if (gfOn) { this.gf.shadeAt(x, y, fs, this.frame); if (fs[3] > 0.004) { r += (fs[0] - r) * fs[3]; g += (fs[1] - g) * fs[3]; b += (fs[2] - b) * fs[3]; } }
-          if (glowD[gci]) { this.glowAt(x, y, gc); r += gc[0]; g += gc[1]; b += gc[2]; }
-          out32[i] = 0xff000000 | (q8(b) << 16) | (q8(g) << 8) | q8(r);
-          continue;
-        }
-        const tt = temp[i];
-        let p = 0;
-        if (FASTCOL[t]) {
-          // Feststoff/Pulver/Flüssigkeit: Grundfarbe aus der Tabelle; Zusätze (Glut, Risse, Strom, Logik, nass) wirken auf die gepackte Farbe
-          const base = STATE[t] === S_LIQUID ? (LTAB[t * LD + (ld < LD ? ld : LD - 1)] || lfill(t, ld < LD ? ld : LD - 1)) : (VTAB[t * 256 + shade[i]] || vfill(t, shade[i]));
-          p = tt <= 450 && !this.dmg[i] && !this.pwr[i] && !ALWAYSMOD[t] && !(LIFECOL[t] && life[i] > 0) && !(wet[i] && STATE[t] === S_POWDER) ? base : this.modPx(i, t, x, y, base);
-        } else if (t === ID.LAVA || t === MELT) {
-          // Lava/Schmelze: Farbe nur von Temperatur und Schattierung abhängig → Tabelle (2 °C × 32 Schattierungsstufen)
-          const ti = tt < 0 ? 0 : tt > 4094 ? 2047 : (tt * 0.5) | 0, sb = shade[i] >> 3;
-          p = LAVAT[ti * 32 + sb] || lavafill(ti, sb);
-        } else if (t === ID.PIPE && tt <= 450 && !this.dmg[i]) p = this.pipePx(i);
-        if (p) {
-          if (!glowD[gci]) { out32[i] = p; continue; }
-          this.glowAt(x, y, gc);
-          out32[i] = 0xff000000 | (q8(((p >> 16) & 255) + gc[2]) << 16) | (q8(((p >> 8) & 255) + gc[1]) << 8) | q8((p & 255) + gc[0]);
-          continue;
-        }
-      }
-      let r = 13, g = 14, b = 18;
-      const softGas = view === 'normal' && t && t !== ID.FIRE && STATE[t] === S_GAS;
-      if (view === 'heat') {
-        if (t) [r, g, b] = heatColor(temp[i]);
-        else { const hc = heatColor(this.hv[this.cell(x, y)]); r = hc[0] * 0.35; g = hc[1] * 0.35; b = hc[2] * 0.35; }
-      } else if (t && !softGas) {
-        const st = STATE[t];
-        const base = this.color(i, t);
-        const v = (shade[i] - 128) / 128;
-        let cr = base[0], cg = base[1], cb = base[2];
-        if (t === ID.FIRE) {
-          const bb = blackbody(temp[i]);
-          cr = bb[0]; cg = bb[1] + v * 15; cb = bb[2];
-        } else if (t === SPRK) { cr = cr * 0.3 + 255 * 0.7; cg = cg * 0.3 + 225 * 0.7; cb = cb * 0.3 + 140 * 0.7; } // Funke = Leiter unter Strom: gleiches leichtes Warmleuchten wie das Netz, kein gelber Fremdkörper mehr
-        else if (st === S_ENERGY) { cr = base[0]; cg = base[1]; cb = base[2]; }
-        else if (t === ID.NEON && life[i] > 0) { cr = 255; cg = 80; cb = 60; }
-        else if (this.pwr[i] && E[t].conductor) { cr = cr * 0.3 + 255 * 0.7; cg = cg * 0.3 + 225 * 0.7; cb = cb * 0.3 + 140 * 0.7; } // jeder stromführende Leiter verschiebt seine Farbe leicht ins Warme
-        else if (t === SWCH && this.ctype[i] === 1) { cr = 150; cg = 230; cb = 90; }
-        else if (t === PIPE) { // Rohr wie in TPT: graues Rohr, Kanalfarbe, Inhalt in Teilchenfarbe, Flussspur verblasst, offene Enden markiert
-          const k = this.pprev[i];
-          cr = 60 + (k === 1 ? 110 : 0); cg = 62 + (k === 2 ? 110 : 0); cb = 66 + (k === 3 ? 110 : 0);
-          if (k) { cr *= k === 1 ? 1 : 0.55; cg *= k === 2 ? 1 : 0.55; cb *= k === 3 ? 1 : 0.55; }
-          if (!k && this.pvis[i]) { const sc = STRIPE[this.pdist[i] % 3]; cr = sc[0]; cg = sc[1]; cb = sc[2]; } // wachsende bunte Streifen: Reihenfolge rot→grün→blau zeigt die Flussrichtung
-          const tr = this.ptr[i] / 255;
-          if (this.pc[i]) { const pt = this.pc[i], g2 = pt === FRZN || pt === MELT || pt === VAPR || pt === PWDR || pt === DSTG; const pcol = variant(g2 ? this.pcc[i] : pt, shade[i]); cr = pcol[0] * 0.92 + 12; cg = pcol[1] * 0.92 + 12; cb = pcol[2] * 0.92 + 12; }
-          else if (tr > 0) { cr += tr * 55; cg += tr * 55; cb += tr * 60; }
-        }
-        else if (t === CLNE && this.ctype[i]) { const cc = E[this.ctype[i]].color; cr = cr * 0.75 + cc[0] * 0.25; cg = cg * 0.75 + cc[1] * 0.25; cb = cb * 0.75 + cc[2] * 0.25; }
-        else if ((t === TSNS || t === PSNS || t === LSNS) && life[i] > 0) { cr += 50; cg += 50; cb += 30; }
-        else if (LOGIC[t] && life[i] > 0) { cr = cr * 0.35 + 255 * 0.65; cg = cg * 0.35 + 255 * 0.65; cb = cb * 0.35 + 220 * 0.65; }
-        else if (t === LAMP && life[i] > 0) { cr = 255; cg = 240; cb = 200; }
-        else if (POWERED[t] && life[i] > 0) { cr += 45; cg += 45; cb += 45; }
-        if (this.dmg[i] && st === S_SOLID) { const d = this.dmg[i]; let k = 1 - 0.0022 * Math.max(0, d - 40); if (d >= 128 && ((x * 5 + y * 3) & 7) < 2) k *= 0.45; cr *= k; cg *= k; cb *= k; } // Risse: Schaden dunkelt, ab 50 % Rissmuster
-        if (this.wet[i] && st === S_POWDER) { const k = 1 - 0.42 * (this.wet[i] / 255); cr *= k; cg *= k; cb *= k; } // nasses Pulver ist dunkler
-        const tt = temp[i];
-        if (t === ID.LAVA || t === MELT) {
-          // Lava: Farbe und Helligkeit folgen der Temperatur (Schwarzkörper), erkaltend dunkelrot mit Kruste
-          const bb = blackbody(tt), k2 = Math.max(0, Math.min(1, (tt - 700) / 900));
-          cr = bb[0] * (0.45 + 0.55 * k2) + v * 12; cg = bb[1] * (0.35 + 0.65 * k2) + v * 8; cb = bb[2] * k2;
-        } else if (tt > 450 && st !== S_GAS) {
-          // Glühfarbe (Schwarzkörper): dunkelrot → orange → gelb → weiß
-          const f = Math.min(1, (tt - 450) / 1100);
-          cr += (255 - cr) * f; cg += (110 + f * 80 - cg) * f; cb += (30 - cb) * f;
-          if (tt > 1550) { const g2 = Math.min(1, (tt - 1550) / 600); cg += (250 - cg) * g2; cb += (235 - cb) * g2; }
-        }
-        if (st === S_GAS && view === 'normal') {
-          // Flammen halbtransparent – das Leuchten kommt aus dem Glow-Puffer
-          // Flamme: heißer Kern (gelb-weiß) deckt stark, kühle Ränder und Spitzen werden dunkelrot und durchsichtig
-          const a = t === ID.FIRE ? Math.max(0.12, Math.min(0.92, 0.18 + (tt - 550) / 800 + v * 0.12)) : 0.35;
-          if (t === ID.FIRE) { const core = Math.max(0, Math.min(1, (tt - 1000) / 500)); cr = cr * (1 - core * 0.2) + 255 * core * 0.2; cg += (235 - cg) * core * 0.6; cb += (170 - cb) * core * core * 0.7; }
-          r += (cr - r) * a; g += (cg - g) * a; b += (cb - b) * a;
-        } else { r = cr; g = cg; b = cb; }
-      }
-      if (view === 'normal') {
-        if (!t || softGas) {
-          // weiche Gasschwaden aus geglätteter Konzentration
-          this.gasAt(x, y, gs);
-          if (gs[3] > 0.01) {
-            const a = Math.min(0.85, (gs[3] / (GLOW * GLOW)) * 1.4);
-            r += (gs[0] / gs[3] - r) * a; g += (gs[1] / gs[3] - g) * a; b += (gs[2] / gs[3] - b) * a;
-          }
-          // Konzentrationsfeld: Rauch (verschiedene Dichten) und CO₂
-          this.gf.shadeAt(x, y, fs, this.frame);
-          if (fs[3] > 0.004) { r += (fs[0] - r) * fs[3]; g += (fs[1] - g) * fs[3]; b += (fs[2] - b) * fs[3]; }
-        }
-        this.glowAt(x, y, gc);
-        r += gc[0]; g += gc[1]; b += gc[2];
-      } else if (view === 'pressure') {
-        const p = this.sample(this.pres, x, y);
-        const lp = Math.log1p(Math.abs(p));
-        const pc = presColor(Math.sign(p) * lp / PL);
-        const k = Math.min(1, lp / 1.2); // kleiner Druck → dunkel
-        r = r * 0.35 * (1 - k) + pc[0] * k; g = g * 0.35 * (1 - k) + pc[1] * k; b = b * 0.35 * (1 - k) + pc[2] * k;
-      }
-      if (this.ew[i] && view !== 'heat') {
-        const a = this.ewOpen[i] > 0 ? 0.18 : ((x + y) % 4 === 0 ? 0.95 : 0.8);
-        r += (120 - r) * a; g += (130 - g) * a; b += (165 - b) * a;
-      }
-      out32[i] = 0xff000000 | (q8(b) << 16) | (q8(g) << 8) | q8(r);
-    }
-    // Strahlungsteilchen über allem zeichnen (fliegen sichtbar durch Materie)
-    if (view !== 'heat') for (let k = 0; k < this.en; k++) {
-      const x = this.ex[k] | 0, y = this.ey[k] | 0;
-      if (x < 0 || y < 0 || x >= w || y >= this.h) continue;
-      const o = (y * w + x) * 4, c = E[this.et[k]].color;
-      data[o] = c[0]; data[o + 1] = c[1]; data[o + 2] = c[2];
-    }
-  }
-
   /** Inhalt einer alten Simulation übernehmen (z. B. nach Größenänderung des Fensters) */
   copyFrom(o: Sim) {
     const w = Math.min(this.w, o.w), h = Math.min(this.h, o.h);
@@ -3166,13 +2171,17 @@ export class Sim {
     return { key, temp: t ? this.temp[i] : this.hv[c], pressure: this.sample(this.pres, x, y), density: this.dens(i), info };
   }
 }
+Object.assign(Sim.prototype, airMethods);
+Object.assign(Sim.prototype, reactMethods);
+Object.assign(Sim.prototype, pipeMethods);
+Object.assign(Sim.prototype, renderMethods);
 
 const HEAT_STOPS: [number, [number, number, number]][] = [
   [-200, [40, 0, 120]], [-20, [0, 80, 255]], [22, [0, 200, 200]], [100, [40, 220, 60]],
   [400, [255, 230, 0]], [1000, [255, 80, 0]], [2500, [255, 255, 255]],
 ];
 
-function heatColor(t: number): [number, number, number] {
+export function heatColor(t: number): [number, number, number] {
   if (t <= HEAT_STOPS[0][0]) return HEAT_STOPS[0][1];
   for (let k = 1; k < HEAT_STOPS.length; k++) {
     const [t1, c1] = HEAT_STOPS[k];
@@ -3190,7 +2199,7 @@ const PRES_STOPS: [number, [number, number, number]][] = [
   [-1, [20, 40, 255]], [-0.35, [0, 170, 255]], [0, [30, 220, 70]], [0.2, [250, 235, 0]],
   [0.45, [255, 40, 0]], [1, [190, 0, 255]],
 ];
-function presColor(u: number): [number, number, number] {
+export function presColor(u: number): [number, number, number] {
   if (u <= -1) return PRES_STOPS[0][1];
   for (let k = 1; k < PRES_STOPS.length; k++) {
     const [u1, c1] = PRES_STOPS[k];
@@ -3208,7 +2217,7 @@ const BB_STOPS: [number, [number, number, number]][] = [
   [500, [70, 8, 0]], [800, [170, 25, 0]], [1100, [235, 85, 5]], [1400, [255, 150, 30]],
   [1800, [255, 215, 110]], [2500, [255, 245, 220]], [4000, [235, 240, 255]],
 ];
-function blackbody(t: number): [number, number, number] {
+export function blackbody(t: number): [number, number, number] {
   if (t <= BB_STOPS[0][0]) return BB_STOPS[0][1];
   for (let k = 1; k < BB_STOPS.length; k++) {
     const [t1, c1] = BB_STOPS[k];
@@ -3246,7 +2255,7 @@ function pattern(key: string, x: number, y: number): number {
   }
 }
 /** Schnellpfad-Farbtabelle: Feststoffe, Pulver und Flüssigkeiten ohne Sonderfarbe lesen ihre Farbe als fertig gepackten 32-Bit-Wert (0xAABBGGRR) */
-const FASTCOL = new Uint8Array(E.length), LIFECOL = new Uint8Array(E.length), ALWAYSMOD = new Uint8Array(E.length), CONDT = new Uint8Array(E.length), SENST = new Uint8Array(E.length);
+export const FASTCOL = new Uint8Array(E.length), LIFECOL = new Uint8Array(E.length), ALWAYSMOD = new Uint8Array(E.length), CONDT = new Uint8Array(E.length), SENST = new Uint8Array(E.length);
 {
   const special = new Set<number>([ID.FIRE, FRZN, MELT, VAPR, PWDR, DSTG, ID.LAVA, ID.PIPE]);
   for (const k of [SPRK, ID.SWCH, ID.CLNE]) ALWAYSMOD[k] = 1;
@@ -3259,25 +2268,25 @@ const FASTCOL = new Uint8Array(E.length), LIFECOL = new Uint8Array(E.length), AL
   });
 }
 /** Lava/Schmelze: Farbe aus Temperatur (2-°C-Stufen) und Schattierung (32 Stufen) – eine Suche statt Schwarzkörper-Rechnung je Pixel */
-const LAVAT = new Uint32Array(2048 * 32);
-function lavafill(ti: number, sb: number): number {
+export const LAVAT = new Uint32Array(2048 * 32);
+export function lavafill(ti: number, sb: number): number {
   const tt = ti * 2 + 1, v = (sb * 8 + 4 - 128) / 128, bb = blackbody(tt), k2 = Math.max(0, Math.min(1, (tt - 700) / 900));
   const q = (x: number) => (x < 0 ? 0 : x > 255 ? 255 : (x + 0.5) | 0);
   const p = (0xff000000 | (q(bb[2] * k2) << 16) | (q(bb[1] * (0.35 + 0.65 * k2) + v * 8) << 8) | q(bb[0] * (0.45 + 0.55 * k2) + v * 12)) >>> 0;
   LAVAT[ti * 32 + sb] = p; return p;
 }
-const VTAB = new Uint32Array(E.length * 256);
-function vfill(sid: number, sh: number): number {
+export const VTAB = new Uint32Array(E.length * 256);
+export function vfill(sid: number, sh: number): number {
   const c = variant(sid, sh), q = (v: number) => (v < 0 ? 0 : v > 255 ? 255 : (v + 0.5) | 0);
   const p = (0xff000000 | (q(c[2]) << 16) | (q(c[1]) << 8) | q(c[0])) >>> 0;
   VTAB[sid * 256 + sh] = p; return p;
 }
 /** Flüssigkeitsfarbe nach Tiefe: einheitlich statt Pixelrauschen – Oberfläche hell, nach unten gleichmäßig dunkler (Sättigung bleibt). Eine Tabellensuche je Pixel (Index = Stoff · LD + Tiefe). */
-const LD = 40;
+export const LD = 40;
 /** Tiefe, mit der abgedecktes Wasser (Block darüber) beginnt */
-const LCOVER = 20;
-const LTAB = new Uint32Array(E.length * LD);
-function lfill(sid: number, d: number): number {
+export const LCOVER = 20;
+export const LTAB = new Uint32Array(E.length * LD);
+export function lfill(sid: number, d: number): number {
   const [r, g, b] = E[sid].color;
   const k = 1 - 0.56 * (1 - Math.exp(-d / 11)); // Tiefe 0 → 1,0 · Tiefe 40 → ~0,46
   const hi = d === 0 ? 34 : d === 1 ? 12 : 0; // heller Oberflächenrand
@@ -3287,7 +2296,7 @@ function lfill(sid: number, d: number): number {
 }
 const VCACHE = new Map<number, [number, number, number]>();
 /** Farbe eines Stoffs für einen Musterwert – auch Pulver/Schmelze nutzen sie und behalten so ihre Variation */
-function variant(sid: number, sh: number): [number, number, number] {
+export function variant(sid: number, sh: number): [number, number, number] {
   const key = sid * 256 + sh, hit = VCACHE.get(key); if (hit) return hit;
   const e = E[sid], [r, g, b] = e.color, v = (sh - 128) / 128;
   let c: [number, number, number];

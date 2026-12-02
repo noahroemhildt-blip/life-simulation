@@ -4,7 +4,7 @@ import { GAS_SPECIES } from './gasfield';
 import { CELL, Sim } from './engine';
 
 export const SAVE_FORMAT = 'powder-sandbox-save';
-export const SAVE_VERSION = 1;
+export const SAVE_VERSION = 2;
 
 /** Error with a message that is safe to show to the user */
 export class SaveError extends Error {}
@@ -67,11 +67,11 @@ export function buildSnapshot(sim: Sim) {
     logicRules: sim.rules,
     /** Per pixel, row-major (index = y * width + x) */
     pixels: {
-      type: f('uint8', sim.type), ctype: f('uint8', sim.ctype), shade: f('uint8', sim.shade),
+      type: f('uint16', sim.type), ctype: f('uint16', sim.ctype), shade: f('uint8', sim.shade),
       temp: f('float32', sim.temp), life: f('int16', sim.life),
       pvx: f('float32', sim.pvx), pvy: f('float32', sim.pvy),
       volt: f('float32', sim.volt), thr: f('float32', sim.thr),
-      pc: f('uint8', sim.pc), pcc: f('uint8', sim.pcc), pct: f('float32', sim.pct),
+      pc: f('uint16', sim.pc), pcc: f('uint16', sim.pcc), pct: f('float32', sim.pct),
       pprev: f('uint8', sim.pprev), pnext: f('int32', sim.pnext),
       ew: f('uint8', sim.ew), ewOpen: f('int16', sim.ewOpen),
       /** Schmelzwärme-Fortschritt (K) und Feuchte (0..255); fehlt in älteren Speicherständen */
@@ -92,7 +92,7 @@ export function buildSnapshot(sim: Sim) {
     /** Free-flying radiation particles (neutrons, protons, electrons, photons) */
     radiation: {
       count: en,
-      type: f('uint8', sim.et.slice(0, en)), x: f('float32', sim.ex.slice(0, en)), y: f('float32', sim.ey.slice(0, en)),
+      type: f('uint16', sim.et.slice(0, en)), x: f('float32', sim.ex.slice(0, en)), y: f('float32', sim.ey.slice(0, en)),
       vx: f('float32', sim.evx.slice(0, en)), vy: f('float32', sim.evy.slice(0, en)), life: f('int16', sim.elife.slice(0, en)),
     },
   };
@@ -158,18 +158,22 @@ export async function downloadSnapshot(sim: Sim): Promise<ExportResult> {
 
 /* ───────────────────────────── Import ───────────────────────────── */
 
+/** ctype-Marker für Ziegel, die als Rohrhülle gewachsen sind (wie SHELL in engine.ts) */
+const SHELL_MARK = 65000;
+
 const MAX_FILE_BYTES = 300 * 1024 * 1024;
 const MAX_SIDE = 4096;
 const MAX_PIXELS = 16_000_000;
 
-const CTORS = { uint8: Uint8Array, int16: Int16Array, int32: Int32Array, float32: Float32Array };
+const CTORS = { uint8: Uint8Array, uint16: Uint16Array, int16: Int16Array, int32: Int32Array, float32: Float32Array };
 type Kind = keyof typeof CTORS;
 
 function decode(fld: unknown, kind: 'uint8', len: number, name: string): Uint8Array;
+function decode(fld: unknown, kind: 'uint16', len: number, name: string): Uint16Array;
 function decode(fld: unknown, kind: 'int16', len: number, name: string): Int16Array;
 function decode(fld: unknown, kind: 'int32', len: number, name: string): Int32Array;
 function decode(fld: unknown, kind: 'float32', len: number, name: string): Float32Array;
-function decode(fld: unknown, kind: Kind, len: number, name: string): Uint8Array | Int16Array | Int32Array | Float32Array {
+function decode(fld: unknown, kind: Kind, len: number, name: string): Uint8Array | Uint16Array | Int16Array | Int32Array | Float32Array {
   const o = fld as { type?: unknown; data?: unknown } | null | undefined;
   if (!o || o.type !== kind || typeof o.data !== 'string') throw new SaveError(`Field "${name}" is missing or has the wrong type`);
   let bin: string;
@@ -199,11 +203,11 @@ export function loadSnapshot(snap: unknown): { sim: Sim; skipped: number } {
 
   // Die gespeicherte Elementliste darf von der aktuellen abweichen (neue Elemente zwischendrin, z. B. WiFi): IDs werden über die Schlüssel umgerechnet
   const keys: unknown = s.elements;
-  if (!Array.isArray(keys) || keys.length === 0 || keys.length > 255 || keys.some((k) => typeof k !== 'string')) {
+  if (!Array.isArray(keys) || keys.length === 0 || keys.length > 65000 || keys.some((k) => typeof k !== 'string')) {
     throw new SaveError('This save has an invalid element list');
   }
   const curId = new Map(ELEMENTS.map((e, i) => [e.key, i]));
-  const idMap = new Uint8Array(256); // gespeicherte ID → aktuelle ID (unbekannt → 0)
+  const idMap = new Uint16Array(keys.length); // gespeicherte ID → aktuelle ID (unbekannt → 0)
   let identity = true;
   (keys as string[]).forEach((k, i) => { const c = curId.get(k) ?? 0; idMap[i] = c; if (c !== i) identity = false; });
 
@@ -212,11 +216,14 @@ export function loadSnapshot(snap: unknown): { sim: Sim; skipped: number } {
   const n = w * h, cn = sim.cw * sim.ch;
   const px = s.pixels ?? {}, air = s.air ?? {}, rad = s.radiation ?? {};
   const NE = ELEMENTS.length;
+  const wide = s.version >= 2;
 
-  const type = decode(px.type, 'uint8', n, 'pixels.type');
-  const ctype = decode(px.ctype, 'uint8', n, 'pixels.ctype');
-  const pc = decode(px.pc, 'uint8', n, 'pixels.pc');
-  const pcc = decode(px.pcc, 'uint8', n, 'pixels.pcc');
+  // Stoff-IDs: ab Version 2 als 16 Bit, ältere Stände als 8 Bit gespeichert
+  const ids = (fld: unknown, len: number, name: string) => Uint16Array.from(wide ? decode(fld, 'uint16', len, name) : decode(fld, 'uint8', len, name));
+  const type = ids(px.type, n, 'pixels.type');
+  const ctype = ids(px.ctype, n, 'pixels.ctype');
+  const pc = ids(px.pc, n, 'pixels.pc');
+  const pcc = ids(px.pcc, n, 'pixels.pcc');
   const temp = decode(px.temp, 'float32', n, 'pixels.temp');
   const pnext = decode(px.pnext, 'int32', n, 'pixels.pnext');
 
@@ -237,7 +244,8 @@ export function loadSnapshot(snap: unknown): { sim: Sim; skipped: number } {
   // Sanitize ids / values so a damaged file can never crash the engine
   for (let i = 0; i < n; i++) {
     if (type[i] >= NE) { type[i] = 0; skipped++; }
-    if (ctype[i] >= NE) ctype[i] = 0;
+    if (type[i] === ID.BRCK && ctype[i] === (wide ? SHELL_MARK : 250)) ctype[i] = SHELL_MARK; // Rohrhülle (alte Stände: 250)
+    else if (ctype[i] >= NE) ctype[i] = 0;
     if (pc[i] >= NE) pc[i] = 0;
     if (pcc[i] >= NE) pcc[i] = 0;
     if (!Number.isFinite(temp[i])) temp[i] = 22;
@@ -277,7 +285,7 @@ export function loadSnapshot(snap: unknown): { sim: Sim; skipped: number } {
   const rc = rad.count;
   if (!Number.isInteger(rc) || rc < 0 || rc > sim.et.length) throw new SaveError('Invalid radiation particle count');
   if (rc > 0) {
-    const et = decode(rad.type, 'uint8', rc, 'radiation.type');
+    const et = ids(rad.type, rc, 'radiation.type');
     for (let i = 0; i < rc; i++) et[i] = et[i] < keys.length ? idMap[et[i]] : 0;
     sim.et.set(et);
     sim.ex.set(decode(rad.x, 'float32', rc, 'radiation.x'));

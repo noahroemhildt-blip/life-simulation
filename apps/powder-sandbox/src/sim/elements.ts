@@ -1,4 +1,5 @@
 import { periodicElements } from './periodicelements';
+import { compoundElements } from './compounds';
 
 export type State = 'none' | 'powder' | 'liquid' | 'gas' | 'solid' | 'energy';
 export type Category = 'powder' | 'liquid' | 'gas' | 'solid' | 'explosive' | 'electronic' | 'logic' | 'nuclear' | 'tools' | 'life' | 'element';
@@ -268,6 +269,8 @@ const COMPOUNDS: ElementDef[] = [
   { key: 'MOLG', name: 'Molecular gas', desc: 'Nonmetal compound such as HCl or SO₂ (valence model) · about 2 kg/m³ · sinks · condenses near −40 °C', cat: 'gas', state: 'gas', color: [194, 204, 188], temp: 22, rho: [1500, 1000, 2], k: [0.6, 0.1, 0.015], melt: -80, boil: -40, hvap: 20, crit: 80 },
 ];
 ELEMENTS.push(...COMPOUNDS);
+// Eigene Stoffe je Verbindung (compounds.ts), versteckt; die Klassen oben bleiben für ältere Spielstände und Erdalkali-Hydroxide
+ELEMENTS.push(...compoundElements());
 
 export const ID: Record<string, number> = Object.fromEntries(ELEMENTS.map((e, i) => [e.key, i]));
 

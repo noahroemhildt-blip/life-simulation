@@ -2,7 +2,7 @@
 const dir = process.argv[2]; const { ELEMENTS, ID } = require(dir + '/elements.js'); const P = require(dir + '/periodic.js'); const PE = require(dir + '/periodicelements.js');
 const { Sim } = require(dir + '/engine.js');
 const ok = (n, c) => console.log((c ? 'OK  ' : 'FEHLER ') + n);
-ok('höchstens 255 Stoffe (type ist ein Uint8Array): ' + ELEMENTS.length, ELEMENTS.length <= 255);
+ok('höchstens 65000 Stoffe (type ist ein Uint16Array): ' + ELEMENTS.length, ELEMENTS.length <= 65000);
 ok('Schlüssel eindeutig', new Set(ELEMENTS.map((e) => e.key)).size === ELEMENTS.length);
 ok('alte IDs unverändert (Wasser, Sand, Feuer, Lava vorn, Uran)', ID.NONE === 0 && ELEMENTS[ID.WATR].key === 'WATR' && ID.WATR < 147 && ID.URAN < 147 && ID.FLAM < 147);
 const miss = P.PERIODIC.filter((p) => !(PE.ELEMENT_KEY[p.sym] ? ID[PE.ELEMENT_KEY[p.sym]] !== undefined : ELEMENTS.some((e) => e.cat === 'element' && e.name === p.name)));

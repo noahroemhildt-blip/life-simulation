@@ -3,7 +3,9 @@ let seed = 12345; Math.random = () => { seed = (seed + 0x6d2b79f5) | 0; let t = 
 const dir = process.argv[2]; const { ELEMENTS, ID } = require(dir + '/elements.js'); const { Sim } = require(dir + '/engine.js');
 const ok = (n, c) => console.log((c ? 'OK  ' : 'FEHLER ') + n);
 const byName = (n) => ID[ELEMENTS.find((e) => e.cat === 'element' && e.name === n).key];
-ok('höchstens 255 Stoffe nach den Verbindungsklassen: ' + ELEMENTS.length, ELEMENTS.length <= 255);
+ok('höchstens 65000 Stoffe nach den Verbindungen: ' + ELEMENTS.length, ELEMENTS.length <= 65000);
+const X = (c, a) => ID['X_' + c + '_' + a];
+const xs = (after) => Object.keys(after).filter((k) => ELEMENTS[k].key.startsWith('X_')).reduce((n, k) => n + after[k], 0);
 function run(a, b, T, frames = 400) {
   const w = 24, h = 24, s = new Sim(w, h);
   for (let x = 0; x < w; x++) { s.paint(x, h - 1, 0, 'WALL'); s.paint(x, 0, 0, 'WALL'); }
@@ -18,7 +20,7 @@ function run(a, b, T, frames = 400) {
 }
 // Calcium + Sauerstoff-fest: Magnesium (fest) + Chlor (Gas) – Zündtemperatur Raumtemperatur: reagiert von selbst zu Halogenid
 let r = run(ID.MGNS, ID.CHLR, 150);
-ok('Mg + Cl reagiert ab Tammann-Grenze (96 °C) zu Halogenid (HALD); frische Produkte tragen Mg als Kation im ctype (geschmolzen und erstarrt: 0)', (r.after[ID.HALD] || 0) > 0 && (() => { for (let j = 0; j < r.w * r.h; j++) if (r.s.type[j] === ID.HALD && r.s.ctype[j] === ID.MGNS) return true; return false; })());
+ok('Mg + Cl reagiert ab Tammann-Grenze (96 °C) zu eigenem Stoff MgCl₂ (' + ELEMENTS[X('Mg', 'Cl')].name + ')', (r.after[X('Mg', 'Cl')] || 0) > 0 && ELEMENTS[X('Mg', 'Cl')].name === 'MgCl₂');
 ok('Reaktionswärme: es wird heiß (max ' + r.tmax.toFixed(0) + ' °C)', r.tmax > 200);
 ok('Reagierte Pixel: Edukte nehmen ab, Produkt entsteht, nichts Unbekanntes', (r.after[ID.MGNS] || 0) < (r.before[ID.MGNS] || 0));
 // Natrium + Chlor bleibt Salz (bekanntes Produkt)
@@ -26,20 +28,22 @@ r = run(ID.SODM, ID.CHLR, 22);
 ok('Na + Cl ergibt weiter Salz (SALT)', (r.after[ID.SALT] || 0) > 0);
 // Eisen + Sauerstoff bei Raumtemperatur: keine Reaktion; bei 600 °C Rost
 r = run(ID.METL, ID.OXYG, 22, 200);
-ok('Eisen und Sauerstoff reagieren bei Raumtemperatur nicht', !(r.after[ID.RUST] > 0) && !(r.after[ID.OXID] > 0));
+ok('Eisen und Sauerstoff reagieren bei Raumtemperatur nicht', !(r.after[ID.RUST] > 0) && !xs(r.after));
 r = run(ID.METL, ID.OXYG, 700, 200);
 ok('Eisen und Sauerstoff bei 700 °C bilden Rost (' + (r.after[ID.RUST] || 0) + ' Pixel)', (r.after[ID.RUST] || 0) > 0);
 // Edelgas und Gold reagieren nie
 r = run(ID.NEON, ID.OXYG, 1500, 120);
-ok('Neon reagiert nicht, auch nicht heiß', !(r.after[ID.OXID] > 0) && !(r.after[ID.MOLG] > 0));
+ok('Neon reagiert nicht, auch nicht heiß', !xs(r.after) && !(r.after[ID.OXID] > 0));
 r = run(ID.GOLD, ID.OXYG, 1500, 120);
-ok('Gold bildet kein Oxid', !(r.after[ID.OXID] > 0));
+ok('Gold bildet kein Oxid', !xs(r.after) && !(r.after[ID.OXID] > 0));
 // Neues Element (Calcium) + Fluor/Chlor-Gas
 r = run(byName('Calcium'), ID.CHLR, 300, 300);
-ok('Calcium + Chlor ergibt Halogenid', (r.after[ID.HALD] || 0) > 0);
+ok('Calcium + Chlor ergibt CaCl₂', (r.after[X('Ca', 'Cl')] || 0) > 0);
+const caUsed = (r.before[byName('Calcium')] || 0) - (r.after[byName('Calcium')] || 0);
+ok('Masse bleibt erhalten: kein Calcium verschwindet (' + caUsed + ' verbraucht, ' + (r.after[X('Ca', 'Cl')] || 0) + ' CaCl₂)', caUsed > 0 && (r.after[X('Ca', 'Cl')] || 0) >= caUsed);
 // Selen + Chlor heiß → Molekülgas (SeCl₆ als Modell, Nichtmetall-Nichtmetall)
 r = run(byName('Selenium'), ID.CHLR, 300, 300);
-ok('Selen + Chlor heiß → MOLG-Gas (' + (r.after[ID.MOLG] || 0) + ')', (r.after[ID.MOLG] || 0) > 0);
+ok('Selen + Chlor heiß → Molekülverbindung ' + ELEMENTS[X('Se', 'Cl')].name + ' (' + (r.after[X('Se', 'Cl')] || 0) + ')', (r.after[X('Se', 'Cl')] || 0) > 0);
 // stabil: viele Reaktionen, kein Absturz, Rendern
 let err = null; try { const s = r.s; s.render(new Uint8ClampedArray(r.w * r.h * 4), 'normal'); s.render(new Uint8ClampedArray(r.w * r.h * 4), 'heat'); } catch (e) { err = e; }
 ok('Rendern nach den Reaktionen ohne Fehler' + (err ? ' – ' + err : ''), !err);

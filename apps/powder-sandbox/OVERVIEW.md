@@ -8,7 +8,9 @@ Pixel-Sandbox nach dem Vorbild von The Powder Toy (TPT): Pulver, Flüssigkeiten,
 
 | Datei | Inhalt |
 | --- | --- |
-| `engine.ts` | Die Simulation (`Sim`): Pixelfelder, Schritt, Bewegung, Reaktionen, Rohre, Logik, Bruch, Luft |
+| `engine.ts` | Die Simulation (`Sim`): Pixelfelder, Schritt, Bewegung, Phasen, Logik, Bruch, Elektronik |
+| `air.ts`, `reactions.ts`, `pipes.ts`, `render.ts` | Methoden von `Sim` für Luft, Reaktionen, Rohre und Darstellung (am Ende von `engine.ts` dem Prototyp zugewiesen; gemeinsame Tabellen exportiert `engine.ts`) |
+| `compounds.ts` | Eigener Stoff je Verbindung des Valenzmodells (Dichte, Schmelz-/Siedepunkt, Zustand, Farbe aus Faustregeln) |
 | `elements.ts` | Stoffdaten (Zustand, Dichte, Wärme, Reaktionen, Bruch-Klasse `breaks`) |
 | `gasfield.ts` | Gase als Konzentrationsfeld (`GasField`, 2 × 2 Pixel je Zelle) |
 | `thermo.ts` | Wärmekapazität, Schmelz-/Siedeparameter, Schüttwinkel (Repose), Brennstoffe |
@@ -18,7 +20,7 @@ Pixel-Sandbox nach dem Vorbild von The Powder Toy (TPT): Pulver, Flüssigkeiten,
 
 ## Zustand je Pixel (Arrays in `Sim`)
 
-`type`, `ctype` (gespeicherter Stoff, z. B. bei Clone), `temp`, `life`, `shade` (Streuung der Farbe und Festigkeit), `pvx`/`pvy` (Geschwindigkeit), `lat` (Schmelzwärme-Fortschritt), `wet` (Feuchte), `dmg` (Bruchschaden 0–255), Rohr (`pc`, `pcc`, `pct`, `ptr`, `pnext`, `pprev` = Kanal, `pdist` = Flussrichtung, `pvis` = sichtbar), Elektronik (`volt`, `thr`, `ew`, `ewOpen`).
+`type`, `ctype` (16 Bit; gespeicherter Stoff, z. B. bei Clone), `temp`, `life`, `shade` (Streuung der Farbe und Festigkeit), `pvx`/`pvy` (Geschwindigkeit), `lat` (Schmelzwärme-Fortschritt), `wet` (Feuchte), `dmg` (Bruchschaden 0–255), Rohr (`pc`, `pcc`, `pct`, `ptr`, `pnext`, `pprev` = Kanal, `pdist` = Flussrichtung, `pvis` = sichtbar), Elektronik (`volt`, `thr`, `ew`, `ewOpen`).
 
 ## Systeme
 
@@ -71,10 +73,17 @@ Pixel-Sandbox nach dem Vorbild von The Powder Toy (TPT): Pulver, Flüssigkeiten,
 - `src/sim/valence.ts` (reine Funktionen, `reaction(symA, symB, solid)`): das elektronegativere Element ist das Anion, die Ladungen kommen aus den Oxidationsstufen (Oktettregel), die Formel aus c·nKat = a·nAn. Bindungsart nach ΔEN (ionisch > 1,7, polar 0,4–1,7, kovalent darunter). Reaktionswärme: Pauling-Bindungsenergie 96,5·ΔEN² je Bindung (jenseits ΔEN 1,9 flacher), Korrekturen für Übergangsmetalle, Ag/Hg, Stickstoff; Edelmetalle bilden kein Oxid. Zündtemperatur: Arrhenius/Evans-Polanyi, feste Metalle ab 0,4·Schmelztemperatur (Tammann). Werte sind Faustregeln: ΔHf der 21 Vergleichsstoffe liegt innerhalb ±50 % (`tests/checks/valenz.cjs`).
 - Motor: `vreact` (zwischengespeichert je Stoffpaar) → `valenceReact` für Pixel-Nachbarn, `fieldReact` für Feldgase (Sauerstoff, Chlor, Wasserstoff; Gas liegt nur in freien Zellen, darum werden die Nachbarzellen abgesucht). Das Produkt ersetzt ein Edukt-Pixel, das andere verschwindet; ein Zehntel der Reaktionswärme heizt das Produkt (max. +1200 K), gasförmige Produkte erzeugen Druck.
 - Bekannte Verbindungen behalten ihren Stoff (`KNOWN_PRODUCT`: NaCl → SALT, H₂O → WATR, CO₂, Fe₂O₃ → RUST, NH₃ → AMMO, SiO₂ → SAND). Alle anderen Paare werden eine von 7 Verbindungsklassen (OXID, HALD, SLFD, NTRD, HYDD, CRBD, MOLG), das Kation steht im `ctype` (erstarrt eine Schmelze, geht es verloren). Klassenwerte (Dichte, Schmelzpunkt) sind typisch, nicht je Verbindung gerechnet.
-- Grenzen: Stöchiometrie wird nicht als Pixelzahl erzwungen (1 + 1 → 1), Mehrstufenreaktionen und Katalyse fehlen, Stoffe wie Schwefel mit eigenem Brennen (`flammable`) verbrennen weiter über den alten Weg. 240 von 255 Stoff-IDs sind belegt.
+- Grenzen: Mehrstufenreaktionen und Katalyse fehlen, Stoffe wie Schwefel oder Magnesium mit eigenem Brennen (`flammable`) verbrennen weiter über den alten Weg.
 
 ## Periodensystem-Knopf, Pulver, Alkalimetalle
 - **Oberfläche:** Der Reiter „Elements“ ist weg. Links in der Reiterleiste öffnet ein Atom-Knopf das Periodensystem als Panel über der Leiste (Esc, Klick daneben oder die Auswahl eines Elements schließen es). Felder sind rechteckig mit schrägem Knick links oben (`clip-path`), gefärbt nach Hauptgruppe (`KIND_COLOR`: Alkali-, Erdalkalimetalle, Übergangsmetalle, …), darunter eine Legende.
 - **Pulver:** Alle neu angelegten Feststoffe des Periodensystems sind Pulver (`stateOf` in `periodicelements.ts`), auch Metalle (Leitfähigkeit bleibt). Die schon vorhandenen Stoffe (Eisen, Kupfer, Gold …) sind weiter feste Baustoffe, weil Wände, Leitungen und Schaltungen aus ihnen bestehen.
 - **Alkali-/Erdalkalimetalle (`reactivity.ts`):** `WATER_RX` je Metall mit Reaktionsrate, Mindesttemperatur, Erwärmung, Zündwahrscheinlichkeit des Wasserstoffs und Druckstoß; Li < Na < K < Rb < Cs, Mg erst mit heißem Wasser, Ca/Sr/Ba gemäßigt. Das Metall wird zu Hydroxid (Alkali: Natronlauge-Stoff `CAUS`, Erdalkali: `OXID` mit Kation im ctype), ein Teil des Wassers zu Wasserstoff, das Wasser erhitzt sich. `AIR_RX`: unter der Zündtemperatur nur langsames Anlaufen (K schneller als Na, Mg passiviert), darüber Verbrennung; Rb, Cs und Fr zünden bei Raumtemperatur. Tests: `tests/checks/alkali.cjs`.
 - **Stoffwerte:** `tests/checks/stoffwerte.cjs` prüft 58 Elemente und 25 Materialien (Dichte, Schmelz- und Siedepunkt) gegen Literaturwerte; die Siedepunkte von Ni, Y und Ir wurden korrigiert (`tools/gen-periodic.py`, `FIX`).
+
+## Stoff-IDs (16 Bit), Masse, Verbindungen, Halbwertszeiten
+- **16 Bit:** `type`, `ctype`, `pc`, `pcc` und die Strahlungsteilchen sind `Uint16Array` (bis 65000 Stoffe). Spielstände ab Version 2 speichern diese Felder als `uint16`; ältere (`uint8`) laden weiter und werden über die Schlüssel umgerechnet. Der Rohrhüllen-Marker im `ctype` ist jetzt 65000 (alte Stände: 250, wird beim Laden übersetzt).
+- **Verbindungen (`compounds.ts`):** Jedes Paar, das das Valenzmodell bilden kann, ist ein eigener, versteckter Stoff (`X_<Kation>_<Anion>`, Name = Formel, z. B. MgCl₂; 1593 Stück). Dichte aus den Atomvolumina mit Packungsfaktor, Schmelzpunkt aus Ladungen und ΔEN (Netzwerk-Nitride/-Carbide höher), Molekülverbindungen aus Molmasse und Polarität; Zustand bei 20 °C folgt daraus. Bekannte Produkte (Salz, Wasser, CO₂, Rost, Ammoniak, Sand) bleiben. Die 7 Klassen (OXID …) bleiben für alte Stände und Erdalkali-Hydroxide.
+- **Masse:** Zwei reagierende Pixel werden zu zwei Produkt-Pixeln (1 + 1 → 2); mit Feldgasen wird das Gas verbraucht und das Pixel umgewandelt. Reaktionen stehen in einer festen Tabelle Element × Element (`vreact`).
+- **Halbwertszeiten:** aus NUBASE2020, auch für Z 104–118 (statt 10-s-Platzhalter). Prüfung: `tests/checks/halbwertszeiten.cjs` (37 Elemente).
+- **Tests:** `tests/run.sh` übersetzt ohne `--ignoreConfig` (lief mit der installierten TypeScript-Version nicht mehr). Die Messläufe nutzen ungebündelte CommonJS-Module und sind dadurch bei Luft etwa 25 % langsamer als im Browser; gebündelt ist die Simulation gleich schnell oder schneller als vorher.
