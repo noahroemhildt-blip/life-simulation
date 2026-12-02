@@ -35,7 +35,7 @@ export const ADV_DIST = 0.9;
 export const VORTICITY = 0.25;
 export const GLOW = 3; // Auflösung des Gas-Leuchtpuffers (Pixel pro Zelle)
 /** Der Leuchtpuffer wird nur jeden 2. Frame aktualisiert: Abklingen = 0,93² und Quellen ×(1+0,93) halten das Gleichgewicht (und die Helligkeit) wie bei jedem Frame */
-export const GLOW_DECAY = 0.93 * 0.93, GLOW_GAIN = 1.93;
+export const GLOW_DECAY = 0.93 * 0.93, GLOW_GAIN = 3.4;
 export const rnd = Math.random;
 
 export const S_NONE = 0, S_POWDER = 1, S_LIQUID = 2, S_GAS = 3, S_SOLID = 4, S_ENERGY = 5;
@@ -124,7 +124,7 @@ const FISSION_T = 8000;
 /** Verbrennendes Gas: Expansion der heißen Reaktionsprodukte → Druckpuls je verbranntem Pixel = Explosivwert × CHEM_P × GAS_BURN_P (die Gaswolke brennt schnell ab, die Pulse addieren sich zur Druckwelle) */
 export const gasBurn = { p: 0.12 };
 /** Feuer: Wahrscheinlichkeit je Schritt, dass ein brennbarer Nachbar direkt entzündet wird (wie im Powder Toy) */
-export const fireCfg = { spread: 0.08 };
+export const fireCfg = { spread: 0.08, /** Chance je Schritt, eine Flamme in eine leere Nachbarzelle zu setzen (Lebensdauer halbiert sich, damit es ausbrennt) */ empty: 0.25 };
 
 // Stoffdaten vorberechnen: Dichte & Wärmeleitwert je (Stoff, Zustand)
 const RHO = new Float32Array(E.length * 3);
@@ -1317,6 +1317,7 @@ export class Sim {
       if (m >= 0 && type[m] && type[m] !== ID.WALL) { const d = (temp[i] - temp[m]) * 0.25; temp[m] += d; temp[i] -= d * 0.3; }
       // Powder-Toy-Ausbreitung: brennbare Nachbarn fangen mit einer gewissen Wahrscheinlichkeit direkt Feuer
       if (m >= 0 && type[m] && type[m] !== ID.FIRE && E[this.sub(m)].flammable && rnd() < fireCfg.spread * Math.min(3, E[this.sub(m)].flammable! * (E[this.sub(m)].explosive ? 3 : 1))) { this.ignite(m, m % this.w, (m / this.w) | 0); }
+      if (m >= 0 && !type[m] && life[i] > 8 && rnd() < fireCfg.empty && !(this.ew[m] && !this.ewOpen[m])) { this.place(m, ID.FIRE, temp[i] * 0.95); life[m] = (life[i] * 0.5) | 0; }
       // Flackern: seitliches Zucken, Zungen steigen unregelmäßig auf
       this.pvx[i] += (rnd() - 0.5) * 0.07;
       this.pvy[i] -= rnd() * 0.05;

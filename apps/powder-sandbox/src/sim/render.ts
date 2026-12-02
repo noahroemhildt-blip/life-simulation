@@ -40,7 +40,7 @@ export const renderMethods = {
       if (t !== ID.FIRE) continue;
       const o = (((y / GLOW) | 0) * gw + ((x / GLOW) | 0)) * 3;
       {
-        const bb = blackbody(this.temp[i]), f = Math.max(0, Math.min(1, (this.temp[i] - 500) / 1500)) * 0.3 * GLOW_GAIN;
+        const bb = blackbody(this.temp[i]), f = Math.max(0, Math.min(1, (this.temp[i] - 500) / 1500)) * 0.45 * GLOW_GAIN;
         glowTmp[o] += bb[0] * f; glowTmp[o + 1] += bb[1] * f; glowTmp[o + 2] += bb[2] * f;
       }
     }
@@ -81,8 +81,13 @@ export const renderMethods = {
     gasTmp.fill(0);
     for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
       const i = y * w + x, t = type[i];
-      if (!t || t === ID.FIRE || STATE[t] !== S_GAS) continue;
-      const c = this.color(i, t), o = (((y / GLOW) | 0) * gw + ((x / GLOW) | 0)) * 4;
+      if (!t || STATE[t] !== S_GAS) continue;
+      const o = (((y / GLOW) | 0) * gw + ((x / GLOW) | 0)) * 4;
+      if (t === ID.FIRE) { // Flammen weich: helle Schwarzkörperfarbe, doppelt gewichtet (deckender)
+        const bb = blackbody(this.temp[i]);
+        gasTmp[o] += 255 * 2; gasTmp[o + 1] += Math.min(255, bb[1] * 1.25 + 40) * 2; gasTmp[o + 2] += Math.min(255, bb[2] * 1.2 + 10) * 2; gasTmp[o + 3] += 2; continue;
+      }
+      const c = this.color(i, t);
       gasTmp[o] += c[0]; gasTmp[o + 1] += c[1]; gasTmp[o + 2] += c[2]; gasTmp[o + 3] += 1;
     }
     for (let pass = 0; pass < 2; pass++) {
@@ -172,7 +177,7 @@ export const renderMethods = {
         const gci = ((y / GLOW) | 0) * gwid + ((x / GLOW) | 0);
         if (!t) {
           let r = 13, g = 14, b = 18;
-          if (gasD[gci]) { this.gasAt(x, y, gs); if (gs[3] > 0.01) { const a = Math.min(0.85, (gs[3] / (GLOW * GLOW)) * 1.4); r += (gs[0] / gs[3] - r) * a; g += (gs[1] / gs[3] - g) * a; b += (gs[2] / gs[3] - b) * a; } }
+          if (gasD[gci]) { this.gasAt(x, y, gs); if (gs[3] > 0.01) { const a = Math.min(0.95, (gs[3] / (GLOW * GLOW)) * 1.4); r += (gs[0] / gs[3] - r) * a; g += (gs[1] / gs[3] - g) * a; b += (gs[2] / gs[3] - b) * a; } }
           if (gfOn) { this.gf.shadeAt(x, y, fs, this.frame); if (fs[3] > 0.004) { r += (fs[0] - r) * fs[3]; g += (fs[1] - g) * fs[3]; b += (fs[2] - b) * fs[3]; } }
           if (glowD[gci]) { this.glowAt(x, y, gc); r += gc[0]; g += gc[1]; b += gc[2]; }
           out32[i] = 0xff000000 | (q8(b) << 16) | (q8(g) << 8) | q8(r);
@@ -197,7 +202,7 @@ export const renderMethods = {
         }
       }
       let r = 13, g = 14, b = 18;
-      const softGas = view === 'normal' && t && t !== ID.FIRE && STATE[t] === S_GAS;
+      const softGas = view === 'normal' && t && STATE[t] === S_GAS;
       if (view === 'heat') {
         if (t) [r, g, b] = heatColor(temp[i]);
         else { const hc = heatColor(this.hv[this.cell(x, y)]); r = hc[0] * 0.35; g = hc[1] * 0.35; b = hc[2] * 0.35; }
@@ -254,7 +259,7 @@ export const renderMethods = {
           // weiche Gasschwaden aus geglätteter Konzentration
           this.gasAt(x, y, gs);
           if (gs[3] > 0.01) {
-            const a = Math.min(0.85, (gs[3] / (GLOW * GLOW)) * 1.4);
+            const a = Math.min(0.95, (gs[3] / (GLOW * GLOW)) * 1.4);
             r += (gs[0] / gs[3] - r) * a; g += (gs[1] / gs[3] - g) * a; b += (gs[2] / gs[3] - b) * a;
           }
           // Konzentrationsfeld: Rauch (verschiedene Dichten) und CO₂
