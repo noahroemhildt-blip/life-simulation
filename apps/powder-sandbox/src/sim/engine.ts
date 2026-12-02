@@ -123,6 +123,8 @@ const FISSION_P = 4.6 * CHEM_P * FISSION_SCALE; // ≈ 150 bar je Spaltung
 const FISSION_T = 8000;
 /** Verbrennendes Gas: Expansion der heißen Reaktionsprodukte → Druckpuls je verbranntem Pixel = Explosivwert × CHEM_P × GAS_BURN_P (die Gaswolke brennt schnell ab, die Pulse addieren sich zur Druckwelle) */
 export const gasBurn = { p: 0.12 };
+/** Feuer: Wahrscheinlichkeit je Schritt, dass ein brennbarer Nachbar direkt entzündet wird (wie im Powder Toy) */
+export const fireCfg = { spread: 0.08 };
 
 // Stoffdaten vorberechnen: Dichte & Wärmeleitwert je (Stoff, Zustand)
 const RHO = new Float32Array(E.length * 3);
@@ -1313,6 +1315,8 @@ export class Sim {
       // Flamme = heißes, reagierendes Gas: gibt Wärme an Nachbarn ab, Brennstoff entzündet sich erst an seiner Zündtemperatur
       const m = this.randNeighbor(x, y);
       if (m >= 0 && type[m] && type[m] !== ID.WALL) { const d = (temp[i] - temp[m]) * 0.25; temp[m] += d; temp[i] -= d * 0.3; }
+      // Powder-Toy-Ausbreitung: brennbare Nachbarn fangen mit einer gewissen Wahrscheinlichkeit direkt Feuer
+      if (m >= 0 && type[m] && type[m] !== ID.FIRE && E[this.sub(m)].flammable && rnd() < fireCfg.spread * Math.min(3, E[this.sub(m)].flammable! * (E[this.sub(m)].explosive ? 3 : 1))) { this.ignite(m, m % this.w, (m / this.w) | 0); }
       // Flackern: seitliches Zucken, Zungen steigen unregelmäßig auf
       this.pvx[i] += (rnd() - 0.5) * 0.07;
       this.pvy[i] -= rnd() * 0.05;

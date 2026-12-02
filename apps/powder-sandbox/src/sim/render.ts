@@ -208,7 +208,7 @@ export const renderMethods = {
         let cr = base[0], cg = base[1], cb = base[2];
         if (t === ID.FIRE) {
           const bb = blackbody(temp[i]);
-          cr = bb[0]; cg = bb[1] + v * 15; cb = bb[2];
+          cr = 255; cg = Math.min(255, bb[1] * 1.25 + 40 + v * 15); cb = Math.min(255, bb[2] * 1.2 + 10); // deutlich heller: Flammen leuchten gelb-orange
         } else if (t === SPRK) { cr = cr * 0.3 + 255 * 0.7; cg = cg * 0.3 + 225 * 0.7; cb = cb * 0.3 + 140 * 0.7; } // Funke = Leiter unter Strom: gleiches leichtes Warmleuchten wie das Netz, kein gelber Fremdkörper mehr
         else if (st === S_ENERGY) { cr = base[0]; cg = base[1]; cb = base[2]; }
         else if (t === ID.NEON && life[i] > 0) { cr = 255; cg = 80; cb = 60; }
@@ -244,7 +244,7 @@ export const renderMethods = {
         if (st === S_GAS && view === 'normal') {
           // Flammen halbtransparent – das Leuchten kommt aus dem Glow-Puffer
           // Flamme: heißer Kern (gelb-weiß) deckt stark, kühle Ränder und Spitzen werden dunkelrot und durchsichtig
-          const a = t === ID.FIRE ? Math.max(0.12, Math.min(0.92, 0.18 + (tt - 550) / 800 + v * 0.12)) : 0.35;
+          const a = t === ID.FIRE ? Math.max(0.55, Math.min(1, 0.6 + (tt - 550) / 600 + v * 0.1)) : 0.35;
           if (t === ID.FIRE) { const core = Math.max(0, Math.min(1, (tt - 1000) / 500)); cr = cr * (1 - core * 0.2) + 255 * core * 0.2; cg += (235 - cg) * core * 0.6; cb += (170 - cb) * core * core * 0.7; }
           r += (cr - r) * a; g += (cg - g) * a; b += (cb - b) * a;
         } else { r = cr; g = cg; b = cb; }
