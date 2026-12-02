@@ -57,6 +57,11 @@ Pixel-Sandbox nach dem Vorbild von The Powder Toy (TPT): Pulver, Flüssigkeiten,
 - Tests: `tests/checks/druckstrahl.cjs`, `tests/checks/abprallen.cjs`; Messungen: `tests/bench/strahl.cjs`, `strahl-puls.cjs`, `rohr-knick.cjs`.
 
 
+## Luftschritt: Tempo und Wärmeausdehnung
+- `updateAir`/`airStep` laufen etwa doppelt so schnell wie vorher (`tests/bench/luft-zeit.cjs`: 3,0 → 1,5 ms je Schritt in einer 960 × 544-Welt mit Rohrstrahl): 3×3-Gewichte ausgerollt, `sqrt` statt `hypot`, Wandzahl im 5×5-Umfeld (`airNb`) nur noch beim Beschriften der Luft statt je Zelle und Schritt, Druckbilanz nur wenn es geschlossene Räume gibt (`airClosed`), und Zellen unter `SPARSE_Q` = 0,02 klingen nur ab (Zeilenspannen `airSpans`, je Stufe um deren Reichweite erweitert).
+- `netStep` scannt nicht mehr jedes Bild alle Pixel: ohne Batterie/Funke/Logik/WiFi (`NETSRC`, `netHot`) nur alle 16 Schritte.
+- Wärmeausdehnung (`airCfg.thermal`, `thermalPressure`): steigt `hv` einer Zelle, steigt ihr Druck um ΔT/T (ideales Gas bei festem Volumen), sinkt `hv`, sinkt er. Geschlossene Räume behalten den Druckaufbau (die Quelle liegt vor der Erhaltungsbilanz), offene gleichen ihn über die Strömung aus. Folge: Feuer in einer geschlossenen Kammer treibt den Druck auf rund 0,9 atm.
+
 ## Elemente im Spiel
 
 `src/sim/periodicelements.ts` legt für alle Elemente, die noch kein Reinstoff haben, einen Spielstoff an (86 neue; die 32 vorhandenen Reinstoffe wie Eisen = `METL`, Kupfer = `WIRE` behalten ihre abgestimmten Werte, Zuordnung in `ELEMENT_KEY`). Die neuen Stoffe stehen am Ende der Liste (233 von höchstens 255 IDs), damit alte IDs und Spielstände gültig bleiben. Zustand: Gas/Flüssigkeit aus dem Zustand bei 20 °C, feste Metalle `solid`, feste Nichtmetalle `powder`; Metalle leiten. Radioaktive Elemente zerfallen mit `decay` aus der Halbwertszeit (je 4 Größenordnungen kürzer ein Faktor 10 schneller, Obergrenze 0,01 je Bild). Schmelz-/Siedepunkte der schwersten Elemente sind Platzhalter (in der Beschreibung vermerkt). Auswahl über den Reiter „Elements“ (`PeriodicTable.tsx`, 18 Spalten, Lanthanoide und Actinoide darunter). Test: `tests/checks/elemente-im-spiel.cjs`.

@@ -19,6 +19,8 @@ const AIR_PLOSS = 0.985; // Druck gleicht sich schnell aus – kein langes Nachl
 const MIN_P = -1;
 const MAX_P = 4096; // hoch skaliert: Kernreaktionen ≫ Chemie ≫ bewegte Materie
 const CHUNK = 16;
+/** Luftzellen unterhalb dieser Druck-/Strömungsstärke klingen nur ab und tauschen nichts mit Nachbarn aus (dünne Ausläufer von Wellen) */
+const SPARSE_Q = 0.02;
 /** Luftzellen pro Chunk-Kante (CELL muss CHUNK teilen) und Verschiebung Pixel -> Luftzelle */
 const CPC = CHUNK / CELL, CSH = Math.log2(CELL);
 if (CHUNK % CELL !== 0 || (1 << CSH) !== CELL) throw new Error('CELL muss eine Zweierpotenz sein, die CHUNK teilt');
@@ -79,7 +81,10 @@ const POWERED = new Uint8Array(E.length);
 for (const k of [LAMP, FAN, LASR, PELT, EMAG]) POWERED[k] = 1;
 /** Logik-Bauteile: lesen benachbarte Netze und speisen bei wahrer Bedingung eigene Signale ein */
 const LOGIC = new Uint8Array(E.length);
+/** Stoffe, die im Stromnetz eine Quelle sein können (Batterie, Funke, Logik, WiFi): ohne sie entfällt der Pixelscan in netStep */
+const NETSRC = new Uint8Array(E.length);
 for (const k of ['IF', 'TIMR', 'DLAY', 'NOT', 'WIFI']) LOGIC[ID[k]] = 1;
+for (const k of ['IF', 'TIMR', 'DLAY', 'NOT', 'WIFI', 'BTRY', 'SPRK']) NETSRC[ID[k]] = 1;
 /** Spezifischer Widerstand relativ zu Silber (≈ ρ / 1,6·10⁻⁸ Ω·m) */
 const RES_KEY: Record<string, number> = {
   SLVR: 1, WIRE: 1.06, GOLD: 1.5, ALUM: 1.7, MGNS: 2.8, SODM: 3, ZINC: 3.7, TUNG: 3.4, CADM: 4.6, LITH: 5.8, METL: 6.1, TIN: 7, BRNZ: 9,
@@ -143,7 +148,7 @@ const QUIET = 20; // Schritte ohne Veränderung, bevor ein Chunk einschläft (Hy
 
 /** Luftwiderstand (Stellschrauben): gain = Rückwirkung der Teilchen auf die Luft (Schleppkraft), pull = Untergrenze/Obergrenze der Mitnahme
  *  der Teilchen durch den Wind. Die Schleppkraft wirkt relativ zur Luft und je Teilchen nacheinander → bleibt für jede Dichte stabil. */
-export const airCfg = { /** Luftschritte pro Simulationsschritt (2 = bisheriges Verhalten; 1 halbiert die Wellengeschwindigkeit, spart aber nur ~0,4 ms) */ substeps: 2, gain: 1, gasGain: 1, pullMin: 0.2, pullMax: 0.9, /** false = ursprüngliche Schleppkraft mit absoluter Geschwindigkeit (starkes Verwirbeln, Haufen können weggeblasen werden); true = relative Geschwindigkeit (stabile Haufen) */ relative: false,
+export const airCfg = { /** Wärmeausdehnung der Luft: Druckänderung = thermal · ΔT / T (ideales Gas, isochor; 1 = voll, 0 = aus). Erwärmte Luft in geschlossenen Räumen baut Druck auf, Abkühlung saugt */ thermal: 1, /** Luftschritte pro Simulationsschritt (2 = bisheriges Verhalten; 1 halbiert die Wellengeschwindigkeit, spart aber nur ~0,4 ms) */ substeps: 2, gain: 1, gasGain: 1, pullMin: 0.2, pullMax: 0.9, /** false = ursprüngliche Schleppkraft mit absoluter Geschwindigkeit (starkes Verwirbeln, Haufen können weggeblasen werden); true = relative Geschwindigkeit (stabile Haufen) */ relative: false,
   /** Windschwelle für aufliegende Körner (Bagnold): darunter bleibt ein Haufen liegen; darüber werden Körner abgehoben (Saltation). entrain=false schaltet es ab */
   entrain: true, aboveWind: false, entrainThr: 0.2, lift: 0.15, stick: 0.6,
   /** Durchlässigkeit aufliegender Pulver/Flüssigkeiten für die Luftströmung (Bremsung je vollem Anteil) – schwebende Körner bremsen die Luft nicht */
@@ -373,6 +378,7 @@ export class Sim {
     if (STATE[t] === S_ENERGY) { const a = rnd() * Math.PI * 2, v = t === PHOT ? 6 : t === NEUT ? 3.5 : t === ELEC ? 2 : 3; this.spawnE(t, i % this.w, (i / this.w) | 0, Math.cos(a) * v, Math.sin(a) * v); return; }
     const fresh = !this.type[i] || STATE[this.type[i]] === S_GAS || STATE[t] === S_GAS;
     this.type[i] = t;
+    if (NETSRC[t]) this.netHot = true;
     this.chg[this.chk(i)] = 1;
     this.temp[i] = temp ?? e.temp;
     this.life[i] = e.life ? Math.round(e.life * (0.6 + rnd() * 0.8)) : 0;
@@ -964,14 +970,24 @@ export class Sim {
       }
       open.push(isOpen); id++;
     }
-    this.airN = id; this.airOpen = Uint8Array.from(open);
+    this.airN = id; this.airOpen = Uint8Array.from(open); this.airClosed = open.some((o) => !o);
     if (this.airSum.length < id) { this.airSum = new Float64Array(id); this.airCnt = new Int32Array(id); }
     this.airCnt.fill(0);
     for (let c = 0; c < n; c++) if (lab[c] >= 0) this.airCnt[lab[c]]++;
     if (this.airBlk.length !== n) this.airBlk = new Uint8Array(n);
     this.airBlk.set(block);
+    // Wandzellen im 5×5-Umfeld jeder Zelle (für den Strahl: nur freier Raum bündelt) – ändert sich nur mit der Wandkarte
+    if (this.airNb.length !== n) this.airNb = new Uint8Array(n);
+    const nbA = this.airNb; nbA.fill(255);
+    for (let y = 3; y < ch - 3; y++) for (let x = 3; x < cw - 3; x++) {
+      let nb = 0; const c = y * cw + x;
+      for (let j = -2; j <= 2; j++) for (let i = -2; i <= 2; i++) nb += block[c + j * cw + i];
+      nbA[c] = nb;
+    }
     this.airLabFrame = this.frame;
   }
+  private airNb: Uint8Array = new Uint8Array(0);
+  private airClosed = false;
 
   updateAir() {
     // Geschlossene Räume: Gesamtdruck bleibt erhalten (Wellen und Ausgleich ja, Verlust nein) – Summe vor dem Schritt merken
@@ -980,7 +996,9 @@ export class Sim {
       if (this.airBlk.length !== this.block.length || this.airN === 0 || !this.sameBlock()) this.labelAir(); else this.airLabFrame = this.frame;
     }
     if (this.airQuiet()) return; // völlig ruhige Luft: nichts zu rechnen (Druck, Strömung und Temperatur liegen unter der Wahrnehmungsgrenze)
+    this.thermalPressure();
     const { airLab: lab, airOpen, airN, airSum, airCnt } = this;
+    if (!this.airClosed) { this.airStep(); return; } // keine geschlossenen Räume: nichts zu erhalten
     airSum.fill(0, 0, airN);
     { const pv0 = this.pres; for (let c = 0; c < lab.length; c++) { const l = lab[c]; if (l >= 0 && !airOpen[l]) airSum[l] += pv0[c]; } }
     this.airStep();
@@ -988,6 +1006,18 @@ export class Sim {
       for (let c = 0; c < lab.length; c++) { const l = lab[c]; if (l >= 0 && !airOpen[l]) S1[l] += pv1[c]; }
       for (let l = 0; l < airN; l++) if (!airOpen[l] && airCnt[l] > 0) S1[l] = (airSum[l] - S1[l]) / airCnt[l];
       for (let c = 0; c < lab.length; c++) { const l = lab[c]; if (l >= 0 && !airOpen[l]) pv1[c] += S1[l]; }
+    }
+  }
+  private hvPrev = new Float32Array(0);
+  /** Wärmeausdehnung: steigt die Lufttemperatur einer Zelle, steigt ihr Druck (ideales Gas bei festem Volumen: ΔP/P = ΔT/T); sinkt sie, sinkt der Druck.
+   *  Vor der Druckbilanz geschlossener Räume, damit der Druckaufbau dort erhalten bleibt; in offenen Räumen gleicht er sich über die Strömung aus. */
+  private thermalPressure() {
+    const { hv, pres, block } = this, k = airCfg.thermal / (AMBIENT + 273.15);
+    let hp = this.hvPrev;
+    if (hp.length !== hv.length) { this.hvPrev = hp = Float32Array.from(hv); return; }
+    for (let c = 0; c < hv.length; c++) {
+      const h = hv[c], d = h - hp[c]; hp[c] = h;
+      if (d !== 0 && !block[c]) { const p = pres[c] + k * d; pres[c] = p > MAX_P ? MAX_P : p < MIN_P ? MIN_P : p; }
     }
   }
   private airBlk: Uint8Array = new Uint8Array(0);
@@ -1007,6 +1037,30 @@ export class Sim {
     }
     return true;
   }
+  /** Zeilenspannen der unruhigen Luftzellen, je Stufe des Luftschritts erweitert (Druck/Geschwindigkeit/Wirbel/Ausgabe) */
+  private spanBuf = (() => { const mk = () => ({ lo: new Int32Array(0), hi: new Int32Array(0) }); return { f: mk(), vort: mk(), vel: mk(), pres: mk(), rmin: new Int32Array(0), rmax: new Int32Array(0) }; })();
+  private airSpans() {
+    const { cw, ch, pres, vx, vy, hv } = this, B = this.spanBuf;
+    if (B.rmin.length !== ch) { B.rmin = new Int32Array(ch); B.rmax = new Int32Array(ch); for (const k of [B.f, B.vort, B.vel, B.pres]) { k.lo = new Int32Array(ch); k.hi = new Int32Array(ch); } }
+    const { rmin, rmax } = B;
+    for (let y = 0; y < ch; y++) {
+      let a = cw, b = -1; const r = y * cw;
+      for (let x = 0; x < cw; x++) {
+        const c = r + x, p = pres[c], u = vx[c], v = vy[c], h = hv[c] - AMBIENT;
+        if (p > SPARSE_Q || p < -SPARSE_Q || u > SPARSE_Q || u < -SPARSE_Q || v > SPARSE_Q || v < -SPARSE_Q || h > 0.3 || h < -0.3) { if (a === cw) a = x; b = x; }
+      }
+      rmin[y] = a; rmax[y] = b;
+    }
+    const grow = (k: { lo: Int32Array; hi: Int32Array }, e: number) => {
+      for (let y = 0; y < ch; y++) {
+        let a = cw, b = -1;
+        for (let j = Math.max(0, y - e); j <= Math.min(ch - 1, y + e); j++) if (rmax[j] >= 0) { if (rmin[j] < a) a = rmin[j]; if (rmax[j] > b) b = rmax[j]; }
+        if (b < 0) { k.lo[y] = 1; k.hi[y] = 0; } else { k.lo[y] = Math.max(0, a - e); k.hi[y] = Math.min(cw - 1, b + e); }
+      }
+    };
+    grow(B.f, 2); grow(B.vort, 3); grow(B.vel, 4); grow(B.pres, 5);
+    return B;
+  }
   private airScratch: Float64Array = new Float64Array(0);
   private airTmp(n: number) { if (this.airScratch.length < n) this.airScratch = new Float64Array(n); this.airScratch.fill(0, 0, n); return this.airScratch; }
 
@@ -1025,26 +1079,24 @@ export class Sim {
       const c = y * cw + x;
       if (block[c]) { vx[c] = vx[c - 1] = vx[c + 1] = 0; vy[c] = vy[c - cw] = vy[c + cw] = 0; }
     }
-    for (let y = 1; y < ch - 1; y++) for (let x = 1; x < cw - 1; x++) {
+    // Nur Bereiche rechnen, in denen sich etwas tut: Zeilenweise Spannen um die unruhigen Zellen (Rand je Stufe um die Reichweite der Stufe
+    // erweitert: Druck 5 → Geschwindigkeit 4 → Wirbel 3 → Ausgabe 2 Zellen); der Rest klingt nur ab
+    const sp = this.airSpans(), F = sp.f, Vt = sp.vort, Ve = sp.vel, Pr = sp.pres;
+    for (let y = 1; y < ch - 1; y++) for (let x = Math.max(1, Pr.lo[y]), xe = Math.min(cw - 2, Pr.hi[y]); x <= xe; x++) {
       const c = y * cw + x;
       const dp = vx[c - 1] - vx[c + 1] + vy[c - cw] - vy[c + cw];
       pv[c] = pv[c] * AIR_PLOSS + dp * AIR_TSTEPP * 0.5;
     }
-    for (let y = 1; y < ch - 1; y++) for (let x = 1; x < cw - 1; x++) {
+    for (let y = 1; y < ch - 1; y++) for (let x = Math.max(1, Ve.lo[y]), xe = Math.min(cw - 2, Ve.hi[y]); x <= xe; x++) {
       const c = y * cw + x;
       let ax = (pv[c - 1] - pv[c + 1]) * AIR_TSTEPV * 0.5, ay = (pv[c - cw] - pv[c + cw]) * AIR_TSTEPV * 0.5;
       const u0 = vx[c], v0 = vy[c];
       // Strahlbildung: bei schneller Strömung wirkt die Druckkraft vor allem entlang der Strömung; der Anteil quer dazu wird abgeschwächt
       if (airCfg.jet > 0) {
-        const sp = Math.hypot(u0, v0);
+        const sp = Math.sqrt(u0 * u0 + v0 * v0);
         if (sp > 0.05) {
           // nur im freien Raum: in der Nähe von Wänden (Rohre, Kanäle) müssen die Querkräfte die Strömung um Kurven lenken
-          let free = 0;
-          if (y > 2 && y < ch - 3 && x > 2 && x < cw - 3) {
-            let nb = 0;
-            for (let j = -2; j <= 2; j++) for (let i = -2; i <= 2; i++) nb += block[c + j * cw + i];
-            free = 1 - Math.min(1, nb / 4);
-          }
+          const free = 1 - Math.min(1, this.airNb[c] / 4); // Wandzellen im 5×5-Umfeld (airNb, beim Beschriften der Luft berechnet; Rand = 255)
           const g = Math.min(1, sp / airCfg.jetRef) * free, ex = u0 / sp, ey = v0 / sp, par = ax * ex + ay * ey, kp = 1 - airCfg.jet * g;
           ax = par * ex + (ax - par * ex) * kp; ay = par * ey + (ay - par * ey) * kp;
         }
@@ -1072,11 +1124,33 @@ export class Sim {
     // Wirbelstärke aller Zellen einmal vorberechnen (statt fünfmal je Zelle)
     if (this.vortArr.length !== cw * ch) this.vortArr = new Float64Array(cw * ch);
     const vortArr = this.vortArr;
-    for (let y = 1; y < ch - 1; y++) for (let x = 1; x < cw - 1; x++) vortArr[y * cw + x] = this.vort(y * cw + x);
-    for (let y = 0; y < ch; y++) for (let x = 0; x < cw; x++) {
+    for (let y = 1; y < ch - 1; y++) for (let x = Math.max(1, Vt.lo[y]), xe = Math.min(cw - 2, Vt.hi[y]); x <= xe; x++) vortArr[y * cw + x] = this.vort(y * cw + x);
+    for (let y = 0; y < ch; y++) {
+      const lo = Math.max(0, F.lo[y]), hi = Math.min(cw - 1, F.hi[y]);
+      // ruhige Zellen außerhalb: nur abklingen (Druck, Strömung) bzw. langsam zur Umgebungstemperatur
+      for (let x = 0; x < cw; x++) {
+        if (x === lo) x = Math.max(lo, hi + 1);
+        if (x >= cw) break;
+        const c = y * cw + x;
+        this.ovx[c] = vx[c] * AIR_VLOSS; this.ovy[c] = vy[c] * AIR_VLOSS; this.opv[c] = pv[c] * AIR_PLOSS; this.ohv[c] = hv[c] + (AMBIENT - hv[c]) * 0.0005;
+      }
+      if (lo > hi) continue;
+      for (let x = lo; x <= hi; x++) {
       const c = y * cw + x;
       let dx = 0, dy = 0, dp = 0, dh = 0, k = 0;
-      for (let j = -1; j <= 1; j++) for (let i = -1; i <= 1; i++, k++) {
+      if (y > 1 && y < ch - 2 && x > 1 && x < cw - 2) {
+        // Randzellen ausgenommen: das 3×3-Gewicht ausgerollt (gesperrte Nachbarn zählen als die Mitte)
+        let n: number;
+        n = block[c - cw - 1] ? c : c - cw - 1; dx += vx[n] * KERNEL[0]; dy += vy[n] * KERNEL[0]; dp += pv[n] * KERNEL[0]; dh += hv[n] * KERNEL[0];
+        n = block[c - cw] ? c : c - cw; dx += vx[n] * KERNEL[1]; dy += vy[n] * KERNEL[1]; dp += pv[n] * KERNEL[1]; dh += hv[n] * KERNEL[1];
+        n = block[c - cw + 1] ? c : c - cw + 1; dx += vx[n] * KERNEL[2]; dy += vy[n] * KERNEL[2]; dp += pv[n] * KERNEL[2]; dh += hv[n] * KERNEL[2];
+        n = block[c - 1] ? c : c - 1; dx += vx[n] * KERNEL[3]; dy += vy[n] * KERNEL[3]; dp += pv[n] * KERNEL[3]; dh += hv[n] * KERNEL[3];
+        n = block[c] ? c : c; dx += vx[n] * KERNEL[4]; dy += vy[n] * KERNEL[4]; dp += pv[n] * KERNEL[4]; dh += hv[n] * KERNEL[4];
+        n = block[c + 1] ? c : c + 1; dx += vx[n] * KERNEL[5]; dy += vy[n] * KERNEL[5]; dp += pv[n] * KERNEL[5]; dh += hv[n] * KERNEL[5];
+        n = block[c + cw - 1] ? c : c + cw - 1; dx += vx[n] * KERNEL[6]; dy += vy[n] * KERNEL[6]; dp += pv[n] * KERNEL[6]; dh += hv[n] * KERNEL[6];
+        n = block[c + cw] ? c : c + cw; dx += vx[n] * KERNEL[7]; dy += vy[n] * KERNEL[7]; dp += pv[n] * KERNEL[7]; dh += hv[n] * KERNEL[7];
+        n = block[c + cw + 1] ? c : c + cw + 1; dx += vx[n] * KERNEL[8]; dy += vy[n] * KERNEL[8]; dp += pv[n] * KERNEL[8]; dh += hv[n] * KERNEL[8];
+      } else for (let j = -1; j <= 1; j++) for (let i = -1; i <= 1; i++, k++) {
         const f = KERNEL[k];
         const yy = y + j, xx = x + i;
         const n = yy > 0 && yy < ch - 1 && xx > 0 && xx < cw - 1 && !block[yy * cw + xx] ? yy * cw + xx : c;
@@ -1098,7 +1172,7 @@ export class Sim {
       if (x > 1 && x < cw - 2 && y > 1 && y < ch - 2) {
         const dwx = (Math.abs(vortArr[c + 1]) - Math.abs(vortArr[c - 1])) * 0.5;
         const dwy = (Math.abs(vortArr[c + cw]) - Math.abs(vortArr[c - cw])) * 0.5;
-        const norm = Math.hypot(dwx, dwy) + 0.001;
+        const norm = Math.sqrt(dwx * dwx + dwy * dwy) + 0.001;
         const wv = vortArr[c];
         dx += (VORTICITY / 5) * airCfg.swirl * (dwy / norm) * wv;
         dy += (VORTICITY / 5) * airCfg.swirl * (-dwx / norm) * wv;
@@ -1109,6 +1183,7 @@ export class Sim {
       ovy[c] = Math.max(-MAX_P, Math.min(MAX_P, dy));
       opv[c] = Math.max(MIN_P, Math.min(MAX_P, dp < 0 ? dp * 0.9 : dp)); // Unterdruck schwächer, absolutes Vakuum = −1 bar
       ohv[c] = dh + (AMBIENT - dh) * 0.0005;
+      }
     }
     this.vx = ovx; this.ovx = vx; this.vy = ovy; this.ovy = vy;
     this.pres = opv; this.opv = pv; this.hv = ohv; this.ohv = hv;
@@ -1866,6 +1941,7 @@ export class Sim {
     const sid = this.type[j];
     this.ctype[j] = sid;
     this.type[j] = SPRK;
+    this.netHot = true;
     this.life[j] = 4;
     this.volt[j] = v;
     const x = j % this.w, y = (j / this.w) | 0;
@@ -2409,6 +2485,8 @@ export class Sim {
   /** Stromnetz: Jeder zusammenhängende Verbund (8er-Nachbarschaft) aus Leitern, Verbrauchern, E-Wänden und geschlossenen Schaltern ist entweder AN oder AUS.
    *  Quellen: Batterie, „Power on“-Funke, wahre Logik-Bauteile (jede mit eigener Spannung; die höchste Spannung gewinnt). Der Zustand gilt sofort im ganzen
    *  Verbund und bleibt nach dem letzten Strom noch HOLD Schritte bestehen (kein Flackern). Funken schalten nur ein: sie heizen und zünden nichts. */
+  /** Gibt es (vielleicht) Quellen im Stromnetz? place() und Funken setzen es, netStep löscht es nach einem Scan ohne Fund */
+  netHot = true;
   netStep() {
     const { type, pwr, pwrList, w, h, ew, life, ctype, drv, volt } = this;
     // 1) Haltezeit herunterzählen: wer keinen Strom mehr bekommt, geht erst nach HOLD Schritten aus
@@ -2419,6 +2497,8 @@ export class Sim {
       else { pwr[q] = 0; drv[q] = 0; if (ew[q]) this.ewOpen[q] = 0; else if (POWERED[type[q]]) life[q] = 0; }
     }
     pwrList.length = m;
+    // Ohne Quelle im Netz (Batterie, Funke, Logik, WiFi) gibt es nichts zu tun: der Pixelscan läuft dann nur alle 16 Schritte zur Sicherheit
+    if (!this.netHot && (this.frame & 15) !== 0) return;
     const stamp = this.frame, ns = this.netStamp, st = this.netStack;
     st.length = 0;
     const isNode = (j: number) => { const t = type[j]; return ew[j] === 1 || (t !== 0 && (t === SPRK || E[t].conductor || POWERED[t] || (t === SWCH && ctype[j] === 1))); };
@@ -2427,10 +2507,12 @@ export class Sim {
     const n = w * h;
     // WiFi: ein Kanal sendet, sobald irgendein Block darauf Strom am Eingang hat
     this.wifiOn.fill(0);
-    for (let i = 0; i < n; i++) if (type[i] === ID.WIFI && this.logicInput(i, i % w, (i / w) | 0).on) this.wifiOn[(this.rules[ctype[i]] ?? this.rules[0]).n] = 1;
+    let anySrc = false;
+    for (let i = 0; i < n; i++) if (NETSRC[type[i]] && type[i] === ID.WIFI) { anySrc = true; if (this.logicInput(i, i % w, (i / w) | 0).on) this.wifiOn[(this.rules[ctype[i]] ?? this.rules[0]).n] = 1; }
     for (let i = 0; i < n; i++) {
       const t = type[i];
-      if (t === 0) continue;
+      if (!NETSRC[t]) continue;
+      anySrc = true;
       if (t === ID.BTRY) { sIdx.push(i); sV.push(V_BAT); sKind.push(0); }
       else if (t === SPRK) { sIdx.push(i); sV.push(volt[i]); sKind.push(1); }
       else if (LOGIC[t]) {
@@ -2439,6 +2521,7 @@ export class Sim {
         if (on) { sIdx.push(i); sV.push((this.rules[ctype[i]] ?? this.rules[0]).out); sKind.push(0); }
       }
     }
+    this.netHot = anySrc;
     if (!sIdx.length) return;
     const order = sIdx.map((_, k) => k).sort((a, b) => sV[b] - sV[a]); // höchste Spannung zuerst
     for (const k of order) {
