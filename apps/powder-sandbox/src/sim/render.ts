@@ -7,7 +7,8 @@ import { ELEMENTS as E, ID } from './elements';
 const FIRE_STOPS: [number, number, number, number][] = [[0, 200, 40, 0], [0.2, 235, 70, 0], [0.45, 255, 110, 10], [0.7, 255, 170, 40], [1, 255, 235, 170]];
 const FIRE_LUT = (() => { const o = new Uint8Array(256 * 3); for (let k = 0; k < 256; k++) { const f = k / 255; let a = FIRE_STOPS[0], b = FIRE_STOPS[FIRE_STOPS.length - 1]; for (let n = 1; n < FIRE_STOPS.length; n++) if (f <= FIRE_STOPS[n][0]) { a = FIRE_STOPS[n - 1]; b = FIRE_STOPS[n]; break; } const u = (f - a[0]) / (b[0] - a[0] || 1); for (let c = 0; c < 3; c++) o[k * 3 + c] = a[c + 1] + (b[c + 1] - a[c + 1]) * u; } return o; })();
 const FIRE_MAX_LIFE = (E[ID.FIRE].life ?? 70) * 1.4;
-export function fireCol(life: number) { const k = Math.max(0, Math.min(255, ((life / FIRE_MAX_LIFE) * 255) | 0)) * 3; return [FIRE_LUT[k], FIRE_LUT[k + 1], FIRE_LUT[k + 2]] as const; }
+/** Feuerfarbe nach Hitze: ~400 °C kräftiges Rot … ~1600 °C gelb-weiß */
+export function fireCol(temp: number) { const k = Math.max(0, Math.min(255, (((temp - 400) / 1200) * 255) | 0)) * 3; return [FIRE_LUT[k], FIRE_LUT[k + 1], FIRE_LUT[k + 2]] as const; }
 
 export const renderMethods = {
   color(this: Sim, i: number, t: number): [number, number, number] {
@@ -46,7 +47,7 @@ export const renderMethods = {
       if (t !== ID.FIRE) continue;
       const o = (((y / GLOW) | 0) * gw + ((x / GLOW) | 0)) * 3;
       {
-        const bb = fireCol(this.life[i]), f = Math.min(1, this.life[i] / FIRE_MAX_LIFE + 0.15) * 0.3 * GLOW_GAIN;
+        const bb = fireCol(this.temp[i]), f = Math.min(1, (this.temp[i] - 300) / 1200 + 0.15) * 0.3 * GLOW_GAIN;
         glowTmp[o] += bb[0] * f; glowTmp[o + 1] += bb[1] * f; glowTmp[o + 2] += bb[2] * f;
       }
     }
@@ -90,7 +91,7 @@ export const renderMethods = {
       if (!t || STATE[t] !== S_GAS) continue;
       const o = (((y / GLOW) | 0) * gw + ((x / GLOW) | 0)) * 4;
       if (t === ID.FIRE) { // Flammen weich: helle Schwarzkörperfarbe, doppelt gewichtet (deckender)
-        const fc = fireCol(this.life[i]);
+        const fc = fireCol(this.temp[i]);
         gasTmp[o] += fc[0] * 2; gasTmp[o + 1] += fc[1] * 2; gasTmp[o + 2] += fc[2] * 2; gasTmp[o + 3] += 2; continue;
       }
       const c = this.color(i, t);
@@ -219,7 +220,7 @@ export const renderMethods = {
         let cr = base[0], cg = base[1], cb = base[2];
         if (t === ID.FIRE) {
           const bb = blackbody(temp[i]);
-          const fc = fireCol(life[i]); cr = fc[0]; cg = Math.min(255, fc[1] + v * 15); cb = fc[2]; void bb; // deutlich heller: Flammen leuchten gelb-orange
+          const fc = fireCol(temp[i]); cr = fc[0]; cg = Math.min(255, fc[1] + v * 15); cb = fc[2]; void bb; // deutlich heller: Flammen leuchten gelb-orange
         } else if (t === SPRK) { cr = cr * 0.3 + 255 * 0.7; cg = cg * 0.3 + 225 * 0.7; cb = cb * 0.3 + 140 * 0.7; } // Funke = Leiter unter Strom: gleiches leichtes Warmleuchten wie das Netz, kein gelber Fremdkörper mehr
         else if (st === S_ENERGY) { cr = base[0]; cg = base[1]; cb = base[2]; }
         else if (t === ID.NEON && life[i] > 0) { cr = 255; cg = 80; cb = 60; }
@@ -255,7 +256,7 @@ export const renderMethods = {
         if (st === S_GAS && view === 'normal') {
           // Flammen halbtransparent – das Leuchten kommt aus dem Glow-Puffer
           // Flamme: heißer Kern (gelb-weiß) deckt stark, kühle Ränder und Spitzen werden dunkelrot und durchsichtig
-          const a = t === ID.FIRE ? Math.max(0.6, Math.min(1, 0.6 + life[i] / FIRE_MAX_LIFE * 0.5 + v * 0.1)) : 0.35;
+          const a = t === ID.FIRE ? Math.max(0.6, Math.min(1, 0.6 + (tt - 400) / 1200 * 0.5 + v * 0.1)) : 0.35;
           
           r += (cr - r) * a; g += (cg - g) * a; b += (cb - b) * a;
         } else { r = cr; g = cg; b = cb; }

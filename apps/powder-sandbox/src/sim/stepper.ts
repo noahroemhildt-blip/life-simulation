@@ -1,7 +1,7 @@
 /** Feste Simulationsrate: die Simulation läuft unabhängig von der Bildwiederholrate des Monitors */
 export const SIM_HZ = 60;
 /** Höchstzahl nachgeholter Schritte pro Bild (verhindert eine Abwärtsspirale auf langsamen Rechnern) */
-export const MAX_CATCHUP = 4;
+export const MAX_CATCHUP = 2;
 /** Toleranz (ms): ein Bild, das um etwas weniger als einen Schritt zu kurz ist, zählt trotzdem – glättet Jitter */
 const TOLERANCE_MS = 1.5;
 /** Bilder, die nur um Timer-Jitter von genau einem Schritt abweichen, zählen exakt als ein Schritt (vsync-Monitore mit 60 Hz) */

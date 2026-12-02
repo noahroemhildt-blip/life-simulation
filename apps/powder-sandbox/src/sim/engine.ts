@@ -124,7 +124,7 @@ const FISSION_T = 8000;
 /** Verbrennendes Gas: Expansion der heißen Reaktionsprodukte → Druckpuls je verbranntem Pixel = Explosivwert × CHEM_P × GAS_BURN_P (die Gaswolke brennt schnell ab, die Pulse addieren sich zur Druckwelle) */
 export const gasBurn = { p: 0.12 };
 /** Feuer: Wahrscheinlichkeit je Schritt, dass ein brennbarer Nachbar direkt entzündet wird (wie im Powder Toy) */
-export const fireCfg = { spread: 0.08, /** Chance je Schritt, eine Flamme in eine leere Nachbarzelle zu setzen (Lebensdauer halbiert sich, damit es ausbrennt) */ empty: 0.25 };
+export const fireCfg = { spread: 0.16, /** Chance je Schritt, eine Flamme in eine leere Nachbarzelle zu setzen (Lebensdauer halbiert sich, damit es ausbrennt) */ empty: 0.5 };
 
 // Stoffdaten vorberechnen: Dichte & Wärmeleitwert je (Stoff, Zustand)
 const RHO = new Float32Array(E.length * 3);
@@ -982,6 +982,16 @@ export class Sim {
         if (t === ID.WALL) { this.blockNext[ci] = 1; continue; }
         if (t === CLNE || t === PIPE) { this.blockNext[ci] = 1; if (t === CLNE) this.cloneStep(i, x, y); else this.pipeStep(i, x, y); continue; }
         if (this.moved[i] === this.frame) continue;
+        // Schnellpfad: ruhender Stoff (Pulver, Flüssigkeit, Feststoff, Gas) im Inneren eines gleichartigen Bereichs (rundum derselbe Stoff, kein Gefälle,
+        // keine Bewegung) hat nichts zu tun – es wird nur jeden 8. Schritt vollständig gerechnet (Wärmeleitung, Phasenwechsel)
+        if (((this.frame + i) & 7) !== 0 && STATE[t] !== S_ENERGY && (ALIVE[t] !== 1 || (STATE[t] === S_GAS && t !== ID.FIRE && !E[t].decay)) && !life[i] && !wet[i] && !lat[i] && !this.dmg[i]
+          && x > 0 && x < w - 1 && y > 0 && y < h - 1) {
+          const a = type[i - 1], b = type[i + 1], u = type[i - w], d = type[i + w];
+          if ((a === t || a === ID.WALL) && (b === t || b === ID.WALL) && (u === t || u === ID.WALL) && (d === t || d === ID.WALL)) {
+            const dT = temp[i] - temp[i - w], dB = temp[i] - temp[i + w];
+            if (dT < 1 && dT > -1 && dB < 1 && dB > -1 && this.moved[i] < this.frame - 3 && this.moved[i - w] < this.frame - 3) continue;
+          }
+        }
         this.update(i, x, y, t);
         if (type[i] !== t) chg[k] = 1;
       }
@@ -1324,7 +1334,7 @@ export class Sim {
       // Ruß: Flammen blasen Rauch ins Konzentrationsfeld – Brennstoff-Flammen (Holz, Öl, Kohle …) deutlich mehr als Gasflammen
       // Flammengas ins Feld: die Flamme ist eine heiße, dichte Gaswolke, die sich selbst ausbreitet und umliegendes Material aufheizt
       if (this.gf.gw && !gasPixels.on && rnd() < 0.6 && this.gf.at(GAS_FLAM, x, y) < 5) this.gf.add(x, y - 1, GAS_FLAM, this.ctype[i] ? 0.5 : 0.35, Math.max(700, temp[i]));
-      if (this.gf.gw && rnd() < (this.ctype[i] ? 0.16 : 0.07) * (gasPixels.on ? 0.4 : 1) && this.gf.at(GAS_SMKE, x, y) < 7) this.gf.add(x, y - 1, GAS_SMKE, this.ctype[i] ? 1.1 : 0.7, Math.max(250, temp[i] * 0.5));
+      if (this.gf.gw && rnd() < (this.ctype[i] ? 0.16 : 0.07) * (gasPixels.on ? 0.2 : 1) && this.gf.at(GAS_SMKE, x, y) < 7) this.gf.add(x, y - 1, GAS_SMKE, this.ctype[i] ? 1.1 : 0.7, Math.max(250, temp[i] * 0.5));
     }
     if (n >= 0 && this.react(i, x, y, t, n)) return;
     if (SYM_OF[t] && st !== S_GAS && this.gf.active && this.fieldReact(i, x, y, t)) return;
@@ -1348,6 +1358,14 @@ export class Sim {
     const wy = supported && airCfg.aboveWind ? y - CELL : y;
     this.sample2(this.vx, this.vy, x, wy);
     const ax = this.sax, ay = this.say;
+    // Schnellpfad: aufliegendes Korn in ruhiger Luft ohne Druck – keine Mitnahme, kein Druckschub, keine Rückwirkung auf die Luft
+    if (supported && ax * ax + ay * ay < 1e-5 && this.pres[c] < 0.02 && this.pres[c] > -0.02) {
+      const cs = Math.max(airCfg.pullMin, Math.min(airCfg.pullMax, (ph.adv * 60 / Math.sqrt(this.dens(i))) * AD[t])) * airCfg.stick;
+      this.pvx[i] = this.pvx[i] * ph.loss - this.pvx[i] * cs; this.pvy[i] = Math.min(9, this.pvy[i] * ph.loss - this.pvy[i] * cs + ph.grav);
+      if (this.moveVel(i, x, y)) return;
+      this.move(i, x, y, st, t);
+      return;
+    }
     // Luftwiderstand: jedes Teilchen wird zur Windrichtung seiner Luftzelle gezogen – leichte Stoffe stark, schwere kaum
     const dn = this.dens(i);
     const couple = st === S_GAS ? 0.6 : Math.max(airCfg.pullMin, Math.min(airCfg.pullMax, (ph.adv * 60 / Math.sqrt(dn)) * AD[t]));
