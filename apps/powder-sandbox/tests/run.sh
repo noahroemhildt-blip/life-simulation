@@ -5,9 +5,9 @@ set -u
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"; SIM="$ROOT/src/sim"; OUT="$(mktemp -d)"; trap 'rm -rf "$OUT"' EXIT
 # Schutz: engine.ts wurde schon einmal durch einen Restore mit einer Textzeile überschrieben
 LINES=$(wc -l < "$SIM/engine.ts"); if [ "$LINES" -lt 2000 ]; then echo "FEHLER engine.ts hat nur $LINES Zeilen (überschrieben?)"; exit 1; fi
-TSC="${TSC:-tsc}"; command -v "$TSC" >/dev/null 2>&1 || TSC="npx --no-install tsc"
-$TSC --ignoreConfig --outDir "$OUT" --module commonjs --target es2022 --skipLibCheck --noEmitOnError false \
-  "$SIM/engine.ts" "$SIM/logic.ts" "$SIM/elements.ts" "$SIM/gasfield.ts" "$SIM/periodic.ts" "$SIM/periodicdata.ts" "$SIM/periodicelements.ts" "$SIM/valence.ts" "$SIM/reactivity.ts" "$SIM/thermo.ts" "$SIM/worldgen.ts" "$SIM/exportState.ts" "$SIM/warmup.ts" || true
+TSC="${TSC:-tsc}"; command -v "$TSC" >/dev/null 2>&1 || TSC="$(cd "$ROOT" && npm root)/.bin/tsc"; [ -x "${TSC%% *}" ] || command -v "$TSC" >/dev/null 2>&1 || TSC="$ROOT/../../node_modules/.bin/tsc"
+(cd "$OUT" && $TSC --outDir "$OUT" --module commonjs --target es2022 --skipLibCheck --noEmitOnError false \
+  "$SIM/engine.ts" "$SIM/logic.ts" "$SIM/elements.ts" "$SIM/gasfield.ts" "$SIM/periodic.ts" "$SIM/periodicdata.ts" "$SIM/periodicelements.ts" "$SIM/valence.ts" "$SIM/reactivity.ts" "$SIM/thermo.ts" "$SIM/worldgen.ts" "$SIM/exportState.ts" "$SIM/warmup.ts") || true
 echo '{"type":"commonjs"}' > "$OUT/package.json"
 FAIL=0
 for f in "$ROOT"/tests/checks/*.cjs; do
