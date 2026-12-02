@@ -68,7 +68,6 @@ export const CATEGORIES: { id: Category; label: string }[] = [
   { id: 'logic', label: 'Logic' },
   { id: 'nuclear', label: 'Nuclear' },
   { id: 'tools', label: 'Tools' },
-  { id: 'element', label: 'Elements' },
 ];
 
 export const ELEMENTS: ElementDef[] = [

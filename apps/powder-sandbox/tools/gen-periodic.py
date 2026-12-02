@@ -6,6 +6,10 @@ els = json.load(open(sys.argv[1]))['elements']
 def first(v): return v[0] if v else None
 def num(v): return 'null' if v is None else repr(round(v, 6) if isinstance(v, float) else v)
 def s(v): return json.dumps(v, ensure_ascii=False)
+# Korrekturen, wo die Quelle von gängigen Literaturwerten abweicht (Kelvin): Siedepunkte von Ni, Y, Ir (CRC Handbook)
+FIX = {'Ni': {'boil': 3186.0}, 'Y': {'boil': 3618.0}, 'Ir': {'boil': 4701.0}}
+for e in els:
+    for k, v in FIX.get(e['symbol'], {}).items(): e[k] = v
 out = []
 out.append("// ERZEUGT von tools/gen-periodic.py – nicht von Hand ändern.\n// Quelle: Periodic-Table-JSON (https://github.com/Bowserinator/Periodic-Table-JSON), Lizenz CC BY-SA 3.0, Daten aus Wikipedia.\n// Einheiten: Masse u · Dichte kg/m³ (Gase: g/L = kg/m³) · Schmelz-/Siedepunkt K · Radien pm · Ionisierungs-/Elektronenaffinitätsenergie kJ/mol · molare Wärmekapazität J/(mol·K).")
 out.append("export interface PRaw { z: number; sym: string; name: string; mass: number; group: number | null; period: number; block: string; cat: string; phase: string; cpk: string | null; cfg: string; en: number | null; ea: number | null; ie1: number | null; rCov: number | null; rVdw: number | null; melt: number | null; boil: number | null; dens: number | null; cm: number | null }")

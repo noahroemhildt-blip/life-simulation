@@ -4,6 +4,7 @@ import { Rule, defaultRule, MAX_RULES, Cond, isBool, describe } from './logic';
 import { PERIODIC } from './periodic';
 import { ELEMENT_KEY } from './periodicelements';
 import { reaction } from './valence';
+import { AIR_RX, AirRx, WATER_RX, WaterRx } from './reactivity';
 import { COHESION, CV_REF, FUEL, GAS_CV_FLOOR, cpOf, fusionK, reposeOf, toppleParams } from './thermo';
 
 // Luftsimulation nach dem Vorbild von The Powder Toy (src/simulation/Air.cpp):
@@ -39,6 +40,9 @@ const SUBID = E.map((e) => ID[e.sub ?? e.key]);
 /** Typ-ID → Elementsymbol (Reinstoffe des Periodensystems; sonst leer) für das Valenzmodell */
 const SYM_OF: string[] = E.map(() => '');
 for (const p of PERIODIC) { const k = ELEMENT_KEY[p.sym]; const id = k ? ID[k] : E.findIndex((e) => e.cat === 'element' && e.name === p.name); if (id > 0) SYM_OF[id] = p.sym; }
+/** Wasser- und Luftreaktivität je Typ-ID (Alkali- und Erdalkalimetalle) */
+const WRX: (WaterRx | undefined)[] = SYM_OF.map((s) => WATER_RX[s]);
+const ARX: (AirRx | undefined)[] = SYM_OF.map((s) => AIR_RX[s]);
 /** Bekannte Verbindungen behalten ihren abgestimmten Stoff, alle übrigen Paare werden Verbindungsklassen (OXID … MOLG) mit dem Kation im ctype */
 const KNOWN_PRODUCT: Record<string, string> = { 'Na+Cl': 'SALT', 'H+O': 'WATR', 'C+O': 'CO2', 'Fe+O': 'RUST', 'H+N': 'AMMO', 'Si+O': 'SAND' };
 const CLASS_ID: Record<string, number> = { oxide: ID.OXID, halide: ID.HALD, sulfide: ID.SLFD, nitride: ID.NTRD, hydride: ID.HYDD, carbide: ID.CRBD, molecular: ID.MOLG };
@@ -138,6 +142,7 @@ const COH = E.map((e) => COHESION[e.key] ?? 0);
 const ALIVE = new Uint8Array(E.length);
 E.forEach((e, i) => { const st = STATE[i]; if (st === S_GAS || st === S_ENERGY || e.decay || e.selfHeat || e.heater) ALIVE[i] = 1; });
 for (const k of ['FIRE', 'SPRK', 'CLNE', 'PIPE', 'INST', 'TSNS', 'PSNS', 'LSNS', 'BTRY', 'SALT', 'ACID', 'PLNT', 'LAVA', 'MELT', 'SODM', 'LITH', 'DEUT', 'CAUS', 'CMNT', 'PSCN', 'NSCN', 'SWCH', 'VAPR', 'DSTG', 'ALGA', 'DPLT', 'TREE', 'TBUD', 'LAMP', 'FAN', 'LASR', 'SOLR', 'TCPL', 'PELT', 'EMAG', 'IRNP', 'SILA', 'SLRY', 'HYDL', 'ACDS', 'FERM', 'DIGE'] as const) if (ID[k] !== undefined) ALIVE[ID[k]] = 1;
+for (let i = 0; i < E.length; i++) if (WRX[i] || ARX[i]) ALIVE[i] = 1; // reaktive Metalle bleiben wach, damit Wasser- und Luftkontakt laufend geprüft wird
 /** Lebewesen (Pflanze, Alge, Totpflanze, Baumsamen, Baumknospe): eigene Wachstums-/Zerfallsregeln in lifeStep() */
 const LIFEK = new Uint8Array(E.length);
 for (const k of ['PLNT', 'ALGA', 'DPLT', 'TREE', 'TBUD', 'SILA', 'SLRY', 'HYDL', 'ACDS', 'FERM']) LIFEK[ID[k]] = 1;
@@ -1838,6 +1843,8 @@ export class Sim {
     const tn = type[n];
     if (!tn) return false;
     const nx = n % this.w, ny = (n / this.w) | 0;
+    const wr = WRX[t];
+    if (wr && (tn === ID.WATR || tn === ID.SLTW) && this.waterReact(i, x, y, t, n, nx, ny, wr)) return true;
     switch (t) {
       case ID.FIRE: {
         const Sn = E[this.sub(n)];
@@ -1866,12 +1873,6 @@ export class Sim {
         if (E[this.sub(n)].flammable && rnd() < 0.2) this.ignite(n, nx, ny);
         return false;
       case ID.SODM: case ID.LITH:
-        if ((tn === ID.WATR || tn === ID.SLTW) && rnd() < 0.3) {
-          // 2 Na + 2 H₂O → 2 NaOH + H₂ (stark exotherm)
-          this.change(n, 'HYDR'); temp[n] = 600; temp[i] += 250; this.addPressure(x, y, 1);
-          if (rnd() < 0.3) { this.place(i, ID.FIRE, 900); }
-          return true;
-        }
         if (t === ID.SODM && tn === ID.CHLR && rnd() < 0.2) { this.change(i, 'SALT'); type[n] = 0; temp[i] += 400; return true; }
         return false;
       case ID.DEUT:
@@ -1897,13 +1898,32 @@ export class Sim {
     return SYM_OF[t] && SYM_OF[tn] ? this.valenceReact(i, x, y, t, n, tn) : false;
   }
 
+  /** Alkali-/Erdalkalimetall im Wasser: Metall → Hydroxid, ein Teil des Wassers → Wasserstoff, Reaktionswärme erhitzt das Wasser (Dampf), je nach Metall
+   *  entzündet sich der Wasserstoff (K) oder es kommt zur Explosion (Rb, Cs) */
+  waterReact(i: number, x: number, y: number, t: number, n: number, nx: number, ny: number, wr: WaterRx): boolean {
+    const { temp } = this;
+    if (Math.max(temp[i], temp[n]) < wr.minT || rnd() > wr.rate * 2.5) return false; // je Bild wird nur ein zufälliger der 8 Nachbarn geprüft
+    this.place(i, wr.alkali ? ID.CAUS : ID.OXID, 90);
+    if (!wr.alkali) this.ctype[i] = t;
+    this.moved[i] = this.frame;
+    const h2 = rnd() < 0.5;
+    if (h2) { this.place(n, ID.HYDR, temp[n] + wr.dT); this.moved[n] = this.frame; } else temp[n] += wr.dT;
+    this.hv[this.cell(x, y)] += wr.dT * 0.05;
+    this.addPressure(x, y, 0.15 + wr.blast * 0.3);
+    if (h2 && rnd() < wr.ignite) this.ignite(n, nx, ny);
+    if (wr.blast >= 1 && rnd() < wr.blast / 12) { this.blast(x, y, wr.blast * 1.5); this.place(n, ID.FIRE, 1500); }
+    return true;
+  }
+
   /** Valenzmodell (valence.ts): zwei Elemente verbinden sich ab ihrer Zündtemperatur, die Reaktionswärme heizt das Produkt */
   valenceReact(i: number, x: number, y: number, t: number, n: number, tn: number): boolean {
     const r = vreact(t, tn);
     if (!r) return false;
     const T = (this.temp[i] + this.temp[n]) * 0.5;
-    if (T < r.tact || rnd() > 0.25 * Math.min(1, 0.1 + (T - r.tact) / 120)) return false;
-    this.place(i, r.prod, T + r.dT);
+    // Kontakt mit Sauerstoff-Pixeln: Alkali-/Erdalkalimetalle laufen unter ihrer Zündtemperatur nur langsam an
+    const ar = tn === ID.OXYG ? ARX[t] : t === ID.OXYG ? ARX[tn] : undefined;
+    if (ar ? rnd() >= (T >= ar.ignitC ? 0.25 : ar.room) : T < r.tact || rnd() > 0.25 * Math.min(1, 0.1 + (T - r.tact) / 120)) return false;
+    this.place(i, r.prod, T + (ar && T < ar.ignitC ? r.dT * 0.03 : r.dT));
     if (r.cat) this.ctype[i] = r.cat;
     this.type[n] = 0;
     this.moved[i] = this.frame;
@@ -1916,7 +1936,10 @@ export class Sim {
     const T = this.temp[i];
     for (let k = 0; k < FIELD_REACTIVE.length; k++) {
       const ge = FIELD_REACTIVE[k], r = vreact(t, ge);
-      if (!r || T < r.tact || rnd() > 0.12 * Math.min(1, 0.1 + (T - r.tact) / 120)) continue;
+      if (!r) continue;
+      // Alkali-/Erdalkalimetalle: unter der Zündtemperatur nur Anlaufen (Oxidhaut), darüber Verbrennung
+      const ar = ge === ID.OXYG ? ARX[t] : undefined;
+      if (ar ? rnd() >= (T >= ar.ignitC ? 0.12 : ar.room) : T < r.tact || rnd() > 0.12 * Math.min(1, 0.1 + (T - r.tact) / 120)) continue;
       const sp = GAS_OF[ge];
       if (sp < 0) continue;
       // Gas liegt nur in freien Zellen: das eigene Pixel und die vier Nachbarn absuchen
@@ -1927,10 +1950,11 @@ export class Sim {
       }
       if (gx < 0) continue;
       this.gf.take(sp, gx, gy, 0.5);
-      this.place(i, r.prod, T + r.dT);
+      const dT = ar && T < ar.ignitC ? r.dT * 0.03 : r.dT; // Anlaufen unter der Zündtemperatur gibt kaum Wärme ab
+      this.place(i, r.prod, T + dT);
       if (r.cat) this.ctype[i] = r.cat;
       this.moved[i] = this.frame;
-      if (STATE[r.prod] === S_GAS) this.addPressure(x, y, Math.min(2, r.dT / 600));
+      if (STATE[r.prod] === S_GAS) this.addPressure(x, y, Math.min(2, dT / 600));
       return true;
     }
     return false;
