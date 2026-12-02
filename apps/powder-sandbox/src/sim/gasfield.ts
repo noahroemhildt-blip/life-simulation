@@ -118,7 +118,7 @@ const MATMASK = GAS_SPECIES.reduce((m, sp, s) => (sp.rx && sp.burn === Infinity 
 export const FLAME = { IGN_BASE: 0.06, IGN_GAIN: 0.1, IGN_MAX: 0.5 };
 const { IGN_BASE, IGN_GAIN, IGN_MAX } = FLAME;
 
-/** Prototyp: Gase als echte Pixel statt als Mengenfeld (Flammengas bleibt im Feld). Feldwerte (Auftrieb, Diffusion, Zerfall) steuern die Pixelbewegung. */
+/** Gase (und Flammen) als echte Pixel statt als Mengenfeld. Das Feld dient nur noch zum Umwandeln alter Spielstände. Feldwerte (Auftrieb, Diffusion, Zerfall) steuern die Pixelbewegung. */
 export const gasPixels = { on: true, buoy: BUOY };
 
 export class GasField {
@@ -168,17 +168,27 @@ export class GasField {
   /** Gasmenge `amount` der Art s an Pixel (x, y) einleiten (Temperatur wird massengewichtet gemischt) */
   add(x: number, y: number, s: number, amount: number, temp: number) {
     if (x < 0 || y < 0 || x >= this.w || y >= this.h) return;
-    if (gasPixels.on && s !== GAS_FLAM && this.spawn) {
+    if (gasPixels.on && this.spawn) {
+      const eid = s === GAS_FLAM ? ID.FIRE : GAS_SPECIES[s].eid;
       const c0 = (y >> 1) * this.gw + (x >> 1), pd = this.pend[s] ??= new Float32Array(this.gw * this.gh);
       pd[c0] += amount;
-      while (pd[c0] >= 1) { if (!this.spawn(x, y, GAS_SPECIES[s].eid, temp)) break; pd[c0] -= 1; }
-      if (pd[c0] > 0 && pd[c0] < 1 && Math.random() < pd[c0] * 0.5 && this.spawn(x, y, GAS_SPECIES[s].eid, temp)) pd[c0] = 0;
+      while (pd[c0] >= 1) { if (!this.spawn(x, y, eid, temp)) break; pd[c0] -= 1; }
+      if (pd[c0] > 0 && pd[c0] < 1 && Math.random() < pd[c0] * 0.5 && this.spawn(x, y, eid, temp)) pd[c0] = 0;
+      if (pd[c0] > 4) pd[c0] = 4; // Volumen-Deckel: was keinen Platz findet, verfällt (sonst staut sich unbegrenzt Gas)
       return;
     }
     const cx = x >> 1, cy = y >> 1, c = cy * this.gw + cx, tot = this.total(c);
     this.temp[c] = tot > 0 ? (this.temp[c] * tot + temp * amount) / (tot + amount) : temp;
     this.conc[s][c] += amount;
     this.mark(cx, cy, 1 << s); this.active = true;
+  }
+
+  /** Alte Spielstände: Feldmengen in Pixel umwandeln und das Feld leeren */
+  toPixels() {
+    if (!this.spawn) return;
+    const gw = this.gw, gh = this.gh;
+    for (let s = 0; s < NS; s++) { const a = this.conc[s]; for (let c = 0; c < gw * gh; c++) { const m = a[c]; if (m > 0.05) { a[c] = 0; this.add((c % gw) * 2, ((c / gw) | 0) * 2, s, m, this.temp[c]); } } }
+    this.clear();
   }
 
   /** Menge der Art s an Pixel (x, y) */

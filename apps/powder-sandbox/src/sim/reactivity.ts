@@ -25,7 +25,7 @@ export const WATER_RX: Record<string, WaterRx> = {
   Cs: { rate: 0.25, minT: -50, dT: 900, ignite: 1, blast: 10, alkali: true },
   Fr: { rate: 0.25, minT: -50, dT: 900, ignite: 1, blast: 10, alkali: true },
   Mg: { rate: 0.004, minT: 60, dT: 120, ignite: 0.05, blast: 0, alkali: false },
-  Ca: { rate: 0.003, minT: -50, dT: 90, ignite: 0.01, blast: 0, alkali: false },
+  Ca: { rate: 0.0015, minT: -50, dT: 90, ignite: 0.01, blast: 0, alkali: false },
   Sr: { rate: 0.008, minT: -50, dT: 130, ignite: 0.03, blast: 0, alkali: false },
   Ba: { rate: 0.02, minT: -50, dT: 220, ignite: 0.12, blast: 0.3, alkali: false },
   Ra: { rate: 0.025, minT: -50, dT: 240, ignite: 0.15, blast: 0.3, alkali: false },

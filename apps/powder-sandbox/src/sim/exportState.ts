@@ -1,6 +1,6 @@
 import { Rule, sanitizeRule } from './logic';
 import { ELEMENTS, ID } from './elements';
-import { GAS_SPECIES } from './gasfield';
+import { GAS_SPECIES, gasPixels } from './gasfield';
 import { CELL, Sim } from './engine';
 
 export const SAVE_FORMAT = 'powder-sandbox-save';
@@ -308,6 +308,7 @@ export function loadSnapshot(snap: unknown): { sim: Sim; skipped: number } {
     });
     if (gs.temperatureC) { const t = decode(gs.temperatureC, 'float32', gn, 'gas.temperatureC'); for (let i = 0; i < gn; i++) sim.gf.temp[i] = Number.isFinite(t[i]) ? t[i] : 22; }
     sim.gf.rebuild();
+    if (gasPixels.on) sim.gf.toPixels();
   }
 
   // Derived state

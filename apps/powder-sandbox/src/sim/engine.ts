@@ -1318,8 +1318,8 @@ export class Sim {
       this.pvy[i] -= rnd() * 0.05;
       // Ruß: Flammen blasen Rauch ins Konzentrationsfeld – Brennstoff-Flammen (Holz, Öl, Kohle …) deutlich mehr als Gasflammen
       // Flammengas ins Feld: die Flamme ist eine heiße, dichte Gaswolke, die sich selbst ausbreitet und umliegendes Material aufheizt
-      if (this.gf.gw && rnd() < 0.6 && this.gf.at(GAS_FLAM, x, y) < 5) this.gf.add(x, y - 1, GAS_FLAM, this.ctype[i] ? 0.5 : 0.35, Math.max(700, temp[i]));
-      if (this.gf.gw && rnd() < (this.ctype[i] ? 0.16 : 0.07) && this.gf.at(GAS_SMKE, x, y) < 7) this.gf.add(x, y - 1, GAS_SMKE, this.ctype[i] ? 1.1 : 0.7, Math.max(250, temp[i] * 0.5));
+      if (this.gf.gw && !gasPixels.on && rnd() < 0.6 && this.gf.at(GAS_FLAM, x, y) < 5) this.gf.add(x, y - 1, GAS_FLAM, this.ctype[i] ? 0.5 : 0.35, Math.max(700, temp[i]));
+      if (this.gf.gw && rnd() < (this.ctype[i] ? 0.16 : 0.07) * (gasPixels.on ? 0.4 : 1) && this.gf.at(GAS_SMKE, x, y) < 7) this.gf.add(x, y - 1, GAS_SMKE, this.ctype[i] ? 1.1 : 0.7, Math.max(250, temp[i] * 0.5));
     }
     if (n >= 0 && this.react(i, x, y, t, n)) return;
     if (SYM_OF[t] && st !== S_GAS && this.gf.active && this.fieldReact(i, x, y, t)) return;
@@ -2081,7 +2081,8 @@ export class Sim {
         const sp = GAS_SPECIES[gk];
         if (sp.decay && rnd() < sp.decay * 4) { this.type[i] = 0; return; }
         const v = buoy * gasPixels.buoy;
-        const vy = rnd() < Math.abs(v) ? (v > 0 ? -1 : 1) : 0;
+        const up = y > 0 ? this.type[i - this.w] : 0, inLiq = (up && STATE[up] === S_LIQUID) || (y + 1 < this.h && STATE[this.type[i + this.w]] === S_LIQUID);
+        const vy = inLiq ? -1 : rnd() < Math.abs(v) ? (v > 0 ? -1 : 1) : 0; // Blasen in Flüssigkeit steigen sofort auf
         const wander = rnd() < sp.diff * 6;
         const dx = wander ? (rnd() < 0.5 ? -1 : 1) : 0, dy = vy || (wander && rnd() < 0.3 ? (rnd() < 0.5 ? -1 : 1) : 0);
         if ((dx || dy) && this.tryMove(i, x, y, dx, dy) >= 0) return;
