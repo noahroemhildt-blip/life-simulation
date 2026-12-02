@@ -21,7 +21,7 @@ export function decayFromHalfLife(sec: number): number {
 function stateOf(p: PElement): State {
   if (p.phase20 === 'gas') return 'gas';
   if (p.phase20 === 'liquid') return 'liquid';
-  return p.metal ? 'solid' : 'powder';
+  return 'powder'; // alle Feststoffe des Periodensystems sind Pulver (Metalle wie Nichtmetalle)
 }
 
 export function periodicElements(taken: string[]): ElementDef[] {

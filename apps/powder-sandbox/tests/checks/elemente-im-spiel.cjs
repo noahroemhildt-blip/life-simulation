@@ -11,7 +11,7 @@ const neu = ELEMENTS.filter((e) => e.cat === 'element');
 ok('neue Elemente: ' + neu.length + ' (118 − 32 vorhandene)', neu.length === 118 - Object.keys(PE.ELEMENT_KEY).length);
 ok('neue Stoffe haben Dichte, Wärmeleitung, Schmelz-/Siedepunkt, Zustand', neu.every((e) => e.rho && e.rho.every((x) => x > 0) && e.k && e.melt != null && e.boil != null && e.boil > e.melt && ['solid', 'powder', 'liquid', 'gas'].includes(e.state)));
 const by = (n) => neu.find((e) => e.name === n);
-ok('Brom flüssig · Krypton Gas · Selen Pulver · Calcium fest und leitend', by('Bromine').state === 'liquid' && by('Krypton').state === 'gas' && by('Selenium').state === 'powder' && by('Calcium').state === 'solid' && by('Calcium').conductor === true);
+ok('Brom flüssig · Krypton Gas · Selen Pulver · Calcium Pulver und leitend (alle Feststoffe des Periodensystems sind Pulver)', by('Bromine').state === 'liquid' && by('Krypton').state === 'gas' && by('Selenium').state === 'powder' && by('Calcium').state === 'powder' && by('Calcium').conductor === true);
 ok('Radioaktive neue Stoffe zerfallen (Radium, Americium, Oganesson: decay > 0 und ≤ 0,01)', ['Radium', 'Americium', 'Oganesson'].every((n) => by(n).decay > 0 && by(n).decay <= 0.01) && by('Oganesson').decay >= by('Americium').decay && by('Americium').decay >= by('Radium').decay * 0 );
 ok('Eisen ist weiter METL, Kupfer WIRE (vorhandene Reinstoffe nicht doppelt)', PE.ELEMENT_KEY.Fe === 'METL' && PE.ELEMENT_KEY.Cu === 'WIRE' && !neu.some((e) => e.name === 'Iron' || e.name === 'Copper'));
 

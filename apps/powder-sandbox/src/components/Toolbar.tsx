@@ -1,4 +1,5 @@
-import { Download, Pause, Play, SkipForward, Upload, ZoomIn } from 'lucide-react';
+import { useEffect, useRef, useState } from 'react';
+import { Atom, Download, Pause, Play, SkipForward, Upload, ZoomIn } from 'lucide-react';
 import { Tool } from './SimCanvas';
 import { cn } from '@project/components/lib/utils';
 import { CATEGORIES, Category, ELEMENTS, COMMONNESS } from '../sim/elements';
@@ -28,10 +29,26 @@ interface Props {
 const textOn = ([r, g, b]: number[]) => (r * 0.299 + g * 0.587 + b * 0.114 > 140 ? '#111' : '#fff');
 
 export default function Toolbar(p: Props) {
+  const [tableOpen, setTableOpen] = useState(false);
+  const root = useRef<HTMLDivElement>(null);
+  // Periodensystem schließt mit Esc und beim Klick daneben
+  useEffect(() => {
+    if (!tableOpen) return;
+    const key = (e: KeyboardEvent) => { if (e.key === 'Escape') setTableOpen(false); };
+    const down = (e: MouseEvent) => { if (root.current && !root.current.contains(e.target as Node)) setTableOpen(false); };
+    window.addEventListener('keydown', key); window.addEventListener('mousedown', down);
+    return () => { window.removeEventListener('keydown', key); window.removeEventListener('mousedown', down); };
+  }, [tableOpen]);
   const items = ELEMENTS.filter((e) => e.cat === p.tab && !e.hidden).sort((a, b) => (COMMONNESS[a.key] ?? 999) - (COMMONNESS[b.key] ?? 999));
   return (
-    <div className="bg-card select-none">
+    <div ref={root} className="relative bg-card select-none">
+      {tableOpen && (
+        <div className="absolute bottom-full left-0 z-30 max-h-[70vh] w-screen max-w-[820px] overflow-y-auto border border-b-0 bg-card shadow-lg">
+          <PeriodicTable selected={p.selected} setSelected={(k) => { p.setSelected(k); setTableOpen(false); }} />
+        </div>
+      )}
       <div className="flex items-center gap-1 overflow-x-auto px-1.5 pt-1">
+        <Mini title="Periodic table – all 118 elements (Esc closes)" onClick={() => setTableOpen((o) => !o)} active={tableOpen}><Atom className="h-3.5 w-3.5" /></Mini>
         {CATEGORIES.map((c) => (
           <button key={c.id} onClick={() => p.setTab(c.id)}
             className={cn('whitespace-nowrap rounded px-2.5 py-0.5 text-xs transition-colors',
@@ -57,7 +74,6 @@ export default function Toolbar(p: Props) {
           ))}
         </div>
       </div>
-      {p.tab === 'element' ? <PeriodicTable selected={p.selected} setSelected={p.setSelected} /> : (
       <div className="flex flex-wrap gap-1 px-1.5 py-1">
         {items.map((e) => (
           <button key={e.key} onClick={() => p.setSelected(e.key)} title={`${e.name} – ${e.desc}`}
@@ -74,7 +90,6 @@ export default function Toolbar(p: Props) {
           </button>
         )}
       </div>
-      )}
       {(LOGIC_KINDS as string[]).includes(p.selected) && (
         <LogicPanel kind={p.selected} rule={p.logicCfg[p.selected]} onChange={(r) => p.setLogicCfg(p.selected, r)} />
       )}
