@@ -3,8 +3,8 @@ import type { Sim } from './engine';
 import { ALWAYSMOD, CLNE, CONDT, DSTG, FASTCOL, FRZN, GLOW, GLOW_DECAY, GLOW_GAIN, KERNEL, LAMP, LAVAT, LCOVER, LD, LIFECOL, LOGIC, LSNS, LTAB, MAX_P, MELT, PIPE, POWERED, PSNS, PWDR, SENST, SPRK, STATE, STRIPE, SWCH, S_ENERGY, S_GAS, S_LIQUID, S_NONE, S_POWDER, S_SOLID, TSNS, VAPR, VTAB, View, blackbody, heatColor, lavafill, lfill, presColor, variant, vfill } from './engine';
 import { ELEMENTS as E, ID } from './elements';
 
-/** Feuerfarbe nach Alter wie im Powder Toy: frische Flamme gelb-weiß → orange → rot → dunkelrot kurz vor dem Erlöschen */
-const FIRE_STOPS: [number, number, number, number][] = [[0, 30, 0, 0], [0.2, 140, 15, 0], [0.45, 240, 70, 0], [0.7, 255, 160, 30], [1, 255, 235, 170]];
+/** Feuerfarbe nach Alter wie im Powder Toy: frische Flamme gelb-weiß → orange → kräftiges Rot (nie dunkel) */
+const FIRE_STOPS: [number, number, number, number][] = [[0, 200, 40, 0], [0.2, 235, 70, 0], [0.45, 255, 110, 10], [0.7, 255, 170, 40], [1, 255, 235, 170]];
 const FIRE_LUT = (() => { const o = new Uint8Array(256 * 3); for (let k = 0; k < 256; k++) { const f = k / 255; let a = FIRE_STOPS[0], b = FIRE_STOPS[FIRE_STOPS.length - 1]; for (let n = 1; n < FIRE_STOPS.length; n++) if (f <= FIRE_STOPS[n][0]) { a = FIRE_STOPS[n - 1]; b = FIRE_STOPS[n]; break; } const u = (f - a[0]) / (b[0] - a[0] || 1); for (let c = 0; c < 3; c++) o[k * 3 + c] = a[c + 1] + (b[c + 1] - a[c + 1]) * u; } return o; })();
 const FIRE_MAX_LIFE = (E[ID.FIRE].life ?? 70) * 1.4;
 export function fireCol(life: number) { const k = Math.max(0, Math.min(255, ((life / FIRE_MAX_LIFE) * 255) | 0)) * 3; return [FIRE_LUT[k], FIRE_LUT[k + 1], FIRE_LUT[k + 2]] as const; }
@@ -255,7 +255,7 @@ export const renderMethods = {
         if (st === S_GAS && view === 'normal') {
           // Flammen halbtransparent – das Leuchten kommt aus dem Glow-Puffer
           // Flamme: heißer Kern (gelb-weiß) deckt stark, kühle Ränder und Spitzen werden dunkelrot und durchsichtig
-          const a = t === ID.FIRE ? Math.max(0.35, Math.min(1, 0.35 + life[i] / FIRE_MAX_LIFE * 0.75 + v * 0.1)) : 0.35;
+          const a = t === ID.FIRE ? Math.max(0.6, Math.min(1, 0.6 + life[i] / FIRE_MAX_LIFE * 0.5 + v * 0.1)) : 0.35;
           
           r += (cr - r) * a; g += (cg - g) * a; b += (cb - b) * a;
         } else { r = cr; g = cg; b = cb; }
