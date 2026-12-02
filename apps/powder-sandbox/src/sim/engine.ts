@@ -1,5 +1,5 @@
 import { ELEMENTS as E, ID } from './elements';
-import { GasField, GAS_OF, GAS_SPECIES, GAS_FLAM } from './gasfield';
+import { GasField, GAS_OF, GAS_SPECIES, GAS_FLAM, gasPixels } from './gasfield';
 import { Rule, defaultRule, MAX_RULES, Cond, isBool, describe } from './logic';
 import { PERIODIC } from './periodic';
 import { ELEMENT_KEY } from './periodicelements';
@@ -368,6 +368,15 @@ export class Sim {
     this.chg = new Uint8Array(this.act.length); this.quiet = new Uint8Array(this.act.length); this.ccnt = new Uint16Array(this.act.length);
     this.act.fill(1); this.actNext.fill(1);
     this.gf = new GasField(w, h, GBLOCK);
+    this.gf.spawn = (x, y, eid, T) => {
+      for (const [dx, dy] of [[0, 0], [0, -1], [-1, 0], [1, 0], [0, 1], [-1, -1], [1, -1]]) {
+        const px = x + dx, py = y + dy;
+        if (px < 0 || py < 0 || px >= this.w || py >= this.h) continue;
+        const j = py * this.w + px;
+        if (!this.type[j] && !(this.ew[j] && !this.ewOpen[j])) { this.place(j, eid, T); return true; }
+      }
+      return false;
+    };
     this.gw = Math.ceil(w / GLOW); this.gh = Math.ceil(h / GLOW);
     this.glow = new Float32Array(this.gw * this.gh * 3); this.glowTmp = new Float32Array(this.gw * this.gh * 3);
     this.gas = new Float32Array(this.gw * this.gh * 4); this.gasTmp = new Float32Array(this.gw * this.gh * 4);
@@ -1207,7 +1216,7 @@ export class Sim {
     // Rauch und CO₂ leben im Konzentrationsfeld: jedes entstehende Gaspixel geht als Menge 1 in seine Zelle über
     // (reaktive Gase bleiben Pixel, solange Flamme, Funke, Lava … daneben ist oder sie selbst zündheiß sind)
     const gsp = GAS_OF[t];
-    if (gsp >= 0 && !(GAS_SPECIES[gsp].rx && (temp[i] > GAS_SPECIES[gsp].burn || this.gf.reactorAt(this, x, y)))) { this.gf.add(x, y, gsp, 1, temp[i]); type[i] = 0; return; }
+    if (gsp >= 0 && !gasPixels.on && !(GAS_SPECIES[gsp].rx && (temp[i] > GAS_SPECIES[gsp].burn || this.gf.reactorAt(this, x, y)))) { this.gf.add(x, y, gsp, 1, temp[i]); type[i] = 0; return; }
 
     if (t === SPRK) {
       if (--life[i] <= 0) { type[i] = this.ctype[i] || ID.METL; this.ctype[i] = type[i] === SWCH ? 1 : 0; life[i] = 6; this.volt[i] = 0; }
@@ -2066,6 +2075,19 @@ export class Sim {
       // Auftrieb aus echtem Dichteunterschied zur Umgebungsluft + Brownsche Diffusion
       const air = this.airDens(i);
       const buoy = Math.max(-1, Math.min(1, (air - this.dens(i)) / air));
+      const gk = GAS_OF[t];
+      if (gasPixels.on && gk >= 0) {
+        // Feldverhalten als Pixel: Steigen/Sinken mit Feld-Auftrieb (Pixel/Schritt), Diffusion mit der Feldrate der Gasart
+        const sp = GAS_SPECIES[gk];
+        if (sp.decay && rnd() < sp.decay * 4) { this.type[i] = 0; return; }
+        const v = buoy * gasPixels.buoy;
+        const vy = rnd() < Math.abs(v) ? (v > 0 ? -1 : 1) : 0;
+        const wander = rnd() < sp.diff * 6;
+        const dx = wander ? (rnd() < 0.5 ? -1 : 1) : 0, dy = vy || (wander && rnd() < 0.3 ? (rnd() < 0.5 ? -1 : 1) : 0);
+        if ((dx || dy) && this.tryMove(i, x, y, dx, dy) >= 0) return;
+        if (vy && this.tryMove(i, x, y, rnd() < 0.5 ? -1 : 1, vy) >= 0) return;
+        return;
+      }
       const pUp = 0.33 + buoy * 0.3, pDown = 0.33 - buoy * 0.3;
       const r = rnd();
       const dy = r < pUp ? -1 : r < pUp + pDown ? 1 : 0;

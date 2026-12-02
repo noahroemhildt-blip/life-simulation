@@ -118,7 +118,13 @@ const MATMASK = GAS_SPECIES.reduce((m, sp, s) => (sp.rx && sp.burn === Infinity 
 export const FLAME = { IGN_BASE: 0.06, IGN_GAIN: 0.1, IGN_MAX: 0.5 };
 const { IGN_BASE, IGN_GAIN, IGN_MAX } = FLAME;
 
+/** Prototyp: Gase als echte Pixel statt als Mengenfeld (Flammengas bleibt im Feld). Feldwerte (Auftrieb, Diffusion, Zerfall) steuern die Pixelbewegung. */
+export const gasPixels = { on: true, buoy: BUOY };
+
 export class GasField {
+  /** wird von der Simulation gesetzt: legt ein Gaspixel bei (x, y) an, false = kein Platz */
+  spawn: ((x: number, y: number, eid: number, temp: number) => boolean) | null = null;
+  private pend: Float32Array[] = [];
   readonly w: number; readonly h: number; readonly gw: number; readonly gh: number; readonly tw: number; readonly th: number;
   conc: Float32Array[]; private nxt: Float32Array[];
   temp: Float32Array; private tacc: Float32Array;
@@ -162,6 +168,13 @@ export class GasField {
   /** Gasmenge `amount` der Art s an Pixel (x, y) einleiten (Temperatur wird massengewichtet gemischt) */
   add(x: number, y: number, s: number, amount: number, temp: number) {
     if (x < 0 || y < 0 || x >= this.w || y >= this.h) return;
+    if (gasPixels.on && s !== GAS_FLAM && this.spawn) {
+      const c0 = (y >> 1) * this.gw + (x >> 1), pd = this.pend[s] ??= new Float32Array(this.gw * this.gh);
+      pd[c0] += amount;
+      while (pd[c0] >= 1) { if (!this.spawn(x, y, GAS_SPECIES[s].eid, temp)) break; pd[c0] -= 1; }
+      if (pd[c0] > 0 && pd[c0] < 1 && Math.random() < pd[c0] * 0.5 && this.spawn(x, y, GAS_SPECIES[s].eid, temp)) pd[c0] = 0;
+      return;
+    }
     const cx = x >> 1, cy = y >> 1, c = cy * this.gw + cx, tot = this.total(c);
     this.temp[c] = tot > 0 ? (this.temp[c] * tot + temp * amount) / (tot + amount) : temp;
     this.conc[s][c] += amount;
