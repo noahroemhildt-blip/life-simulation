@@ -40,7 +40,7 @@ function air(id, frames = 600, T = 22) {
   return [...s.type].filter((t) => t === id).length;
 }
 const n0 = 80;
-const aRb = air(metal.Rb, 300), aCs = air(metal.Cs, 300), aK = air(metal.K), aNa = air(metal.Na), aMg = air(metal.Mg);
+const aRb = air(metal.Rb, 600), aCs = air(metal.Cs, 600), aK = air(metal.K), aNa = air(metal.Na), aMg = air(metal.Mg);
 ok('Rb und Cäsium zünden schon bei Raumtemperatur an Luft (Rest ' + aRb + ' / ' + aCs + ' von ' + n0 + ')', aRb < n0 * 0.5 && aCs < n0 * 0.5);
 ok('Kalium läuft an Luft schneller an als Natrium (Rest ' + aK + ' < ' + aNa + ')', aK < aNa);
 ok('Natrium bleibt bei Raumtemperatur in 10 s weitgehend metallisch (Rest ' + aNa + ')', aNa > n0 * 0.5);

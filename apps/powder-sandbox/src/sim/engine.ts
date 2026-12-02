@@ -3,7 +3,8 @@ import { GasField, GAS_OF, GAS_SPECIES, GAS_FLAM } from './gasfield';
 import { Rule, defaultRule, MAX_RULES, Cond, isBool, describe } from './logic';
 import { PERIODIC } from './periodic';
 import { ELEMENT_KEY } from './periodicelements';
-import { reaction } from './valence';
+import { pairClass, reaction } from './valence';
+import { knownReaction } from './knownreactions';
 import { AIR_RX, AirRx, WATER_RX, WaterRx } from './reactivity';
 import { COHESION, CV_REF, FUEL, GAS_CV_FLOOR, cpOf, fusionK, reposeOf, toppleParams } from './thermo';
 
@@ -48,21 +49,30 @@ const KNOWN_PRODUCT: Record<string, string> = { 'Na+Cl': 'SALT', 'H+O': 'WATR', 
 const CLASS_ID: Record<string, number> = { oxide: ID.OXID, halide: ID.HALD, sulfide: ID.SLFD, nitride: ID.NTRD, hydride: ID.HYDD, carbide: ID.CRBD, molecular: ID.MOLG };
 /** Feldgase, die mit Festkörpern reagieren können (Gase sind keine Pixel, sondern liegen im GasField) */
 const FIELD_REACTIVE = [ID.OXYG, ID.CHLR, ID.HYDR];
-interface VRec { prod: number; cat: number; tact: number; dT: number }
+interface VRec { prod: number; cat: number; tact: number; dT: number; rate: number; minP: number }
 const VREACT_CACHE = new Map<number, VRec | null>();
-/** Reaktion zweier Stoff-IDs nach dem Valenzmodell (zwischengespeichert; null: keine) */
+/** Wärme: ein Zehntel der Reaktionsenthalpie bleibt im Pixel (Rest strahlt und leitet ab); endotherme Reaktionen kühlen (min. −300 K) */
+const heatOf = (dH: number, mass: number) => Math.max(-300, Math.min(1200, (0.12 * -dH * 1e6) / (mass * 900)));
+/** Reaktion zweier Stoff-IDs: erst die Tabelle bekannter Reaktionen (knownreactions.ts), sonst das Valenzmodell (zwischengespeichert; null: keine) */
 function vreact(t: number, tn: number): VRec | null {
   const k = (t << 8) | tn; let r = VREACT_CACHE.get(k);
   if (r !== undefined) return r;
   r = null;
-  const solid = STATE[t] === S_SOLID || STATE[t] === S_POWDER || STATE[tn] === S_SOLID || STATE[tn] === S_POWDER;
-  const x = SYM_OF[t] && SYM_OF[tn] ? reaction(SYM_OF[t], SYM_OF[tn], solid) : null;
-  if (x) {
-    const known = KNOWN_PRODUCT[x.cation.sym + '+' + x.anion.sym];
-    const catId = SYM_OF[t] === x.cation.sym ? t : tn;
-    // Wärme: ein Zehntel der Reaktionsenthalpie bleibt im Pixel (Rest strahlt und leitet ab), deckelt bei 1200 K
-    const dT = Math.min(1200, (0.12 * -x.dH * 1e6) / (x.molMass * 900));
-    r = { prod: known ? ID[known] : CLASS_ID[x.cls], cat: known ? 0 : catId, tact: x.tact, dT };
+  const a = SYM_OF[t], b = SYM_OF[tn];
+  if (a && b) {
+    const solid = STATE[t] === S_SOLID || STATE[t] === S_POWDER || STATE[tn] === S_SOLID || STATE[tn] === S_POWDER;
+    const kn = knownReaction(a, b);
+    if (kn?.none) { VREACT_CACHE.set(k, null); return null; }
+    const x = reaction(a, b, solid);
+    if (kn) {
+      const pc = pairClass(a, b);
+      const catId = pc && SYM_OF[t] === pc.cation.sym ? t : tn;
+      r = { prod: kn.product ? ID[kn.product] : CLASS_ID[pc?.cls ?? 'molecular'], cat: kn.product ? 0 : catId, tact: kn.tact, dT: heatOf(kn.dH, kn.mass), rate: kn.rate ?? 1, minP: kn.minP ?? 0 };
+    } else if (x) {
+      const known = KNOWN_PRODUCT[x.cation.sym + '+' + x.anion.sym];
+      const catId = SYM_OF[t] === x.cation.sym ? t : tn;
+      r = { prod: known ? ID[known] : CLASS_ID[x.cls], cat: known ? 0 : catId, tact: x.tact, dT: heatOf(x.dH, x.molMass), rate: 1, minP: 0 };
+    }
   }
   VREACT_CACHE.set(k, r);
   return r;
@@ -1922,7 +1932,8 @@ export class Sim {
     const T = (this.temp[i] + this.temp[n]) * 0.5;
     // Kontakt mit Sauerstoff-Pixeln: Alkali-/Erdalkalimetalle laufen unter ihrer Zündtemperatur nur langsam an
     const ar = tn === ID.OXYG ? ARX[t] : t === ID.OXYG ? ARX[tn] : undefined;
-    if (ar ? rnd() >= (T >= ar.ignitC ? 0.25 : ar.room) : T < r.tact || rnd() > 0.25 * Math.min(1, 0.1 + (T - r.tact) / 120)) return false;
+    if (ar ? rnd() >= (T >= ar.ignitC ? (ar.ignitC <= 0 ? 0.5 : 0.25) : ar.room) : T < r.tact || rnd() > r.rate * 0.25 * Math.min(1, 0.1 + (T - r.tact) / 120)) return false;
+    if (r.minP && 1 + this.pres[this.cell(x, y)] * P_ATM < r.minP) return false; // Druckbedingung (Haber-Bosch, XeF₄)
     this.place(i, r.prod, T + (ar && T < ar.ignitC ? r.dT * 0.03 : r.dT));
     if (r.cat) this.ctype[i] = r.cat;
     this.type[n] = 0;
@@ -1939,7 +1950,8 @@ export class Sim {
       if (!r) continue;
       // Alkali-/Erdalkalimetalle: unter der Zündtemperatur nur Anlaufen (Oxidhaut), darüber Verbrennung
       const ar = ge === ID.OXYG ? ARX[t] : undefined;
-      if (ar ? rnd() >= (T >= ar.ignitC ? 0.12 : ar.room) : T < r.tact || rnd() > 0.12 * Math.min(1, 0.1 + (T - r.tact) / 120)) continue;
+      if (ar ? rnd() >= (T >= ar.ignitC ? (ar.ignitC <= 0 ? 0.35 : 0.12) : ar.room) : T < r.tact || rnd() > r.rate * 0.12 * Math.min(1, 0.1 + (T - r.tact) / 120)) continue;
+      if (r.minP && 1 + this.pres[this.cell(x, y)] * P_ATM < r.minP) continue;
       const sp = GAS_OF[ge];
       if (sp < 0) continue;
       // Gas liegt nur in freien Zellen: das eigene Pixel und die vier Nachbarn absuchen
@@ -1949,10 +1961,12 @@ export class Sim {
         if (qx >= 0 && qy >= 0 && qx < this.w && qy < this.h && this.gf.at(sp, qx, qy) >= 0.2) { gx = qx; gy = qy; }
       }
       if (gx < 0) continue;
+      // Kohlenstoff bei Sauerstoffmangel: unvollständige Verbrennung zu Kohlenmonoxid (−111 statt −394 kJ/mol)
+      const lean = ge === ID.OXYG && SYM_OF[t] === 'C' && this.gf.at(sp, gx, gy) < 0.45;
       this.gf.take(sp, gx, gy, 0.5);
-      const dT = ar && T < ar.ignitC ? r.dT * 0.03 : r.dT; // Anlaufen unter der Zündtemperatur gibt kaum Wärme ab
-      this.place(i, r.prod, T + dT);
-      if (r.cat) this.ctype[i] = r.cat;
+      const dT = lean ? heatOf(-111, 28) : ar && T < ar.ignitC ? r.dT * 0.03 : r.dT; // Anlaufen unter der Zündtemperatur gibt kaum Wärme ab
+      this.place(i, lean ? ID.COXD : r.prod, T + dT);
+      if (r.cat && !lean) this.ctype[i] = r.cat;
       this.moved[i] = this.frame;
       if (STATE[r.prod] === S_GAS) this.addPressure(x, y, Math.min(2, dT / 600));
       return true;

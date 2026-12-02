@@ -78,3 +78,10 @@ Pixel-Sandbox nach dem Vorbild von The Powder Toy (TPT): Pulver, Flüssigkeiten,
 - **Pulver:** Alle neu angelegten Feststoffe des Periodensystems sind Pulver (`stateOf` in `periodicelements.ts`), auch Metalle (Leitfähigkeit bleibt). Die schon vorhandenen Stoffe (Eisen, Kupfer, Gold …) sind weiter feste Baustoffe, weil Wände, Leitungen und Schaltungen aus ihnen bestehen.
 - **Alkali-/Erdalkalimetalle (`reactivity.ts`):** `WATER_RX` je Metall mit Reaktionsrate, Mindesttemperatur, Erwärmung, Zündwahrscheinlichkeit des Wasserstoffs und Druckstoß; Li < Na < K < Rb < Cs, Mg erst mit heißem Wasser, Ca/Sr/Ba gemäßigt. Das Metall wird zu Hydroxid (Alkali: Natronlauge-Stoff `CAUS`, Erdalkali: `OXID` mit Kation im ctype), ein Teil des Wassers zu Wasserstoff, das Wasser erhitzt sich. `AIR_RX`: unter der Zündtemperatur nur langsames Anlaufen (K schneller als Na, Mg passiviert), darüber Verbrennung; Rb, Cs und Fr zünden bei Raumtemperatur. Tests: `tests/checks/alkali.cjs`.
 - **Stoffwerte:** `tests/checks/stoffwerte.cjs` prüft 58 Elemente und 25 Materialien (Dichte, Schmelz- und Siedepunkt) gegen Literaturwerte; die Siedepunkte von Ni, Y und Ir wurden korrigiert (`tools/gen-periodic.py`, `FIX`).
+
+## Bekannte Reaktionen (Tabelle)
+- `src/sim/knownreactions.ts`: ca. 190 literaturbekannte Element-Paare (Formel, ΔH in kJ/mol, Zündtemperatur, optional Mindestdruck `minP`, Rate, Produktstoff) und ca. 20 Paare, die nicht reagieren (`none`: Au/Pt+O, C+Cl, N+Halogene …). Die Tabelle gilt vor dem Valenzmodell (`vreact` in engine.ts); wo sie nichts weiß, rechnet `valence.ts`.
+- Druckbedingungen: XeF₄ nur ab 5 atm, Haber-Bosch (NH₃) ab 100 atm; geprüft wird `1 + pres[cell]·P_ATM`.
+- Kohlenstoff mit wenig Sauerstoff (Konzentration < 0,45) verbrennt unvollständig zu CO (neues Gas COXD, −111 kJ/mol). Neue Gase: COXD, SO₂, HCl, H₂S (bleiben Pixel-Gase).
+- Grenze: Es reagieren nur Gas+Feststoff und Feststoff+Feststoff. Gas+Gas (z. B. H₂+Cl₂, N₂+H₂) läuft nicht über die Tabelle, weil Feldgase keine Pixel sind. Stöchiometrie wird nicht als Pixelzahl erzwungen (1+1→1).
+- Test: `tests/checks/bekannte-reaktionen.cjs`.
