@@ -1,9 +1,8 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import SimCanvas, { Controls, Status, Tool, WORLD_H, WORLD_W } from './components/SimCanvas';
+import SimCanvas, { Controls, GfxSettings, Status, Tool, ViewMode, WORLD_H, WORLD_W } from './components/SimCanvas';
 import SideBar from './components/SideBar';
 import Toolbar from './components/Toolbar';
 import { Category } from './sim/elements';
-import { View } from './sim/engine';
 import { LOGIC_KINDS, Rule, defaultRule } from './sim/logic';
 import { parseSnapshotFile, SaveError } from './sim/exportState';
 
@@ -14,19 +13,29 @@ export default function App() {
   const [tool, setTool] = useState<Tool>('brush');
   const [size, setSizeState] = useState(4);
   const [paused, setPaused] = useState(false);
-  const [view, setView] = useState<View>('normal');
+  const [view, setView] = useState<ViewMode>('normal');
+  // Grafik-Einstellungen bleiben im Browser gespeichert
+  const [gfx, setGfxState] = useState<GfxSettings>(() => {
+    const d: GfxSettings = { fx: true, night: false, shake: true };
+    try { return { ...d, ...JSON.parse(localStorage.getItem('cellsibar.gfx') || '{}') }; } catch { return d; }
+  });
+  const setGfx = useCallback((p: Partial<GfxSettings>) => setGfxState((g) => {
+    const n = { ...g, ...p };
+    try { localStorage.setItem('cellsibar.gfx', JSON.stringify(n)); } catch { /* ignore */ }
+    return n;
+  }), []);
   const [seed, setSeed] = useState('');
   const [status, setStatus] = useState<Status>({ fps: 0, sps: 0, count: 0, probe: null });
   const [notice, setNotice] = useState('');
   /** Aktuelle Weltgröße; folgt auch einem Import (Format und Auflösung passen sich dann automatisch an) */
   const [world, setWorld] = useState({ w: WORLD_W, h: WORLD_H });
   const noticeTimer = useRef(0);
-  const controls = useRef<Controls>({ selected, tool, size, paused, view, stepOnce: false, clear: false, exportReq: false, importSim: null, generate: null });
+  const controls = useRef<Controls>({ selected, tool, size, paused, view, gfx, stepOnce: false, clear: false, exportReq: false, importSim: null, generate: null });
   const fileRef = useRef<HTMLInputElement>(null);
   const worldRef = useRef(world);
   worldRef.current = world;
 
-  useEffect(() => { Object.assign(controls.current, { selected, tool, size, paused, view, logicRule: logicCfg[selected] }); }, [selected, tool, size, paused, view, logicCfg]);
+  useEffect(() => { Object.assign(controls.current, { selected, tool, size, paused, view, gfx, logicRule: logicCfg[selected] }); }, [selected, tool, size, paused, view, gfx, logicCfg]);
 
   const setSize = useCallback((n: number) => setSizeState(Math.max(1, Math.min(30, n))), []);
   const bumpSize = useCallback((d: number) => setSizeState((s) => Math.max(1, Math.min(30, s + d))), []);
@@ -72,6 +81,9 @@ export default function App() {
       else if (k === '1') setView('normal');
       else if (k === '2') setView('heat');
       else if (k === '3') setView('pressure');
+      else if (k === '4') setView('flow');
+      else if (k === 'v') { const on = !controls.current.gfx.fx; setGfx({ fx: on }); showNotice(`Graphics effects ${on ? 'on' : 'off'}`); }
+      else if (k === 'n') { const on = !controls.current.gfx.night; setGfx({ night: on }); showNotice(on ? 'Night' : 'Day'); }
       else if (k === 'g') generate();
       else if (k === 'b') setTool('brush');
       else if (k === 'l') setTool('line');
@@ -97,13 +109,14 @@ export default function App() {
       </div>
       <input ref={fileRef} type="file" accept=".gz,.json,application/json,application/gzip" className="hidden" onChange={onFile} />
       <div className="flex min-h-0 flex-1">
-        <SimCanvas controls={controls} onStatus={setStatus} onSize={bumpSize} onNotice={showNotice} />
+        <SimCanvas controls={controls} onStatus={setStatus} onSize={bumpSize} onNotice={showNotice}
+          onFxAutoOff={() => { setGfx({ fx: false }); showNotice('Graphics effects turned off to keep the frame rate (V turns them back on)'); }} />
         <SideBar tool={tool} setTool={setTool} clear={clear} seed={seed} setSeed={setSeed} generate={generate} world={world} applyWorld={applyWorld} />
       </div>
       <Toolbar tool={tool} setTool={setTool} resetZoom={() => { controls.current.zoomReset = true; }} tab={tab} setTab={setTab} selected={selected} setSelected={setSelected}
         logicCfg={logicCfg} setLogicCfg={(k, r) => setLogicCfg((c) => ({ ...c, [k]: r }))}
         size={size} setSize={setSize} paused={paused} togglePause={() => setPaused((p) => !p)}
-        step={step} exportSave={exportSave} importSave={importSave} view={view} setView={setView} />
+        step={step} exportSave={exportSave} importSave={importSave} view={view} setView={setView} gfx={gfx} setGfx={setGfx} />
     </div>
   );
 }
