@@ -234,7 +234,7 @@ export const airMethods = {
         const wv = vortArr[c];
         dx += (VORTICITY / 5) * airCfg.swirl * (dwy / norm) * wv;
         dy += (VORTICITY / 5) * airCfg.swirl * (-dwx / norm) * wv;
-        dy -= Math.min(0.01, (hv[c] - AMBIENT) / 10000); // Boussinesq-Konvektion
+        if (airCfg.convect) dy -= airCfg.convect * Math.min(0.01, (hv[c] - AMBIENT) / 10000); // Boussinesq-Konvektion (TPT: nur mit „Ambient heat“, standardmäßig aus)
       }
       if (block[c]) dh = hv[c];
       ovx[c] = Math.max(-MAX_P, Math.min(MAX_P, dx));

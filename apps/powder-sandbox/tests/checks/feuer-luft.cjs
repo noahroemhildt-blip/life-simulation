@@ -1,7 +1,8 @@
-// Feuer und Luft: Flammen bleiben am Ort (kaum Auftrieb), wehen nur bei kräftigem Wind schwach mit, schieben die Luft kaum an,
-// und Holzfeuer breitet sich weiter aus. Aufruf: node feuer-luft.cjs <build-dir>   (MESS=1: nur Werte ausgeben)
+// Feuer und Luft. Standard (fireCfg.tpt): Feuer wie im Powder Toy – v = 0,2·v + 0,9·Wind − 0,1 → Flammen steigen langsam (Endgeschwindigkeit
+// 0,125 px/Schritt ≈ 7,5 px in 60 Schritten), wehen mit dem Wind und erlöschen nach 2–4 s. Zum Vergleich wird auch das bisherige Feuer
+// (tpt aus, Konvektion an) mit seinen alten Grenzen geprüft. Aufruf: node feuer-luft.cjs <build-dir>   (MESS=1: nur Werte ausgeben)
 let seed = 99; Math.random = () => { seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0; return seed / 4294967296; };
-const dir = process.argv[2]; const { Sim, CELL, fireCfg } = require(dir + '/engine.js'); const { ID } = require(dir + '/elements.js');
+const dir = process.argv[2]; const { Sim, CELL, fireCfg, airCfg } = require(dir + '/engine.js'); const { ID } = require(dir + '/elements.js');
 const W = 200, H = 140, TOP = 100, cw = Math.ceil(W / CELL);
 const box = () => { const s = new Sim(W, H); for (let x = 0; x < W; x++) { s.paint(x, H - 1, 0, 'WALL'); s.paint(x, 0, 0, 'WALL'); } for (let y = 0; y < H; y++) { s.paint(0, y, 0, 'WALL'); s.paint(W - 1, y, 0, 'WALL'); } return s; };
 const wind = (s, v) => { for (let c = 0; c < s.vx.length; c++) s.vx[c] = v; };
@@ -23,14 +24,22 @@ const wood = () => {
   let burnt = 0; for (let y = TOP; y < H - 1; y++) for (let x = 90; x < 110; x++) if (s.type[y * W + x] !== ID.WOOD) burnt++;
   return { vy, burnt, p95 };
 };
-const calm = blob(0), windy = blob(1), wf = wood(), r = (v) => v.toFixed(2);
-console.log(`Block ruhig: ${calm.n} Flammen, Anstieg ${r(calm.up)} px · Wind 1: Versatz ${r(windy.dx)} px (Luft legt dabei ${60 * 3} px zurück) · Holzfeuer: Aufwind ${r(wf.vy)}, ${wf.burnt} Holzpixel verbrannt, Flammenhöhe p95 ${wf.p95} px`);
+const ok = (c, m) => console.log((c ? 'OK  ' : 'FEHLER ') + m), r = (v) => v.toFixed(2);
+const run = () => ({ calm: blob(0), windy: blob(1), wf: wood() });
+const T = run();
+const tpt = fireCfg.tpt, cv = airCfg.convect; fireCfg.tpt = false; airCfg.convect = 1; const A = run(); fireCfg.tpt = tpt; airCfg.convect = cv;
+for (const [n, m] of [['TPT', T], ['bisher', A]]) console.log(`${n}: Block ruhig ${m.calm.n} Flammen, Anstieg ${r(m.calm.up)} px · Wind 1: Versatz ${r(m.windy.dx)} px · Holzfeuer: Aufwind ${r(m.wf.vy)}, ${m.wf.burnt} Holzpixel verbrannt, Flammenhöhe p95 ${m.wf.p95} px`);
 if (process.env.MESS) process.exit(0);
-// Vergleichswerte vor der Änderung (main 0eb753f): Anstieg 41,5 px, Versatz 73,2 px, Aufwind 1,01, verbrannt 759. Ziele: Anstieg < 1/10, Versatz < 1/4, Aufwind < 1/5, Ausbreitung ±20 %
-const ok = (c, m) => console.log((c ? 'OK  ' : 'FEHLER ') + m);
-ok(calm.n > 50, `Flammen leben noch (${calm.n})`);
-ok(Math.abs(calm.up) < 4, `Flammen bleiben am Ort: Anstieg in ruhiger Luft ${r(calm.up)} px (|·| < 4, vorher 41,5)`);
-ok(windy.dx > 0 && windy.dx < 18, `bei Wind neigen sie sich nur schwach in Windrichtung: Versatz ${r(windy.dx)} px (0 … 18, vorher 73,2)`);
-ok(wf.vy < 0.35, `Flammen schieben die Luft kaum: Aufwind drei Zellen darüber ${r(wf.vy)} (< 0,35, vorher 1,01; der Rest kommt vom aufsteigenden Rauch)`);
-ok(wf.p95 <= 12, `Flammen steigen nicht durch den Rauch auf: 95 % liegen höchstens ${wf.p95} px über dem Holz (≤ 12, vorher 19)`);
-ok(wf.burnt >= 607 && wf.burnt <= 911, `Holzfeuer breitet sich wie bisher aus: ${wf.burnt} Holzpixel verbrannt (759 ± 20 %)`);
+// Powder-Toy-Feuer (Messung beim Umbau: Anstieg 9,4 px, Versatz 89 px, Aufwind 0,43, verbrannt 706, p95 55 px)
+ok(T.calm.n > 50, `TPT: Flammen leben noch (${T.calm.n})`);
+ok(T.calm.up > 4 && T.calm.up < 16, `TPT: Flammen steigen langsam: ${r(T.calm.up)} px in 60 Schritten (4 … 16, Theorie 7,5)`);
+ok(T.windy.dx > 40, `TPT: Flammen wehen mit dem Wind: Versatz ${r(T.windy.dx)} px (> 40, Advection 0,9)`);
+ok(T.wf.vy < 0.8, `TPT: kein sich aufschaukelnder Aufwind über dem Holzfeuer: ${r(T.wf.vy)} (< 0,8)`);
+ok(T.wf.p95 <= 75, `TPT: Flammen schießen nicht bis zur Decke: p95 ${T.wf.p95} px über dem Holz (≤ 75)`);
+ok(T.wf.burnt >= 560, `TPT: Holzfeuer frisst sich ins Holz: ${T.wf.burnt} Holzpixel verbrannt (≥ 560)`);
+// bisheriges Feuer (Vergleichswerte main 0eb753f: Anstieg 41,5 px, Versatz 73,2 px, Aufwind 1,01, verbrannt 759)
+ok(Math.abs(A.calm.up) < 4, `bisher: Flammen bleiben am Ort: Anstieg ${r(A.calm.up)} px (|·| < 4)`);
+ok(A.windy.dx > 0 && A.windy.dx < 18, `bisher: Versatz bei Wind ${r(A.windy.dx)} px (0 … 18)`);
+ok(A.wf.vy < 0.35, `bisher: Aufwind ${r(A.wf.vy)} (< 0,35)`);
+ok(A.wf.p95 <= 12, `bisher: Flammenhöhe p95 ${A.wf.p95} px (≤ 12)`);
+ok(A.wf.burnt >= 607 && A.wf.burnt <= 911, `bisher: ${A.wf.burnt} Holzpixel verbrannt (759 ± 20 %)`);
