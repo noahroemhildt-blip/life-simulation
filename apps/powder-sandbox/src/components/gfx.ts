@@ -4,7 +4,7 @@
  * Die CPU zeichnet wie bisher das fertige Farbbild (`Sim.render`). Dieses Bild und ein paar Rohfelder der Simulation
  * (Stoff je Pixel, Temperatur, Flüssigkeitstiefe, Luftgitter) werden als Texturen hochgeladen; alle Effekte laufen im Shader:
  * Bloom, 2D-Licht mit Schatten (Tag/Nacht), Kanten-Schattierung, Stoff-Texturen, Wasser-Glanz und Lichtmuster,
- * Hitzeflimmern, Strömungsansicht, Farbabstimmung, Vignette, Bildwackeln und scharfe Pixel-Skalierung.
+ * Strömungsansicht, Farbabstimmung, Vignette, Bildwackeln und scharfe Pixel-Skalierung.
  * Die Effekte rechnen in Weltauflösung (384 × 240) bzw. darunter; nur der letzte Durchgang läuft in Bildschirmauflösung
  * (fest 2 × Weltgröße) und liest dort ein bis zwei Texel. Die Simulation selbst wird dadurch nicht langsamer.
  */
@@ -143,11 +143,11 @@ void main(){
     if (d < 0.5) {
       float wv = 0.5 + 0.5 * sin(fp.x * 0.35 + uTime * 2.2 + sin(fp.x * 0.11 - uTime * 0.9) * 2.0);
       c = mix(c, vec3(1.0), 0.16 + 0.16 * wv);
-    } else if (d < 22.0) {
+    } else if (d < 120.0) {
       vec2 q = fp * 0.16; float t = uTime * 0.7;
       float cs = abs(sin(q.x + sin(q.y * 1.3 + t) + t) + sin(q.y * 0.9 - sin(q.x * 1.1 - t * 1.3) - t * 0.8));
       cs = pow(max(0.0, 1.0 - cs * 0.6), 4.0);
-      c += cs * 0.10 * (1.0 - d / 22.0) * vec3(0.7, 0.9, 1.0);
+      c += cs * 0.10 * (1.0 - d / 120.0) * vec3(0.7, 0.9, 1.0);
     }
   }
   // Bloom: halbe und viertel Auflösung, weich
@@ -174,16 +174,12 @@ void main(){
   o = vec4(c, 1.0);
 }`;
 
-/** Bildschirm: scharfe Pixel-Skalierung, Hitzeflimmern, Farbabstimmung, Vignette, Bildwackeln */
+/** Bildschirm: scharfe Pixel-Skalierung, Farbabstimmung, Vignette, Bildwackeln */
 const FS_FINAL = COMMON + `
-uniform sampler2D uScene; uniform sampler2D uHv; uniform vec2 uCanvas; uniform vec2 uWorldF; uniform float uScale; uniform float uTime; uniform int uFx; uniform vec2 uShake;
+uniform sampler2D uScene; uniform vec2 uCanvas; uniform vec2 uWorldF; uniform float uScale; uniform float uTime; uniform int uFx; uniform vec2 uShake;
 void main(){
   vec2 suv = gl_FragCoord.xy / uCanvas; suv.y = 1.0 - suv.y;
   vec2 uv = suv + uShake / uWorldF;
-  if (uFx == 1) {
-    float h = texture(uHv, uv).r; float s = smoothstep(90.0, 650.0, h);
-    if (s > 0.001) { vec2 w = uv * uWorldF; uv += s * vec2(sin(w.y * 0.9 + uTime * 8.0 + sin(w.x * 0.21)), cos(w.x * 0.7 - uTime * 6.5)) * 0.45 / uWorldF; }
-  }
   // scharfe bilineare Skalierung: Pixel bleiben eckig, nur die Kante wird geglättet
   vec2 tx = uv * uWorldF - 0.5; vec2 i = floor(tx); vec2 f = clamp((tx - i - 0.5) * uScale + 0.5, 0.0, 1.0);
   vec3 c = texture(uScene, (i + f + 0.5) / uWorldF).rgb;
@@ -203,7 +199,7 @@ interface Target extends Tex { fb: WebGLFramebuffer }
 export class Gfx {
   private gl: WebGL2RenderingContext;
   private progs: Record<string, { p: WebGLProgram; u: Record<string, WebGLUniformLocation | null> }> = {};
-  private color!: Tex; private type!: Tex; private temp!: Tex; private depth!: Tex; private hv!: Tex; private vx!: Tex; private vy!: Tex;
+  private color!: Tex; private type!: Tex; private temp!: Tex; private depth!: Tex; private vx!: Tex; private vy!: Tex;
   private prop: Tex;
   private brightA!: Target; private blurA1!: Target; private blurA2!: Target; private qA!: Target; private qB!: Target;
   private lightA!: Target; private lightB!: Target; private scene!: Target;
@@ -240,7 +236,7 @@ export class Gfx {
     mk('down', FS_DOWN, ['uSrc', 'uSize']);
     mk('light', FS_LIGHT, ['uPrev', 'uEmit', 'uType', 'uProp', 'uWorld', 'uSize']);
     mk('scene', FS_SCENE, ['uColor', 'uType', 'uProp', 'uDepth', 'uTemp', 'uBloomA', 'uBloomB', 'uLight', 'uVx', 'uVy', 'uWorld', 'uTime', 'uNight', 'uFx', 'uView']);
-    mk('final', FS_FINAL, ['uScene', 'uHv', 'uCanvas', 'uWorldF', 'uScale', 'uTime', 'uFx', 'uShake']);
+    mk('final', FS_FINAL, ['uScene', 'uCanvas', 'uWorldF', 'uScale', 'uTime', 'uFx', 'uShake']);
     // Stofftabelle: R = Zustand, G = Eigenleuchten, B = Texturklasse
     const pd = new Uint8Array(256 * 4);
     E.forEach((e, i) => {
@@ -275,13 +271,12 @@ export class Gfx {
   private ensure(sim: Sim) {
     if (sim.w === this.ww && sim.h === this.wh && sim.cw === this.cw && sim.ch === this.ch) return;
     const gl = this.gl, w = sim.w, h = sim.h;
-    this.free(this.color, this.type, this.temp, this.depth, this.hv, this.vx, this.vy, this.brightA, this.blurA1, this.blurA2, this.qA, this.qB, this.lightA, this.lightB, this.scene);
+    this.free(this.color, this.type, this.temp, this.depth, this.vx, this.vy, this.brightA, this.blurA1, this.blurA2, this.qA, this.qB, this.lightA, this.lightB, this.scene);
     this.ww = w; this.wh = h; this.cw = sim.cw; this.ch = sim.ch;
     this.color = this.tex(w, h, gl.RGBA8, gl.RGBA, gl.UNSIGNED_BYTE, gl.NEAREST);
     this.type = this.tex(w, h, gl.R16UI, gl.RED_INTEGER, gl.UNSIGNED_SHORT, gl.NEAREST);
     this.temp = this.tex(w, h, gl.R32F, gl.RED, gl.FLOAT, gl.NEAREST);
     this.depth = this.tex(w, h, gl.R8, gl.RED, gl.UNSIGNED_BYTE, gl.NEAREST);
-    this.hv = this.tex(sim.cw, sim.ch, gl.R16F, gl.RED, gl.FLOAT, gl.LINEAR);
     this.vx = this.tex(sim.cw, sim.ch, gl.R16F, gl.RED, gl.FLOAT, gl.LINEAR);
     this.vy = this.tex(sim.cw, sim.ch, gl.R16F, gl.RED, gl.FLOAT, gl.LINEAR);
     const hw = Math.ceil(w / 2), hh = Math.ceil(h / 2), qw = Math.ceil(w / 4), qh = Math.ceil(h / 4);
@@ -324,7 +319,6 @@ export class Gfx {
       this.upload(this.type, gl.RED_INTEGER, gl.UNSIGNED_SHORT, sim.type);
       this.upload(this.temp, gl.RED, gl.FLOAT, sim.temp);
       if (sim.ldep && sim.ldep.length === w * h) this.upload(this.depth, gl.RED, gl.UNSIGNED_BYTE, sim.ldep);
-      this.upload(this.hv, gl.RED, gl.FLOAT, sim.hv);
       if (opt.view === 'flow') { this.upload(this.vx, gl.RED, gl.FLOAT, sim.vx); this.upload(this.vy, gl.RED, gl.FLOAT, sim.vy); }
       // Bloom
       const A = this.brightA, B1 = this.blurA1, B2 = this.blurA2, Q1 = this.qA, Q2 = this.qB;
@@ -361,7 +355,7 @@ export class Gfx {
     this.fit(cv, w, h, fx);
     const scale = (cv.width / w) * Math.max(1, opt.zoom);
     this.draw('final', null, cv.width, cv.height, (u) => {
-      this.bind(0, this.scene, u.uScene); this.bind(1, this.hv, u.uHv);
+      this.bind(0, this.scene, u.uScene);
       gl.uniform2f(u.uCanvas, cv.width, cv.height); gl.uniform2f(u.uWorldF, w, h); gl.uniform1f(u.uScale, scale); gl.uniform1f(u.uTime, time);
       gl.uniform1i(u.uFx, fx ? 1 : 0); gl.uniform2f(u.uShake, sx, sy);
     });
