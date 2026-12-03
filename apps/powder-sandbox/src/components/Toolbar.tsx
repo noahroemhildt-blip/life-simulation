@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
-import { Atom, Download, Moon, Pause, Play, SkipForward, Sparkles, Sun, Upload, Vibrate, ZoomIn } from 'lucide-react';
-import { GfxSettings, Tool, ViewMode } from './SimCanvas';
+import { Atom, Download, Pause, Play, SkipForward, Upload, ZoomIn } from 'lucide-react';
+import { Tool, ViewMode } from './SimCanvas';
 import { cn } from '@project/components/lib/utils';
 import { CATEGORIES, Category, ELEMENTS, COMMONNESS } from '../sim/elements';
 import { LOGIC_KINDS, Rule } from '../sim/logic';
@@ -12,7 +12,7 @@ const VIEWS: { id: ViewMode; label: string; title: string }[] = [
   { id: 'normal', label: 'N', title: 'Normal' },
   { id: 'heat', label: 'H', title: 'Heat' },
   { id: 'pressure', label: 'P', title: 'Pressure' },
-  { id: 'flow', label: 'W', title: 'Wind / air flow' },
+  { id: 'flow', label: 'W', title: 'Wind: shows how the air moves (lines follow the airflow, blue = slow, yellow = fast)' },
 ];
 
 interface Props {
@@ -24,7 +24,6 @@ interface Props {
   paused: boolean; togglePause: () => void;
   step: () => void; exportSave: () => void; importSave: () => void;
   view: ViewMode; setView: (v: ViewMode) => void;
-  gfx: GfxSettings; setGfx: (g: Partial<GfxSettings>) => void;
 }
 
 const textOn = ([r, g, b]: number[]) => (r * 0.299 + g * 0.587 + b * 0.114 > 140 ? '#111' : '#fff');
@@ -73,11 +72,6 @@ export default function Toolbar(p: Props) {
               <span className="font-mono text-[10px]">{v.label}</span>
             </Mini>
           ))}
-          <Mini title="Graphics effects: bloom, light, water, heat haze (V)" onClick={() => p.setGfx({ fx: !p.gfx.fx })} active={p.gfx.fx}><Sparkles className="h-3.5 w-3.5" /></Mini>
-          <Mini title={`${p.gfx.night ? 'Night' : 'Day'} – toggle (N): at night only fire, lava and lamps light the world`} onClick={() => p.setGfx({ night: !p.gfx.night })} active={p.gfx.night}>
-            {p.gfx.night ? <Moon className="h-3.5 w-3.5" /> : <Sun className="h-3.5 w-3.5" />}
-          </Mini>
-          <Mini title="Screen shake on explosions" onClick={() => p.setGfx({ shake: !p.gfx.shake })} active={p.gfx.shake}><Vibrate className="h-3.5 w-3.5" /></Mini>
         </div>
       </div>
       <div className="flex flex-wrap gap-1 px-1.5 py-1">
