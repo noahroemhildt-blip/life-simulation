@@ -237,7 +237,9 @@ const PHASE_LABEL = ['solid', 'liquid', 'gas'];
 // Thermodynamik: Dampfdruckkurven (Clausius-Clapeyron), kritischer Punkt, Volumenfaktor flüssig→gas
 const R_GAS = 8.314e-3; // kJ/(mol·K)
 /** Kleinste Materialfestigkeit aller Stoffe (Druckeinheiten) – darunter bricht nichts */
-const MIN_STRENGTH = 1.9;
+/** Alle Materialien sind um diesen Faktor robuster (gilt für Festigkeit, Aufprall und Zerfall) */
+export const ROBUST = 2.5;
+const MIN_STRENGTH = 1.9 * ROBUST;
 /** Bruchverhalten je Stoff: 0 spröde, 1 zäh (Metalle), 2 faserig (Holz, Pflanzen) – Schadensrate relativ zur Überlast */
 const DUCTILE = ['METL', 'ALUM', 'TITN', 'STEL', 'BRNZ', 'GOLD', 'SLVR', 'TUNG', 'NICR', 'LEAD', 'CADM', 'ZINC', 'TIN', 'WIRE', 'LITH', 'SODM', 'URAN', 'PLUT', 'THOR'];
 const FIBROUS = ['WOOD', 'PLNT', 'ALGA', 'TBUD', 'TREE'];
@@ -248,7 +250,7 @@ export const PIPE_SPEED = 3; // Rohrpixel pro Bild
 export const STRIPE = [[190, 70, 70], [70, 170, 90], [80, 110, 210]];
 /** Festigkeit je Stoff (Druckeinheiten), vorberechnet – gleicht strength() */
 const STR_T = new Float32Array(E.length);
-E.forEach((e, k) => { STR_T[k] = e.breaks ? e.breaks.p * (e.explosive ? 1 : 2.5) : 12 + RHO[k * 3] / 500; }); // Schaden je Schritt bei r − 0,6 = 1
+E.forEach((e, k) => { STR_T[k] = ROBUST * (e.breaks ? e.breaks.p * (e.explosive ? 1 : 2.5) : 12 + RHO[k * 3] / 500); }); // Schaden je Schritt bei r − 0,6 = 1
 const P_ATM = 1; // 1 Druckeinheit ≈ 1 atm Überdruck
 const EXPAND = 0.003; // Druckanstieg je Volumenfaktor eines verdampfenden Pixels
 const TB = new Float32Array(E.length).fill(373), HVAP = new Float32Array(E.length).fill(40);
@@ -571,31 +573,45 @@ export class Sim {
     }
   }
 
-  /** Bruch als Ganzes: der zusammenhängende Körper zerfällt auf einmal zu Schutt/Pulver, dabei entsteht Staub als Gas */
-  shatter(i0: number, x0: number, y0: number, pulverize: boolean) {
-    const t0 = this.type[i0], sid0 = this.sub(i0), S = E[sid0], br = E[t0].breaks;
-    const stack = [i0], seen = new Set<number>([i0]);
+  /** Lokaler Bruch: Statt den ganzen Körper per Flood-Fill auf einmal zu zerlegen, breitet sich der Bruch vom Lastpunkt
+   *  aus (Breitensuche) nur so weit aus, wie die Überlast ratio reicht: Radius und Pixelzahl wachsen mit ratio.
+   *  Die Rissränder bekommen Schaden und werden auf Halt geprüft (statics), der Rest des Körpers bleibt stehen. */
+  shatter(i0: number, x0: number, y0: number, pulverize: boolean, ratio = 1) {
+    const t0 = this.type[i0], sid0 = this.sub(i0), S = E[sid0], br = E[t0].breaks, w = this.w;
     const c0 = this.cell(x0, y0);
     const gx = this.sample(this.pres, x0 - CELL, y0) - this.sample(this.pres, x0 + CELL, y0);
     const gy = this.sample(this.pres, x0, y0 - CELL) - this.sample(this.pres, x0, y0 + CELL);
-    let n = 0;
-    while (stack.length && n < 60000) {
-      const j = stack.pop()!; n++;
+    const over = Math.max(0, Math.min(8, ratio - 1));
+    const R = 2 + 5 * over, R2 = R * R, maxN = Math.min(4000, Math.ceil(3.2 * R2) + 1);
+    const queue = [i0], seen = new Set<number>([i0]);
+    const kv = 900 / Math.max(300, RHO[sid0 * 3]);
+    let n = 0, head = 0;
+    while (head < queue.length && n < maxN) {
+      const j = queue[head++]; n++;
       const T = this.temp[j];
       if (br && !pulverize) this.change(j, br.to);
       else { this.place(j, PWDR, T); this.ctype[j] = sid0; }
-      // Staubentwicklung: ein Teil wird als Staubwolke (Gas) frei, behält die Farbe des Materials
       if (rnd() < (S.porous ? 0.1 : 0.04)) { const tt = this.temp[j]; this.place(j, DSTG, tt); this.ctype[j] = sid0; }
-      const k = 900 / Math.max(300, RHO[sid0 * 3]);
-      this.pvx[j] = gx * k + (rnd() - 0.5) * 0.6; this.pvy[j] = gy * k + (rnd() - 0.5) * 0.6;
-      this.moved[j] = this.frame;
-      const x = j % this.w, y = (j / this.w) | 0;
-      if (x > 0 && !seen.has(j - 1) && this.type[j - 1] === t0 && this.sub(j - 1) === sid0) { seen.add(j - 1); stack.push(j - 1); }
-      if (x < this.w - 1 && !seen.has(j + 1) && this.type[j + 1] === t0 && this.sub(j + 1) === sid0) { seen.add(j + 1); stack.push(j + 1); }
-      if (y > 0 && !seen.has(j - this.w) && this.type[j - this.w] === t0 && this.sub(j - this.w) === sid0) { seen.add(j - this.w); stack.push(j - this.w); }
-      if (y < this.h - 1 && !seen.has(j + this.w) && this.type[j + this.w] === t0 && this.sub(j + this.w) === sid0) { seen.add(j + this.w); stack.push(j + this.w); }
+      this.pvx[j] = gx * kv + (rnd() - 0.5) * 0.6; this.pvy[j] = gy * kv + (rnd() - 0.5) * 0.6;
+      this.moved[j] = this.frame; this.chg[this.chk(j)] = 1;
+      const x = j % w, y = (j / w) | 0;
+      for (let k = 0; k < 4; k++) {
+        const nx = x + (k === 0 ? 1 : k === 1 ? -1 : 0), ny = y + (k === 2 ? 1 : k === 3 ? -1 : 0);
+        if (nx < 0 || ny < 0 || nx >= w || ny >= this.h) continue;
+        const m = ny * w + nx;
+        if (seen.has(m) || this.type[m] !== t0 || this.sub(m) !== sid0) continue;
+        seen.add(m);
+        const ddx = nx - x0, ddy = ny - y0;
+        if (ddx * ddx + ddy * ddy <= R2) queue.push(m);
+        else { // Rissrand: Schaden statt Zerfall, danach Statikprüfung
+          this.dmg[m] = Math.min(255, this.dmg[m] + 60 + 40 * over);
+          this.chg[this.chk(m)] = 1;
+          if (this.statQ.length < 800) this.statQ.push(m);
+        }
+      }
     }
-    // eingeschlossene Luft in Poren entweicht → zusätzlicher Druck
+    // nicht mehr bearbeitete Nachbarn (Budget erschöpft) werden ebenfalls Rissrand
+    for (let q = head; q < queue.length; q++) { const m = queue[q]; this.dmg[m] = Math.min(255, this.dmg[m] + 60); if (this.statQ.length < 800) this.statQ.push(m); }
     if (S.porous) this.pres[c0] = Math.min(MAX_P, this.pres[c0] + Math.min(5, n * 0.01));
   }
 
@@ -671,7 +687,7 @@ export class Sim {
   /** Materialfestigkeit (Druckeinheiten): Belastung, ab der ein Feststoff bricht */
   strength(i: number) {
     const e = E[this.type[i]], sid = this.sub(i);
-    return e.breaks ? e.breaks.p * (E[sid].explosive ? 1 : 2.5) : 12 + RHO[sid * 3] / 500;
+    return ROBUST * (e.breaks ? e.breaks.p * (E[sid].explosive ? 1 : 2.5) : 12 + RHO[sid * 3] / 500);
   }
 
   /** Höchster Luftdruck in den Nachbarzellen – Belastung auf eine Feststoffoberfläche */
@@ -1330,7 +1346,7 @@ export class Sim {
         }
       } else if (e.breaks && pr > this.strength(i)) {
         if (S.explosive) { this.ignite(i, x, y); return; }
-        this.shatter(i, x, y, pr > this.strength(i) * 3); return;
+        { const sg = this.strength(i); this.shatter(i, x, y, pr > sg * 3, pr / sg); } return;
       }
     }
 
