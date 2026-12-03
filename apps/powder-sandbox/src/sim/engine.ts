@@ -169,7 +169,7 @@ const QUIET = 20; // Schritte ohne Veränderung, bevor ein Chunk einschläft (Hy
 
 /** Luftwiderstand (Stellschrauben): gain = Rückwirkung der Teilchen auf die Luft (Schleppkraft), pull = Untergrenze/Obergrenze der Mitnahme
  *  der Teilchen durch den Wind. Die Schleppkraft wirkt relativ zur Luft und je Teilchen nacheinander → bleibt für jede Dichte stabil. */
-export const airCfg = { /** Wärmeausdehnung der Luft: Druckänderung = thermal · ΔT / T (ideales Gas, isochor; 1 = voll, 0 = aus). Erwärmte Luft in geschlossenen Räumen baut Druck auf, Abkühlung saugt */ thermal: 1, /** Luftschritte pro Simulationsschritt (2 = bisheriges Verhalten; 1 halbiert die Wellengeschwindigkeit, spart aber nur ~0,4 ms) */ substeps: 2, gain: 1, gasGain: 1, pullMin: 0.2, pullMax: 0.9, /** false = ursprüngliche Schleppkraft mit absoluter Geschwindigkeit (starkes Verwirbeln, Haufen können weggeblasen werden); true = relative Geschwindigkeit (stabile Haufen) */ relative: false,
+export const airCfg = { /** Feuer und Luft: Flammen bleiben am Ort und wehen nur bei kräftigem Wind. fireBuoy = Anteil des Auftriebs bei der Zufallsbewegung (1 = wie andere Gase), fireLift = Anteil der Auftriebskraft, fireCouple = Mitnahme durch den Wind je Schritt (Gase 0,6), fireDrag = Schleppkraft der Flamme auf die Luft (vorher 0,04 · CFDS) */ fireBuoy: 0.1, fireLift: 0.1, fireCouple: 0.03, fireDrag: 0.006 * (4 / CELL), /** Wärmeausdehnung der Luft: Druckänderung = thermal · ΔT / T (ideales Gas, isochor; 1 = voll, 0 = aus). Erwärmte Luft in geschlossenen Räumen baut Druck auf, Abkühlung saugt */ thermal: 1, /** Luftschritte pro Simulationsschritt (2 = bisheriges Verhalten; 1 halbiert die Wellengeschwindigkeit, spart aber nur ~0,4 ms) */ substeps: 2, gain: 1, gasGain: 1, pullMin: 0.2, pullMax: 0.9, /** false = ursprüngliche Schleppkraft mit absoluter Geschwindigkeit (starkes Verwirbeln, Haufen können weggeblasen werden); true = relative Geschwindigkeit (stabile Haufen) */ relative: false,
   /** Windschwelle für aufliegende Körner (Bagnold): darunter bleibt ein Haufen liegen; darüber werden Körner abgehoben (Saltation). entrain=false schaltet es ab */
   entrain: true, aboveWind: false, entrainThr: 0.2, lift: 0.15, stick: 0.6,
   /** Durchlässigkeit aufliegender Pulver/Flüssigkeiten für die Luftströmung (Bremsung je vollem Anteil) – schwebende Körner bremsen die Luft nicht */
@@ -851,6 +851,8 @@ export class Sim {
         if (sb === S_LIQUID) return (dir > 0 ? da > db : da < db) && rnd() < 0.75; // Druck schiebt nur in Dichte-Richtung: schwerer sinkt, leichter steigt (sonst mischt er Schichten durch)
         return true;
       }
+      // Flamme in leere Luft: kein Dichtevorrang, sonst wird jede zufällige Bewegung zum Aufstieg (nach unten wäre sie immer gesperrt)
+      if (!tb && this.type[a] === ID.FIRE && airCfg.fireBuoy < 1) return true;
       if (dir > 0 ? da <= db : da >= db) return false;
       // In Flüssigkeiten: Sink-/Steiggeschwindigkeit ∝ relativem Dichteunterschied
       if (sb === S_LIQUID) return rnd() < Math.min(1, 0.04 + Math.abs(da - db) / db * 2);
@@ -1333,7 +1335,7 @@ export class Sim {
       if (m >= 0 && !type[m] && life[i] > 8 && rnd() < fireCfg.empty && !(this.ew[m] && !this.ewOpen[m])) { this.place(m, ID.FIRE, temp[i] * 0.95); life[m] = (life[i] * 0.5) | 0; }
       // Flackern: seitliches Zucken, Zungen steigen unregelmäßig auf
       this.pvx[i] += (rnd() - 0.5) * 0.07;
-      this.pvy[i] -= rnd() * 0.05;
+      this.pvy[i] += (rnd() - 0.5) * 0.05; // symmetrisch: kein dauernder Aufwärtsdrall
       // Ruß: Flammen blasen Rauch ins Konzentrationsfeld – Brennstoff-Flammen (Holz, Öl, Kohle …) deutlich mehr als Gasflammen
       // Flammengas ins Feld: die Flamme ist eine heiße, dichte Gaswolke, die sich selbst ausbreitet und umliegendes Material aufheizt
       if (this.gf.gw && !gasPixels.on && rnd() < 0.6 && this.gf.at(GAS_FLAM, x, y) < 5) this.gf.add(x, y - 1, GAS_FLAM, this.ctype[i] ? 0.5 : 0.35, Math.max(700, temp[i]));
@@ -1348,7 +1350,7 @@ export class Sim {
       // Auftrieb proportional zum Dichteunterschied (heißes Gas ist leichter, ideales Gasgesetz)
       const air = this.airDens(i);
       const buoy = Math.max(-1, Math.min(1, (air - this.dens(i)) / air));
-      this.pvy[i] -= buoy * 0.08; // gilt auch für Flammen: sie steigen nur durch Auftrieb
+      this.pvy[i] -= buoy * 0.08 * (t === ID.FIRE ? airCfg.fireLift : 1); // Flammen nur mit einem Bruchteil: sie bleiben am Ort, Rauch und heiße Gase steigen
       if (t === ID.FIRE) temp[i] -= (temp[i] - this.hv[c]) * 0.035; // Strahlungsabkühlung – Flammenspitzen glühen dunkelrot aus
       // Verdünnung: vereinzelter Rauch löst sich in der Luft auf
       if (t === ID.SMKE && rnd() < 0.02 && this.conc(x, y) < 0.15) { type[i] = 0; return; }
@@ -1371,7 +1373,7 @@ export class Sim {
     }
     // Luftwiderstand: jedes Teilchen wird zur Windrichtung seiner Luftzelle gezogen – leichte Stoffe stark, schwere kaum
     const dn = this.dens(i);
-    const couple = st === S_GAS ? 0.6 : Math.max(airCfg.pullMin, Math.min(airCfg.pullMax, (ph.adv * 60 / Math.sqrt(dn)) * AD[t]));
+    const couple = st === S_GAS ? (t === ID.FIRE ? airCfg.fireCouple : 0.6) : Math.max(airCfg.pullMin, Math.min(airCfg.pullMax, (ph.adv * 60 / Math.sqrt(dn)) * AD[t]));
     let cpl = couple, lift = 0;
     if (supported) {
       const wsp = Math.hypot(ax, ay) * 3, thr = airCfg.entrainThr * Math.sqrt(dn / 1600) / AD_SQRT[t] * (1 + 3 * COH[this.sub(i)] * Math.min(1, this.wet[i] / 100));
@@ -1403,7 +1405,7 @@ export class Sim {
     // Luftzelle mehr, als der Wind abbaut → Rückkopplung, aus Rauschen wird ein Sturm. Gase bleiben wie bisher.
     const relx = rel ? pvx - ax * 3 : pvx;
     const rely = (rest ? Math.min(pvy, 0) : pvy) - (rel ? ay * 3 : 0);
-    const dg = ph.drag * (st === S_GAS ? airCfg.gasGain : airCfg.gain);
+    const dg = (t === ID.FIRE ? airCfg.fireDrag : ph.drag) * (st === S_GAS ? airCfg.gasGain : airCfg.gain);
     this.vx[c] = this.vx[c] * ph.airLoss + dg * relx;
     this.vy[c] = this.vy[c] * ph.airLoss + dg * rely;
 
@@ -2106,7 +2108,7 @@ export class Sim {
         // Feldverhalten als Pixel: Steigen/Sinken mit Feld-Auftrieb (Pixel/Schritt), Diffusion mit der Feldrate der Gasart
         const sp = GAS_SPECIES[gk];
         if (sp.decay && rnd() < sp.decay * 4) { this.type[i] = 0; return; }
-        const v = buoy * gasPixels.buoy;
+        const v = buoy * (t === ID.FIRE ? airCfg.fireBuoy : gasPixels.buoy);
         const up = y > 0 ? this.type[i - this.w] : 0, inLiq = (up && STATE[up] === S_LIQUID) || (y + 1 < this.h && STATE[this.type[i + this.w]] === S_LIQUID);
         const vy = inLiq ? -1 : rnd() < Math.abs(v) ? (v > 0 ? -1 : 1) : 0; // Blasen in Flüssigkeit steigen sofort auf
         const wander = rnd() < sp.diff * 6;
@@ -2115,7 +2117,8 @@ export class Sim {
         if (vy && this.tryMove(i, x, y, rnd() < 0.5 ? -1 : 1, vy) >= 0) return;
         return;
       }
-      const pUp = 0.33 + buoy * 0.3, pDown = 0.33 - buoy * 0.3;
+      // Flammen (keine Gasart des Felds, daher dieser Zweig): Auftrieb nur mit airCfg.fireBuoy – sie bleiben am Ort statt fast jeden Schritt zu steigen
+      const bu = t === ID.FIRE ? buoy * airCfg.fireBuoy : buoy, pUp = 0.33 + bu * 0.3, pDown = 0.33 - bu * 0.3;
       const r = rnd();
       const dy = r < pUp ? -1 : r < pUp + pDown ? 1 : 0;
       const dx = ((rnd() * 3) | 0) - 1;
