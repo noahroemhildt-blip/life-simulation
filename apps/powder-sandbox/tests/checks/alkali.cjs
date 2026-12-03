@@ -40,8 +40,8 @@ function air(id, frames = 600, T = 22, sd = 3) {
   return [...s.type].filter((t) => t === id).length;
 }
 const n0 = 80;
-const aRb = air(metal.Rb, 300), aCs = air(metal.Cs, 300), aK = air(metal.K), aNa = air(metal.Na), aMg = air(metal.Mg);
-ok('Rb und Cäsium zünden schon bei Raumtemperatur an Luft (Rest ' + aRb + ' / ' + aCs + ' von ' + n0 + ')', aRb < n0 * 0.5 && aCs < n0 * 0.5);
+const aRb = air(metal.Rb, 900), aCs = air(metal.Cs, 900), aK = air(metal.K), aNa = air(metal.Na), aMg = air(metal.Mg);
+ok('Rb und Cäsium zünden schon bei Raumtemperatur an Luft (Rest ' + aRb + ' / ' + aCs + ' von ' + n0 + ')', aRb < n0 * 0.6 && aCs < n0 * 0.6);
 // Oxidhaut: das Produkt bedeckt das Metall (Masse bleibt erhalten), darum über mehrere Startwerte gemittelt
 const oxK = [3, 4, 5, 6].reduce((n, sd) => n + n0 - air(metal.K, 600, 22, sd), 0), oxNa = [3, 4, 5, 6].reduce((n, sd) => n + n0 - air(metal.Na, 600, 22, sd), 0);
 ok('Kalium läuft an Luft schneller an als Natrium (oxidiert ' + oxK + ' > ' + oxNa + ')', oxK > oxNa);

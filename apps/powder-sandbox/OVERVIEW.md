@@ -87,3 +87,10 @@ Pixel-Sandbox nach dem Vorbild von The Powder Toy (TPT): Pulver, Flüssigkeiten,
 - **Masse:** Zwei reagierende Pixel werden zu zwei Produkt-Pixeln (1 + 1 → 2); mit Feldgasen wird das Gas verbraucht und das Pixel umgewandelt. Reaktionen stehen in einer festen Tabelle Element × Element (`vreact`).
 - **Halbwertszeiten:** aus NUBASE2020, auch für Z 104–118 (statt 10-s-Platzhalter). Prüfung: `tests/checks/halbwertszeiten.cjs` (37 Elemente).
 - **Tests:** `tests/run.sh` übersetzt ohne `--ignoreConfig` (lief mit der installierten TypeScript-Version nicht mehr). Die Messläufe nutzen ungebündelte CommonJS-Module und sind dadurch bei Luft etwa 25 % langsamer als im Browser; gebündelt ist die Simulation gleich schnell oder schneller als vorher.
+
+## Bekannte Reaktionen (Tabelle)
+- `src/sim/knownreactions.ts`: ca. 190 literaturbekannte Element-Paare (Formel, ΔH in kJ/mol, Zündtemperatur, optional Mindestdruck `minP`, Rate, Produktstoff) und ca. 20 Paare, die nicht reagieren (`none`: Au/Pt+O, C+Cl, N+Halogene …). Die Tabelle gilt vor dem Valenzmodell (`vreact` in engine.ts); wo sie nichts weiß, rechnet `valence.ts`. Produkt ist, in dieser Reihenfolge: der in der Tabelle genannte Stoff, der eigene Verbindungsstoff (`compounds.ts`), sonst die Klasse (z. B. `MOLG` für XeF₄).
+- Druckbedingungen: XeF₄ nur ab 5 atm, Haber-Bosch (NH₃) ab 100 atm; geprüft wird `1 + pres[cell]·P_ATM` in `valenceReact`.
+- Kohlenstoff mit wenig Sauerstoff (weniger als zwei Sauerstoff-Nachbarn) verbrennt unvollständig zu CO (neues Gas `COXD`, −111 kJ/mol). Neue Gase: `COXD`, `SO2`, `HCL`, `H2S`.
+- Da Gase Pixel sind, gilt die Tabelle auch für Gas + Gas (H₂ + Cl₂ → HCl, N₂ + H₂ → NH₃ unter Druck). Stöchiometrie wird nicht als Pixelzahl erzwungen (1 + 1 → 2).
+- Test: `tests/checks/bekannte-reaktionen.cjs`.
