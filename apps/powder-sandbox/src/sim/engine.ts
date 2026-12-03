@@ -2328,13 +2328,16 @@ export function vfill(sid: number, sh: number): number {
   VTAB[sid * 256 + sh] = p; return p;
 }
 /** Flüssigkeitsfarbe nach Tiefe: einheitlich statt Pixelrauschen – Oberfläche hell, nach unten gleichmäßig dunkler (Sättigung bleibt). Eine Tabellensuche je Pixel (Index = Stoff · LD + Tiefe). */
-export const LD = 40;
-/** Tiefe, mit der abgedecktes Wasser (Block darüber) beginnt */
-export const LCOVER = 20;
+export const LD = 128;
+/** Tiefe, mit der abgedecktes Wasser (Block darüber) beginnt (etwa so dunkel wie früher: ~55 % Helligkeit) */
+export const LCOVER = 90;
+/** Tiefe, ab der Flüssigkeit nicht mehr dunkler wird */
+export const LDEEP = 120;
 export const LTAB = new Uint32Array(E.length * LD);
 export function lfill(sid: number, d: number): number {
   const [r, g, b] = E[sid].color;
-  const k = 1 - 0.56 * (1 - Math.exp(-d / 11)); // Tiefe 0 → 1,0 · Tiefe 40 → ~0,46
+  // langer Verlauf: wird bis Tiefe 120 (halbe Standard-Welthöhe) gleichmäßig dunkler · Tiefe 0 → 1,0 · 25 → ~0,83 · 60 → ~0,67 · ab 120 → 0,44
+  const k = 1 - 0.56 * Math.pow(Math.min(1, d / LDEEP), 0.75);
   const hi = d === 0 ? 34 : d === 1 ? 12 : 0; // heller Oberflächenrand
   const q = (v: number) => (v < 0 ? 0 : v > 255 ? 255 : (v + 0.5) | 0);
   const p = (0xff000000 | (q(b * k + hi) << 16) | (q(g * k + hi) << 8) | q(r * k + hi)) >>> 0;
