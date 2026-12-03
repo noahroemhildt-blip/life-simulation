@@ -169,7 +169,7 @@ const QUIET = 20; // Schritte ohne Veränderung, bevor ein Chunk einschläft (Hy
 
 /** Luftwiderstand (Stellschrauben): gain = Rückwirkung der Teilchen auf die Luft (Schleppkraft), pull = Untergrenze/Obergrenze der Mitnahme
  *  der Teilchen durch den Wind. Die Schleppkraft wirkt relativ zur Luft und je Teilchen nacheinander → bleibt für jede Dichte stabil. */
-export const airCfg = { /** Feuer und Luft: Flammen bleiben am Ort und wehen nur bei kräftigem Wind. fireBuoy = Anteil des Auftriebs bei der Zufallsbewegung (1 = wie andere Gase), fireLift = Anteil der Auftriebskraft, fireCouple = Mitnahme durch den Wind je Schritt (Gase 0,6), fireDrag = Schleppkraft der Flamme auf die Luft (vorher 0,04 · CFDS) */ fireBuoy: 0.1, fireLift: 0.1, fireCouple: 0.03, fireDrag: 0.006 * (4 / CELL), /** Wärmeausdehnung der Luft: Druckänderung = thermal · ΔT / T (ideales Gas, isochor; 1 = voll, 0 = aus). Erwärmte Luft in geschlossenen Räumen baut Druck auf, Abkühlung saugt */ thermal: 1, /** Luftschritte pro Simulationsschritt (2 = bisheriges Verhalten; 1 halbiert die Wellengeschwindigkeit, spart aber nur ~0,4 ms) */ substeps: 2, gain: 1, gasGain: 1, pullMin: 0.2, pullMax: 0.9, /** false = ursprüngliche Schleppkraft mit absoluter Geschwindigkeit (starkes Verwirbeln, Haufen können weggeblasen werden); true = relative Geschwindigkeit (stabile Haufen) */ relative: false,
+export const airCfg = { /** Gas mit halber Bewegungsrate (siehe update) */ gasHalf: false, /** Feuer und Luft: Flammen bleiben am Ort und wehen nur bei kräftigem Wind. fireBuoy = Anteil des Auftriebs bei der Zufallsbewegung (1 = wie andere Gase), fireLift = Anteil der Auftriebskraft, fireCouple = Mitnahme durch den Wind je Schritt (Gase 0,6), fireDrag = Schleppkraft der Flamme auf die Luft (vorher 0,04 · CFDS) */ fireBuoy: 0.1, fireLift: 0.1, fireCouple: 0.03, fireDrag: 0.006 * (4 / CELL), /** Wärmeausdehnung der Luft: Druckänderung = thermal · ΔT / T (ideales Gas, isochor; 1 = voll, 0 = aus). Erwärmte Luft in geschlossenen Räumen baut Druck auf, Abkühlung saugt */ thermal: 1, /** Luftschritte pro Simulationsschritt (2 = bisheriges Verhalten; 1 halbiert die Wellengeschwindigkeit, spart aber nur ~0,4 ms) */ substeps: 2, gain: 1, gasGain: 1, pullMin: 0.2, pullMax: 0.9, /** false = ursprüngliche Schleppkraft mit absoluter Geschwindigkeit (starkes Verwirbeln, Haufen können weggeblasen werden); true = relative Geschwindigkeit (stabile Haufen) */ relative: false,
   /** Windschwelle für aufliegende Körner (Bagnold): darunter bleibt ein Haufen liegen; darüber werden Körner abgehoben (Saltation). entrain=false schaltet es ab */
   entrain: true, aboveWind: false, entrainThr: 0.2, lift: 0.15, stick: 0.6,
   /** Durchlässigkeit aufliegender Pulver/Flüssigkeiten für die Luftströmung (Bremsung je vollem Anteil) – schwebende Körner bremsen die Luft nicht */
@@ -302,9 +302,8 @@ export class Sim {
   declare paintPipe: typeof pipeMethods.paintPipe;
   declare pipePx: typeof pipeMethods.pipePx;
   declare color: typeof renderMethods.color;
-  declare updateGlow: typeof renderMethods.updateGlow;
   declare updateRenderFlags: typeof renderMethods.updateRenderFlags;
-  declare updateGas: typeof renderMethods.updateGas;
+  declare updateHaze: typeof renderMethods.updateHaze;
   declare gasAt: typeof renderMethods.gasAt;
   declare glowAt: typeof renderMethods.glowAt;
   declare modPx: typeof renderMethods.modPx;
@@ -328,6 +327,8 @@ export class Sim {
   /** Geglätteter Gas-Puffer (r,g,b,Anzahl) in niedriger Auflösung → weiche Schwaden */
   gas: Float32Array; gasTmp: Float32Array;
   /** Render-Beschleunigung: Glow/Gas-Blur nur jeden 2. Frame; gedehnte Flags je Puffer-Zelle zeigen, wo überhaupt etwas zu sehen ist */
+  /** true = Gasschleier und Glühen mischt die Grafikkarte (gfx.ts); render() lässt dann das Abtasten je Pixel weg und zählt hazeVer hoch, wenn die kleinen Puffer neu sind */
+  gpuHaze = false; hazeVer = 0; hazeT: Uint8Array | null = null; glowLive = true; glowDirty = true; gasLive = true;
   renderN = 0; ldep: Uint8Array = new Uint8Array(0); glowD: Uint8Array = new Uint8Array(0); gasD: Uint8Array = new Uint8Array(0); glowF: Uint8Array = new Uint8Array(0); gasF: Uint8Array = new Uint8Array(0); out32: Uint32Array | null = null; out32Buf: ArrayBufferLike | null = null;
   frame = 0;
   /** Aktive 16×16-Blöcke (leere Blöcke werden nicht simuliert) */
@@ -1356,6 +1357,11 @@ export class Sim {
       if (t === ID.SMKE && rnd() < 0.02 && this.conc(x, y) < 0.15) { type[i] = 0; return; }
     }
 
+    // Gas mit halber Bewegungsrate (Schachbrett, jeder 2. Schritt): kalte, ruhige Gase bewegen sich und koppeln an die Luft nur jeden
+    // zweiten Schritt – ihre Diffusion ist ohnehin zufällig. Wärme und Reaktionen oben laufen weiter jeden Schritt. Ausgenommen sind
+    // Flammen und heiße Gase (Verbrennungsfronten, Explosionen, aufsteigende Heißgase) sowie Gas unter Druck.
+    if (st === S_GAS && airCfg.gasHalf && ((x + y + this.frame) & 1) && t !== ID.FIRE && temp[i] < 300 && this.pres[c] < 0.5 && this.pres[c] > -0.5) return;
+
     // Aufliegende Körner (darunter etwas Festes) liegen im Windschatten des Haufens: Wind wird knapp darüber gemessen,
     // und sie lösen sich erst über der Windschwelle (Bagnold: u_t ∝ √(ρ_Korn), feuchte Körner haften) – dann hüpfen sie (Saltation)
     let supported = false;
@@ -1376,7 +1382,7 @@ export class Sim {
     const couple = st === S_GAS ? (t === ID.FIRE ? airCfg.fireCouple : 0.6) : Math.max(airCfg.pullMin, Math.min(airCfg.pullMax, (ph.adv * 60 / Math.sqrt(dn)) * AD[t]));
     let cpl = couple, lift = 0;
     if (supported) {
-      const wsp = Math.hypot(ax, ay) * 3, thr = airCfg.entrainThr * Math.sqrt(dn / 1600) / AD_SQRT[t] * (1 + 3 * COH[this.sub(i)] * Math.min(1, this.wet[i] / 100));
+      const wsp = Math.sqrt(ax * ax + ay * ay) * 3, thr = airCfg.entrainThr * Math.sqrt(dn / 1600) / AD_SQRT[t] * (1 + 3 * COH[this.sub(i)] * Math.min(1, this.wet[i] / 100));
       // unter der Schwelle haftet das Korn (nur schwache Mitnahme), darüber nimmt der Wind es voll mit und hebt es ab
       if (wsp < thr) cpl = couple * airCfg.stick;
       else { const ex = Math.min(1, (wsp - thr) / thr); cpl = couple * (airCfg.stick + (1 - airCfg.stick) * Math.min(1, ex * 1.5)); lift = airCfg.lift * ex * rnd(); }
@@ -1391,7 +1397,7 @@ export class Sim {
       pvx += gx * k; pvy += gy * k;
     }
     // Höchstgeschwindigkeit (Endgeschwindigkeit) je Zustand
-    const vmax = st === S_GAS ? 6 : 9, vm = Math.hypot(pvx, pvy);
+    const vmax = st === S_GAS ? 6 : 9, vm = Math.sqrt(pvx * pvx + pvy * pvy); // sqrt statt Math.hypot: in V8 deutlich schneller
     if (vm > vmax) { pvx *= vmax / vm; pvy *= vmax / vm; }
     this.pvx[i] = pvx; this.pvy[i] = pvy;
     // Ein aufliegendes Teilchen (darunter Pulver, Flüssigkeit oder Feststoff) fällt nicht: seine Gewichtsbeschleunigung
@@ -1551,7 +1557,7 @@ export class Sim {
     let t = this.et[k];
     if (t === NEUT && rnd() < 0.0015) { t = this.et[k] = PROT; this.elife[k] = E[PROT].life!; } // β⁻-Zerfall
     let vx = this.evx[k], vy = this.evy[k], fx = this.ex[k], fy = this.ey[k];
-    let sp = Math.hypot(vx, vy) || 0.01;
+    let sp = Math.sqrt(vx * vx + vy * vy) || 0.01;
     const steps = Math.max(1, Math.ceil(sp));
     const dl = sp / steps;
     let alive = true;
@@ -1592,8 +1598,8 @@ export class Sim {
       }
       // Proton: ionisiert, wird stark abgebremst (Bragg-Peak)
       temp[j] += sp * 25; vx *= 0.4; vy *= 0.4;
-      if (Math.hypot(vx, vy) < 0.4) return false;
-      sp = Math.hypot(vx, vy);
+      sp = Math.sqrt(vx * vx + vy * vy);
+      if (sp < 0.4) return false;
     }
     this.ex[k] = fx; this.ey[k] = fy; this.evx[k] = vx; this.evy[k] = vy;
     return true;
@@ -2334,13 +2340,16 @@ export function vfill(sid: number, sh: number): number {
   VTAB[sid * 256 + sh] = p; return p;
 }
 /** Flüssigkeitsfarbe nach Tiefe: einheitlich statt Pixelrauschen – Oberfläche hell, nach unten gleichmäßig dunkler (Sättigung bleibt). Eine Tabellensuche je Pixel (Index = Stoff · LD + Tiefe). */
-export const LD = 40;
-/** Tiefe, mit der abgedecktes Wasser (Block darüber) beginnt */
-export const LCOVER = 20;
+export const LD = 128;
+/** Tiefe, mit der abgedecktes Wasser (Block darüber) beginnt (etwa so dunkel wie früher: ~55 % Helligkeit) */
+export const LCOVER = 90;
+/** Tiefe, ab der Flüssigkeit nicht mehr dunkler wird */
+export const LDEEP = 120;
 export const LTAB = new Uint32Array(E.length * LD);
 export function lfill(sid: number, d: number): number {
   const [r, g, b] = E[sid].color;
-  const k = 1 - 0.56 * (1 - Math.exp(-d / 11)); // Tiefe 0 → 1,0 · Tiefe 40 → ~0,46
+  // langer Verlauf: wird bis Tiefe 120 (halbe Standard-Welthöhe) gleichmäßig dunkler · Tiefe 0 → 1,0 · 25 → ~0,83 · 60 → ~0,67 · ab 120 → 0,44
+  const k = 1 - 0.56 * Math.pow(Math.min(1, d / LDEEP), 0.75);
   const hi = d === 0 ? 34 : d === 1 ? 12 : 0; // heller Oberflächenrand
   const q = (v: number) => (v < 0 ? 0 : v > 255 ? 255 : (v + 0.5) | 0);
   const p = (0xff000000 | (q(b * k + hi) << 16) | (q(g * k + hi) << 8) | q(r * k + hi)) >>> 0;

@@ -4,7 +4,7 @@
  * Die CPU zeichnet wie bisher das fertige Farbbild (`Sim.render`). Dieses Bild und ein paar Rohfelder der Simulation
  * (Stoff je Pixel, Temperatur, Flüssigkeitstiefe, Luftgitter) werden als Texturen hochgeladen; alle Effekte laufen im Shader:
  * Bloom, 2D-Licht mit Schatten (Tag/Nacht), Kanten-Schattierung, Stoff-Texturen, Wasser-Glanz und Lichtmuster,
- * Hitzeflimmern, Strömungsansicht, Farbabstimmung, Vignette, Bildwackeln und scharfe Pixel-Skalierung.
+ * Strömungsansicht, Farbabstimmung, Vignette, Bildwackeln und scharfe Pixel-Skalierung.
  * Die Effekte rechnen in Weltauflösung (384 × 240) bzw. darunter; nur der letzte Durchgang läuft in Bildschirmauflösung
  * (fest 2 × Weltgröße) und liest dort ein bis zwei Texel. Die Simulation selbst wird dadurch nicht langsamer.
  */
@@ -46,6 +46,25 @@ precision highp float; precision highp int; precision highp usampler2D;
 out vec4 o;
 float hash(vec2 p){ p = fract(p * vec2(123.34, 456.21)); p += dot(p, p + 45.32); return fract(p.x * p.y); }
 `;
+
+/**
+ * Zusammensetzen (Weltauflösung): CPU-Farbe + weiche Gasschwaden + Glühen. Die CPU liefert nur die kleinen Puffer
+ * (3 × 3 Pixel je Zelle, `Sim.gas` RGBA = Farbsumme und Menge, `Sim.glow` RGB); bilineares Abtasten und Mischen je Pixel
+ * passiert hier – gleiche Formeln wie `gasAt`/`glowAt` in render.ts.
+ */
+const FS_COMPOSE = COMMON + `
+uniform sampler2D uColor; uniform usampler2D uType; uniform sampler2D uProp; uniform sampler2D uGas; uniform sampler2D uGlow;
+uniform ivec2 uWorld; uniform vec2 uG; uniform int uHaze;
+void main(){
+  ivec2 p = ivec2(gl_FragCoord.xy); vec3 c = texelFetch(uColor, p, 0).rgb;
+  if (uHaze == 1) {
+    uint t = texelFetch(uType, p, 0).r; float st = floor(texelFetch(uProp, ivec2(int(t), 0), 0).r * 255.0 + 0.5);
+    vec2 g = ((vec2(p) + 0.5) / 3.0) / uG;
+    if (t == 0u || st == 3.0) { vec4 gs = texture(uGas, g); if (gs.a > 0.01) c = mix(c, gs.rgb / gs.a / 255.0, min(0.95, gs.a / 9.0 * 1.4)); }
+    c += texture(uGlow, g).rgb / 255.0;
+  }
+  o = vec4(c, 1.0);
+}`;
 
 /** Helle, leuchtende Anteile (halbe Auflösung): je Ausgabetexel 2 × 2 Weltpixel */
 const FS_BRIGHT = COMMON + `
@@ -143,11 +162,11 @@ void main(){
     if (d < 0.5) {
       float wv = 0.5 + 0.5 * sin(fp.x * 0.35 + uTime * 2.2 + sin(fp.x * 0.11 - uTime * 0.9) * 2.0);
       c = mix(c, vec3(1.0), 0.16 + 0.16 * wv);
-    } else if (d < 22.0) {
+    } else if (d < 120.0) {
       vec2 q = fp * 0.16; float t = uTime * 0.7;
       float cs = abs(sin(q.x + sin(q.y * 1.3 + t) + t) + sin(q.y * 0.9 - sin(q.x * 1.1 - t * 1.3) - t * 0.8));
       cs = pow(max(0.0, 1.0 - cs * 0.6), 4.0);
-      c += cs * 0.10 * (1.0 - d / 22.0) * vec3(0.7, 0.9, 1.0);
+      c += cs * 0.10 * (1.0 - d / 120.0) * vec3(0.7, 0.9, 1.0);
     }
   }
   // Bloom: halbe und viertel Auflösung, weich
@@ -174,16 +193,12 @@ void main(){
   o = vec4(c, 1.0);
 }`;
 
-/** Bildschirm: scharfe Pixel-Skalierung, Hitzeflimmern, Farbabstimmung, Vignette, Bildwackeln */
+/** Bildschirm: scharfe Pixel-Skalierung, Farbabstimmung, Vignette, Bildwackeln */
 const FS_FINAL = COMMON + `
-uniform sampler2D uScene; uniform sampler2D uHv; uniform vec2 uCanvas; uniform vec2 uWorldF; uniform float uScale; uniform float uTime; uniform int uFx; uniform vec2 uShake;
+uniform sampler2D uScene; uniform vec2 uCanvas; uniform vec2 uWorldF; uniform float uScale; uniform float uTime; uniform int uFx; uniform vec2 uShake;
 void main(){
   vec2 suv = gl_FragCoord.xy / uCanvas; suv.y = 1.0 - suv.y;
   vec2 uv = suv + uShake / uWorldF;
-  if (uFx == 1) {
-    float h = texture(uHv, uv).r; float s = smoothstep(90.0, 650.0, h);
-    if (s > 0.001) { vec2 w = uv * uWorldF; uv += s * vec2(sin(w.y * 0.9 + uTime * 8.0 + sin(w.x * 0.21)), cos(w.x * 0.7 - uTime * 6.5)) * 0.45 / uWorldF; }
-  }
   // scharfe bilineare Skalierung: Pixel bleiben eckig, nur die Kante wird geglättet
   vec2 tx = uv * uWorldF - 0.5; vec2 i = floor(tx); vec2 f = clamp((tx - i - 0.5) * uScale + 0.5, 0.0, 1.0);
   vec3 c = texture(uScene, (i + f + 0.5) / uWorldF).rgb;
@@ -203,7 +218,8 @@ interface Target extends Tex { fb: WebGLFramebuffer }
 export class Gfx {
   private gl: WebGL2RenderingContext;
   private progs: Record<string, { p: WebGLProgram; u: Record<string, WebGLUniformLocation | null> }> = {};
-  private color!: Tex; private type!: Tex; private temp!: Tex; private depth!: Tex; private hv!: Tex; private vx!: Tex; private vy!: Tex;
+  private gas!: Tex; private glow!: Tex; private comp!: Target; private hazeVer = -1; private gw = 0; private gh = 0;
+  private color!: Tex; private type!: Tex; private temp!: Tex; private depth!: Tex; private vx!: Tex; private vy!: Tex;
   private prop: Tex;
   private brightA!: Target; private blurA1!: Target; private blurA2!: Target; private qA!: Target; private qB!: Target;
   private lightA!: Target; private lightB!: Target; private scene!: Target;
@@ -235,12 +251,13 @@ export class Gfx {
       if (!gl.getProgramParameter(p, gl.LINK_STATUS)) throw new Error(`Programm ${name}: ${gl.getProgramInfoLog(p)}`);
       this.progs[name] = { p, u: Object.fromEntries(us.map((u) => [u, gl.getUniformLocation(p, u)])) };
     };
+    mk('compose', FS_COMPOSE, ['uColor', 'uType', 'uProp', 'uGas', 'uGlow', 'uWorld', 'uG', 'uHaze']);
     mk('bright', FS_BRIGHT, ['uColor', 'uType', 'uTemp', 'uProp', 'uWorld']);
     mk('blur', FS_BLUR, ['uSrc', 'uDir', 'uSize']);
     mk('down', FS_DOWN, ['uSrc', 'uSize']);
     mk('light', FS_LIGHT, ['uPrev', 'uEmit', 'uType', 'uProp', 'uWorld', 'uSize']);
     mk('scene', FS_SCENE, ['uColor', 'uType', 'uProp', 'uDepth', 'uTemp', 'uBloomA', 'uBloomB', 'uLight', 'uVx', 'uVy', 'uWorld', 'uTime', 'uNight', 'uFx', 'uView']);
-    mk('final', FS_FINAL, ['uScene', 'uHv', 'uCanvas', 'uWorldF', 'uScale', 'uTime', 'uFx', 'uShake']);
+    mk('final', FS_FINAL, ['uScene', 'uCanvas', 'uWorldF', 'uScale', 'uTime', 'uFx', 'uShake']);
     // Stofftabelle: R = Zustand, G = Eigenleuchten, B = Texturklasse
     const pd = new Uint8Array(256 * 4);
     E.forEach((e, i) => {
@@ -273,15 +290,17 @@ export class Gfx {
   }
 
   private ensure(sim: Sim) {
-    if (sim.w === this.ww && sim.h === this.wh && sim.cw === this.cw && sim.ch === this.ch) return;
+    if (sim.w === this.ww && sim.h === this.wh && sim.cw === this.cw && sim.ch === this.ch && sim.gw === this.gw && sim.gh === this.gh) return;
     const gl = this.gl, w = sim.w, h = sim.h;
-    this.free(this.color, this.type, this.temp, this.depth, this.hv, this.vx, this.vy, this.brightA, this.blurA1, this.blurA2, this.qA, this.qB, this.lightA, this.lightB, this.scene);
-    this.ww = w; this.wh = h; this.cw = sim.cw; this.ch = sim.ch;
+    this.free(this.gas, this.glow, this.comp, this.color, this.type, this.temp, this.depth, this.vx, this.vy, this.brightA, this.blurA1, this.blurA2, this.qA, this.qB, this.lightA, this.lightB, this.scene);
+    this.ww = w; this.wh = h; this.cw = sim.cw; this.ch = sim.ch; this.gw = sim.gw; this.gh = sim.gh; this.hazeVer = -1;
+    this.gas = this.tex(sim.gw, sim.gh, gl.RGBA16F, gl.RGBA, gl.FLOAT, gl.LINEAR);
+    this.glow = this.tex(sim.gw, sim.gh, gl.RGB16F, gl.RGB, gl.FLOAT, gl.LINEAR);
+    this.comp = this.target(w, h, undefined, gl.NEAREST);
     this.color = this.tex(w, h, gl.RGBA8, gl.RGBA, gl.UNSIGNED_BYTE, gl.NEAREST);
     this.type = this.tex(w, h, gl.R16UI, gl.RED_INTEGER, gl.UNSIGNED_SHORT, gl.NEAREST);
     this.temp = this.tex(w, h, gl.R32F, gl.RED, gl.FLOAT, gl.NEAREST);
     this.depth = this.tex(w, h, gl.R8, gl.RED, gl.UNSIGNED_BYTE, gl.NEAREST);
-    this.hv = this.tex(sim.cw, sim.ch, gl.R16F, gl.RED, gl.FLOAT, gl.LINEAR);
     this.vx = this.tex(sim.cw, sim.ch, gl.R16F, gl.RED, gl.FLOAT, gl.LINEAR);
     this.vy = this.tex(sim.cw, sim.ch, gl.R16F, gl.RED, gl.FLOAT, gl.LINEAR);
     const hw = Math.ceil(w / 2), hh = Math.ceil(h / 2), qw = Math.ceil(w / 4), qh = Math.ceil(h / 4);
@@ -320,15 +339,22 @@ export class Gfx {
     const w = sim.w, h = sim.h, time = (performance.now() - this.t0) / 1000;
     const fx = opt.fx && (opt.view === 'normal' || opt.view === 'flow');
     this.upload(this.color, gl.RGBA, gl.UNSIGNED_BYTE, rgba);
+    // Gasschwaden und Glühen: kleine Puffer nur hochladen, wenn render() sie neu berechnet hat
+    const haze = sim.gpuHaze && (opt.view === 'normal' || opt.view === 'flow');
+    if (haze && sim.hazeVer !== this.hazeVer) { this.hazeVer = sim.hazeVer; this.upload(this.gas, gl.RGBA, gl.FLOAT, sim.gas); this.upload(this.glow, gl.RGB, gl.FLOAT, sim.glow); }
+    if (fx || haze) this.upload(this.type, gl.RED_INTEGER, gl.UNSIGNED_SHORT, sim.type);
+    this.draw('compose', this.comp, w, h, (u) => {
+      this.bind(0, this.color, u.uColor); this.bind(1, this.type, u.uType); this.bind(2, this.prop, u.uProp); this.bind(3, this.gas, u.uGas); this.bind(4, this.glow, u.uGlow);
+      gl.uniform2i(u.uWorld, w, h); gl.uniform2f(u.uG, sim.gw, sim.gh); gl.uniform1i(u.uHaze, haze ? 1 : 0);
+    });
+    const src = this.comp;
     if (fx) {
-      this.upload(this.type, gl.RED_INTEGER, gl.UNSIGNED_SHORT, sim.type);
       this.upload(this.temp, gl.RED, gl.FLOAT, sim.temp);
       if (sim.ldep && sim.ldep.length === w * h) this.upload(this.depth, gl.RED, gl.UNSIGNED_BYTE, sim.ldep);
-      this.upload(this.hv, gl.RED, gl.FLOAT, sim.hv);
       if (opt.view === 'flow') { this.upload(this.vx, gl.RED, gl.FLOAT, sim.vx); this.upload(this.vy, gl.RED, gl.FLOAT, sim.vy); }
       // Bloom
       const A = this.brightA, B1 = this.blurA1, B2 = this.blurA2, Q1 = this.qA, Q2 = this.qB;
-      this.draw('bright', A, A.w, A.h, (u) => { this.bind(0, this.color, u.uColor); this.bind(1, this.type, u.uType); this.bind(2, this.temp, u.uTemp); this.bind(3, this.prop, u.uProp); gl.uniform2i(u.uWorld, w, h); });
+      this.draw('bright', A, A.w, A.h, (u) => { this.bind(0, src, u.uColor); this.bind(1, this.type, u.uType); this.bind(2, this.temp, u.uTemp); this.bind(3, this.prop, u.uProp); gl.uniform2i(u.uWorld, w, h); });
       const blur = (src: Target, dst: Target, dx: number, dy: number) => this.draw('blur', dst, dst.w, dst.h, (u) => { this.bind(0, src, u.uSrc); gl.uniform2f(u.uDir, dx, dy); gl.uniform2f(u.uSize, dst.w, dst.h); });
       blur(A, B1, 1, 0); blur(B1, B2, 0, 1);
       this.draw('down', Q1, Q1.w, Q1.h, (u) => { this.bind(0, B2, u.uSrc); gl.uniform2f(u.uSize, Q1.w, Q1.h); });
@@ -342,7 +368,7 @@ export class Gfx {
     this.nightF += ((opt.night && fx ? 1 : 0) - this.nightF) * 0.08;
     const viewId = opt.view === 'normal' ? 0 : opt.view === 'heat' ? 1 : opt.view === 'pressure' ? 2 : 3;
     this.draw('scene', this.scene, w, h, (u) => {
-      this.bind(0, this.color, u.uColor); this.bind(1, this.type, u.uType); this.bind(2, this.prop, u.uProp); this.bind(3, this.depth, u.uDepth); this.bind(4, this.temp, u.uTemp);
+      this.bind(0, src, u.uColor); this.bind(1, this.type, u.uType); this.bind(2, this.prop, u.uProp); this.bind(3, this.depth, u.uDepth); this.bind(4, this.temp, u.uTemp);
       this.bind(5, this.blurA2, u.uBloomA); this.bind(6, this.qA, u.uBloomB); this.bind(7, this.lightA, u.uLight); this.bind(8, this.vx, u.uVx); this.bind(9, this.vy, u.uVy);
       gl.uniform2i(u.uWorld, w, h); gl.uniform1f(u.uTime, time); gl.uniform1f(u.uNight, this.nightF); gl.uniform1i(u.uFx, fx ? 1 : 0); gl.uniform1i(u.uView, viewId);
     });
@@ -361,7 +387,7 @@ export class Gfx {
     this.fit(cv, w, h, fx);
     const scale = (cv.width / w) * Math.max(1, opt.zoom);
     this.draw('final', null, cv.width, cv.height, (u) => {
-      this.bind(0, this.scene, u.uScene); this.bind(1, this.hv, u.uHv);
+      this.bind(0, this.scene, u.uScene);
       gl.uniform2f(u.uCanvas, cv.width, cv.height); gl.uniform2f(u.uWorldF, w, h); gl.uniform1f(u.uScale, scale); gl.uniform1f(u.uTime, time);
       gl.uniform1i(u.uFx, fx ? 1 : 0); gl.uniform2f(u.uShake, sx, sy);
     });
