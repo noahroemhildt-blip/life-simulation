@@ -1,6 +1,6 @@
 /** Reaktionen: Stoffpaare, Alkalimetalle in Wasser, Valenzmodell mit Pixeln und Feldgasen, Zünden, Explosionen, Elektrolyse. Methoden der Simulation (Sim), in engine.ts dem Prototyp zugewiesen. */
 import type { Sim } from './engine';
-import { ARX, CHEM_P, CLNE, FIELD_REACTIVE, FUEL_BY_ID, IRNP, MELT, NEUT, PIPE, PWDR, STATE, SYM_OF, S_GAS, S_SOLID, V_BAT, WRX, gasBurn, rnd, vreact } from './engine';
+import { ARX, CHEM_P, fireCfg, CLNE, FIELD_REACTIVE, FUEL_BY_ID, IRNP, MELT, NEUT, PIPE, PWDR, STATE, SYM_OF, S_GAS, S_SOLID, V_BAT, WRX, gasBurn, rnd, vreact } from './engine';
 import { ID, ELEMENTS as E } from './elements';
 import type { WaterRx } from './reactivity';
 import { GAS_OF } from './gasfield';
@@ -141,7 +141,7 @@ export const reactMethods = {
       this.blast(x, y, (S.explosive || 1) * CHEM_P * gasBurn.p);
       this.hv[this.cell(x, y)] += (S.explosive || 1) * 3;
       this.place(i, ID.FIRE, Math.max(old, S.key === 'HYDR' ? 1300 : 1000));
-      this.life[i] = 28 + ((rnd() * 40) | 0); // Gasflammen sind kurz und zucken
+      this.life[i] = 28 + ((rnd() * 40) | 0); // Gasflammen sind kurz und zucken (TPT: 180–259 – bei uns kurz, sonst verdoppelt eine brennende Gaswolke die Rechenzeit)
       this.ctype[i] = 0;
       // Kettenreaktion: brennbare Gas-Nachbarn im Umkreis 2 werden sofort über ihre Zündtemperatur gehoben → Flammenfront rast durch die Wolke
       for (let dy = -2; dy <= 2; dy++) for (let dx = -2; dx <= 2; dx++) {
@@ -166,6 +166,7 @@ export const reactMethods = {
     }
     const old = this.temp[i];
     this.place(i, ID.FIRE, Math.max(old, 900));
+    if (fireCfg.tpt) this.life[i] = fireCfg.igniteMin + ((rnd() * fireCfg.igniteRand) | 0); // TPT: entzündet → 180–259
     if (fuel) this.ctype[i] = t; // Flamme merkt sich ihren Brennstoff → Rückstände beim Erlöschen
     if (t === ID.COAL) { this.life[i] = 260; this.temp[i] = 1300; }
     if (t === ID.NAPM) { this.life[i] = 320; this.temp[i] = 1250; }
@@ -211,6 +212,9 @@ export const reactMethods = {
     const r = rnd();
     const ash = f?.ash ?? 0, smoke = f ? f.smoke : 0.06;
     if (r < ash) { this.change(i, 'ASH'); this.temp[i] = Math.min(this.temp[i], 700); }
+    else if (fireCfg.tpt) { // TPT: erkaltete Flamme (unter 625 K ≈ 352 °C) wird zu Rauch (Lebensdauer 250–269), heiße verschwindet
+      if (this.temp[i] < 352) { this.change(i, 'SMKE'); if (E[ID.SMKE].life) this.life[i] = 250 + ((rnd() * 20) | 0); } else this.type[i] = 0;
+    }
     else if (r < ash + smoke) this.change(i, 'SMKE');
     else this.type[i] = 0;
   },
