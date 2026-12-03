@@ -102,3 +102,10 @@ Flammen bleiben am Ort und neigen sich nur bei kräftigem Wind; Rauch und heiße
 - **Pinsel:** Umriss in der Stofffarbe unter dem Mauszeiger, auf einer eigenen 2D-Ebene über dem Bild (wie die Linien-/Kreisvorschau).
 - **Messung** (Chromium ohne Grafikkarte, also Shader auf der CPU, 1000 × 700-Fenster, generierte Welt): vorher 60 FPS · Effekte aus 60 FPS · Effekte an 56 FPS. Mit echter Grafikkarte fallen die Shader praktisch nicht ins Gewicht.
 - In der Entwicklung (`import.meta.env.DEV`) ist die laufende Simulation als `window.__sim()` erreichbar (für Browser-Tests).
+
+## Gas-Schleier und Glühen auf der Grafikkarte
+- `render.ts` `updateHaze()` ersetzt `updateGlow`/`updateGas`: ein gemeinsamer Durchlauf über das grobe Raster (GLOW=3) mit Nachschlagetabelle, Weichzeichnen nur bei Änderung. Ergebnis bitgleich zum alten Bild.
+- Mit `sim.gpuHaze = true` (setzt `SimCanvas`, wenn WebGL2 läuft) mischt die CPU in der Ansicht `normal` Schleier und Glühen nicht mehr pro Pixel ein. `gfx.ts` (Programm `FS_COMPOSE`) lädt beide Raster als Texturen (RGBA16F/RGB16F, linear gefiltert) nur bei neuem `hazeVer` hoch und mischt sie ein; Schleier nur auf leeren Zellen und Gas (Zustand 3). Ohne WebGL2 bleibt der alte CPU-Weg.
+- `airCfg.gasHalf` (Standard aus): ruhiges, kühles Gas bewegt sich nur jeden zweiten Schritt. Brachte im Benchmark keinen messbaren Gewinn.
+- `Math.hypot` im Hauptschritt durch `Math.sqrt` ersetzt (deutlich schneller in V8).
+- Benchmark: `GPU_HAZE=1 node tests/bench/szenen.cjs <build>`.
