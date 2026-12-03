@@ -112,3 +112,8 @@ Flammen bleiben am Ort und neigen sich nur bei kräftigem Wind; Rauch und heiße
 - `airCfg.gasHalf` (Standard aus): ruhiges, kühles Gas bewegt sich nur jeden zweiten Schritt. Brachte im Benchmark keinen messbaren Gewinn.
 - `Math.hypot` im Hauptschritt durch `Math.sqrt` ersetzt (deutlich schneller in V8).
 - Benchmark: `GPU_HAZE=1 node tests/bench/szenen.cjs <build>`.
+
+## Physik-Regler (`src/sim/tuning.ts`, `src/components/TuningPanel.tsx`)
+- Zahnrad → Reiter „Physics tuning“: 20 Regler für Feuer, Gas, Luft und Pulver. Jeder schreibt direkt in `fireCfg`, `airCfg`, `gasPixels` oder `gasBurn`, die in jedem Schritt neu gelesen werden; die Wirkung ist sofort sichtbar und kostet keine Rechenzeit.
+- Standardwerte kommen beim Laden aus den Objekten. Abweichungen werden in `localStorage` (`powder-tuning-v1`) gespeichert und von `loadTune()` in `App.tsx` vor dem ersten Schritt übernommen. „Reset all“ und je Regler ein Zurück-Knopf.
+- Neuen Regler: eine Zeile in `SPECS` (Gruppe, Objekt, Schlüssel, Name, min, max, Schritt, Hinweis). Test: `tests/checks/regler.cjs`.

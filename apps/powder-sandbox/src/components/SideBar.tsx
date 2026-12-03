@@ -3,6 +3,7 @@ import { Brush, Circle, Minus, Mountain, Settings, Trash2 } from 'lucide-react';
 import { cn } from '@project/components/lib/utils';
 import { GfxSettings, Tool } from './SimCanvas';
 import Mini from './Mini';
+import TuningPanel from './TuningPanel';
 import { CUSTOM, FORMATS, MAX_PIXELS, MAX_SIDE, MIN_SIDE, RESOLUTIONS, Size, clampSize, describeSize, sizeFor } from '../sim/worldformat';
 
 interface Props {
@@ -32,7 +33,7 @@ export default function SideBar(p: Props) {
         className="h-6 w-full rounded border border-border bg-background px-0.5 text-center font-mono text-[9px] text-foreground placeholder:text-muted-foreground/60" />
       <Mini title="Generate world from seed (G): caves, earth layers, surface, water – replaces everything" onClick={p.generate}><Mountain className="h-3.5 w-3.5" /></Mini>
       <div className="mt-auto" />
-      <Mini title="Settings: graphics, world format and resolution" onClick={() => setOpen((o) => !o)} active={open}><Settings className="h-3.5 w-3.5" /></Mini>
+      <Mini title="Settings: graphics, world format, resolution and physics tuning" onClick={() => setOpen((o) => !o)} active={open}><Settings className="h-3.5 w-3.5" /></Mini>
       {open && <WorldSettings world={p.world} gfx={p.gfx} setGfx={p.setGfx} onClose={() => setOpen(false)} onApply={(w, h) => { p.applyWorld(w, h); setOpen(false); }} />}
     </div>
   );
@@ -46,6 +47,7 @@ function WorldSettings({ world, gfx, setGfx, onClose, onApply }: { world: Size; 
   const [cw, setCw] = useState(String(world.w));
   const [ch, setCh] = useState(String(world.h));
   const [confirm, setConfirm] = useState(false);
+  const [tab, setTab] = useState<'settings' | 'tuning'>('settings');
 
   // Nach einem Import (neue Weltgröße) zeigt das Fenster sofort das erkannte Format und die Auflösung
   useEffect(() => {
@@ -75,7 +77,12 @@ function WorldSettings({ world, gfx, setGfx, onClose, onApply }: { world: Size; 
     active ? 'bg-primary text-primary-foreground font-medium' : 'bg-secondary text-muted-foreground hover:text-foreground');
 
   return (
-    <div ref={ref} className="absolute bottom-1 right-full z-20 mr-1 w-64 rounded border border-border bg-popover p-2.5 text-xs text-popover-foreground shadow-lg">
+    <div ref={ref} className={cn('absolute bottom-1 right-full z-20 mr-1 max-h-[calc(100%-0.5rem)] overflow-y-auto rounded border border-border bg-popover p-2.5 text-xs text-popover-foreground shadow-lg', tab === 'tuning' ? 'w-72' : 'w-64')}>
+      <div className="mb-2 flex gap-1">
+        <button onClick={() => setTab('settings')} className={cn(chip(tab === 'settings'), 'flex-1')}>Settings</button>
+        <button onClick={() => setTab('tuning')} className={cn(chip(tab === 'tuning'), 'flex-1')} title="20 physics sliders for testing">Physics tuning</button>
+      </div>
+      {tab === 'tuning' ? <TuningPanel /> : <>
       <div className="mb-1 font-medium">Graphics</div>
       <div className="mb-3 flex flex-col gap-1">
         {([
@@ -137,6 +144,7 @@ function WorldSettings({ world, gfx, setGfx, onClose, onApply }: { world: Size; 
           className="w-full rounded bg-primary px-2 py-1 text-[11px] font-medium text-primary-foreground disabled:opacity-40">Apply</button>
       )}
       <div className="mt-2 text-[10px] text-muted-foreground">Importing a save adjusts format and resolution automatically.</div>
+      </>}
     </div>
   );
 }
