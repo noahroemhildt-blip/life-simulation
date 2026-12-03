@@ -309,6 +309,7 @@ export default function SimCanvas({ controls, onStatus, onSize, onNotice, onFxAu
         }
       }
       const simView: View = c.view === 'flow' ? 'normal' : c.view;
+      sim.gpuHaze = !!gfx; // Gasschwaden und Glühen mischt dann die Grafikkarte (spart das Abtasten je Pixel auf der CPU)
       sim.render(img.data, simView);
       if (gfx) {
         try { gfx.render(sim, img.data, { ...c.gfx, fx: c.gfx.fx && !gfxFails && !guard.forceOff, view: c.view, zoom: zoom.z }); }
