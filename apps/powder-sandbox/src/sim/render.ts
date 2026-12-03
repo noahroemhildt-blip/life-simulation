@@ -21,51 +21,74 @@ export const renderMethods = {
     return variant(t, this.shade[i]);
   },
 
-  /** Weicher Gas-Look wie in TPT: Gase zeichnen in einen niedrig aufgelösten Leuchtpuffer, der geblurrt wird und abklingt */
-  updateGlow(this: Sim) {
-    const { gw, gh, glow, glowTmp, type, w, h, life } = this;
-    for (let gy = 0; gy < gh; gy++) for (let gx = 0; gx < gw; gx++) {
-      let r = 0, g = 0, b = 0, k = 0;
-      for (let j = -1; j <= 1; j++) for (let i = -1; i <= 1; i++, k++) {
-        const xx = Math.min(gw - 1, Math.max(0, gx + i)), yy = Math.min(gh - 1, Math.max(0, gy + j));
-        const o = (yy * gw + xx) * 3, f = KERNEL[k];
-        r += glow[o] * f; g += glow[o + 1] * f; b += glow[o + 2] * f;
+  /**
+   * Glühen und Gasschwaden in einem Durchlauf (ersetzt updateGlow + updateGas, gleiche Ergebnisse): nur ein Lauf über alle Pixel
+   * mit einer Tabelle der beteiligten Stoffe, und die Weichzeichner laufen nur, wenn es etwas zu glätten gibt
+   * (ohne Flammen und Gase blieb früher jedes Bild bei zwei vollen Läufen plus vier Weichzeichnern über Nullen).
+   */
+  updateHaze(this: Sim) {
+    const { gw, gh, glow, glowTmp, gasTmp, type, w, h, life } = this;
+    let hzt = this.hazeT;
+    if (!hzt) { hzt = this.hazeT = new Uint8Array(E.length); for (let t = 1; t < E.length; t++) hzt[t] = STATE[t] === S_GAS ? 1 : t === ID.NEON ? 2 : t === ID.LAVA || t === MELT ? 3 : 0; }
+    const blur3 = (src: Float32Array, dst: Float32Array, k: number) => { // 3 Kanäle, Rand geklemmt (wie bisher)
+      let sum = 0;
+      for (let gy = 0; gy < gh; gy++) for (let gx = 0; gx < gw; gx++) {
+        let r = 0, g = 0, b = 0, q = 0;
+        for (let j = -1; j <= 1; j++) for (let i = -1; i <= 1; i++, q++) {
+          const xx = Math.min(gw - 1, Math.max(0, gx + i)), yy = Math.min(gh - 1, Math.max(0, gy + j));
+          const o = (yy * gw + xx) * 3, f = KERNEL[q];
+          r += src[o] * f; g += src[o + 1] * f; b += src[o + 2] * f;
+        }
+        const o = (gy * gw + gx) * 3;
+        dst[o] = r * k; dst[o + 1] = g * k; dst[o + 2] = b * k; sum += r + g + b;
       }
-      const o = (gy * gw + gx) * 3;
-      glowTmp[o] = r * GLOW_DECAY; glowTmp[o + 1] = g * GLOW_DECAY; glowTmp[o + 2] = b * GLOW_DECAY;
-    }
-    for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
-      const i = y * w + x, t = type[i];
-      if (false) { const c = E[t].color; glowTmp[(((y / GLOW) | 0) * gw + ((x / GLOW) | 0)) * 3] += c[0] * 0.15; glowTmp[(((y / GLOW) | 0) * gw + ((x / GLOW) | 0)) * 3 + 1] += c[1] * 0.15; glowTmp[(((y / GLOW) | 0) * gw + ((x / GLOW) | 0)) * 3 + 2] += c[2] * 0.15; continue; }
-      if (t === ID.NEON) { const o = (((y / GLOW) | 0) * gw + ((x / GLOW) | 0)) * 3, f = (life[i] > 0 ? 1 : 0.18) * GLOW_GAIN; glowTmp[o] += 60 * f; glowTmp[o + 1] += 12 * f; glowTmp[o + 2] += 8 * f; continue; }
-      // Glühende Schmelzen (Lava) strahlen leicht
-      if ((t === ID.LAVA || t === MELT) && this.temp[i] > 900) {
-        const o = (((y / GLOW) | 0) * gw + ((x / GLOW) | 0)) * 3, bb = blackbody(this.temp[i]), f = Math.min(1, (this.temp[i] - 900) / 1200) * 0.05 * GLOW_GAIN;
-        glowTmp[o] += bb[0] * f; glowTmp[o + 1] += bb[1] * f; glowTmp[o + 2] += bb[2] * f; continue;
+      return sum;
+    };
+    if (this.glowLive) blur3(glow, glowTmp, GLOW_DECAY); else if (this.glowDirty) { glowTmp.fill(0); this.glowDirty = false; }
+    gasTmp.fill(0);
+    let glowAny = this.en > 0, gasAny = false;
+    for (let y = 0, i = 0; y < h; y++) for (let x = 0; x < w; x++, i++) {
+      const t = type[i];
+      if (!t) continue;
+      const kind = hzt[t];
+      if (!kind) continue;
+      const gc = ((y / GLOW) | 0) * gw + ((x / GLOW) | 0);
+      if (kind === 2) { const o = gc * 3, f = (life[i] > 0 ? 1 : 0.18) * GLOW_GAIN; glowTmp[o] += 60 * f; glowTmp[o + 1] += 12 * f; glowTmp[o + 2] += 8 * f; glowAny = true; continue; }
+      if (kind === 3) { if (this.temp[i] > 900) { const o = gc * 3, bb = blackbody(this.temp[i]), f = Math.min(1, (this.temp[i] - 900) / 1200) * 0.05 * GLOW_GAIN; glowTmp[o] += bb[0] * f; glowTmp[o + 1] += bb[1] * f; glowTmp[o + 2] += bb[2] * f; glowAny = true; } continue; }
+      // Gas: Schwaden; Flammen zusätzlich Glühen
+      const o4 = gc * 4; gasAny = true;
+      if (t === ID.FIRE) {
+        const fc = fireCol(this.temp[i]), o = gc * 3, f = Math.min(1, (this.temp[i] - 300) / 1200 + 0.15) * 0.3 * GLOW_GAIN;
+        glowTmp[o] += fc[0] * f; glowTmp[o + 1] += fc[1] * f; glowTmp[o + 2] += fc[2] * f; glowAny = true;
+        gasTmp[o4] += fc[0] * 2; gasTmp[o4 + 1] += fc[1] * 2; gasTmp[o4 + 2] += fc[2] * 2; gasTmp[o4 + 3] += 2; continue;
       }
-      // Leuchten nur durch Flammen (und Neon) – andere Gase bleiben matt
-      if (t !== ID.FIRE) continue;
-      const o = (((y / GLOW) | 0) * gw + ((x / GLOW) | 0)) * 3;
-      {
-        const bb = fireCol(this.temp[i]), f = Math.min(1, (this.temp[i] - 300) / 1200 + 0.15) * 0.3 * GLOW_GAIN;
-        glowTmp[o] += bb[0] * f; glowTmp[o + 1] += bb[1] * f; glowTmp[o + 2] += bb[2] * f;
-      }
+      const c = this.color(i, t);
+      gasTmp[o4] += c[0]; gasTmp[o4 + 1] += c[1]; gasTmp[o4 + 2] += c[2]; gasTmp[o4 + 3] += 1;
     }
     for (let k = 0; k < this.en; k++) {
       const c = E[this.et[k]].color, o = ((((this.ey[k] / GLOW) | 0) * gw) + ((this.ex[k] / GLOW) | 0)) * 3;
       if (o >= 0 && o < glowTmp.length) { const gf = 0.15 * GLOW_GAIN; glowTmp[o] += c[0] * gf; glowTmp[o + 1] += c[1] * gf; glowTmp[o + 2] += c[2] * gf; }
     }
-    // zweiter Weichzeichner-Durchgang
-    for (let gy = 0; gy < gh; gy++) for (let gx = 0; gx < gw; gx++) {
-      let r = 0, g = 0, b = 0, k = 0;
-      for (let j = -1; j <= 1; j++) for (let i = -1; i <= 1; i++, k++) {
-        const xx = Math.min(gw - 1, Math.max(0, gx + i)), yy = Math.min(gh - 1, Math.max(0, gy + j));
-        const o = (yy * gw + xx) * 3, f = KERNEL[k];
-        r += glowTmp[o] * f; g += glowTmp[o + 1] * f; b += glowTmp[o + 2] * f;
+    if (this.glowLive || glowAny) { this.glowLive = blur3(glowTmp, glow, 1) > 0.05; this.glowDirty = true; }
+    else if (this.glowDirty) { glow.fill(0); glowTmp.fill(0); this.glowDirty = false; }
+    if (gasAny) {
+      const gas = this.gas;
+      for (let pass = 0; pass < 2; pass++) {
+        const src = pass ? gas : gasTmp, dst = pass ? gasTmp : gas;
+        for (let gy = 0; gy < gh; gy++) for (let gx = 0; gx < gw; gx++) {
+          let r = 0, g = 0, b = 0, a = 0, q = 0;
+          for (let j = -1; j <= 1; j++) for (let i = -1; i <= 1; i++, q++) {
+            const xx = gx + i, yy = gy + j;
+            if (xx < 0 || yy < 0 || xx >= gw || yy >= gh) continue;
+            const o = (yy * gw + xx) * 4, f = KERNEL[q];
+            r += src[o] * f; g += src[o + 1] * f; b += src[o + 2] * f; a += src[o + 3] * f;
+          }
+          const o = (gy * gw + gx) * 4;
+          dst[o] = r; dst[o + 1] = g; dst[o + 2] = b; dst[o + 3] = a;
+        }
       }
-      const o = (gy * gw + gx) * 3;
-      glow[o] = r; glow[o + 1] = g; glow[o + 2] = b;
-    }
+      this.gas = gasTmp; this.gasTmp = gas; this.gasLive = true;
+    } else if (this.gasLive) { this.gas.fill(0); this.gasLive = false; }
   },
 
   /** Je Puffer-Zelle vermerken, ob in ihrer 3×3-Umgebung überhaupt Glow bzw. Gasschleier liegt – nur dort wird pro Pixel abgetastet */
@@ -80,39 +103,6 @@ export const renderMethods = {
       for (let j = Math.max(0, y - 1); j <= Math.min(gh - 1, y + 1); j++) for (let i = Math.max(0, x - 1); i <= Math.min(gw - 1, x + 1); i++) { a |= gl[j * gw + i]; b |= ga[j * gw + i]; }
       glowD[y * gw + x] = a; gasD[y * gw + x] = b;
     }
-  },
-
-  /** Gase physikalisch als Teilchen, grafisch als geglättete Konzentration (zwei Weichzeichner-Durchgänge) */
-  updateGas(this: Sim) {
-    const { gw, gh, gas, gasTmp, type, w, h } = this;
-    gasTmp.fill(0);
-    for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
-      const i = y * w + x, t = type[i];
-      if (!t || STATE[t] !== S_GAS) continue;
-      const o = (((y / GLOW) | 0) * gw + ((x / GLOW) | 0)) * 4;
-      if (t === ID.FIRE) { // Flammen weich: helle Schwarzkörperfarbe, doppelt gewichtet (deckender)
-        const fc = fireCol(this.temp[i]);
-        gasTmp[o] += fc[0] * 2; gasTmp[o + 1] += fc[1] * 2; gasTmp[o + 2] += fc[2] * 2; gasTmp[o + 3] += 2; continue;
-      }
-      const c = this.color(i, t);
-      gasTmp[o] += c[0]; gasTmp[o + 1] += c[1]; gasTmp[o + 2] += c[2]; gasTmp[o + 3] += 1;
-    }
-    for (let pass = 0; pass < 2; pass++) {
-      const src = pass ? gas : gasTmp, dst = pass ? gasTmp : gas;
-      for (let gy = 0; gy < gh; gy++) for (let gx = 0; gx < gw; gx++) {
-        let r = 0, g = 0, b = 0, a = 0, k = 0;
-        for (let j = -1; j <= 1; j++) for (let i = -1; i <= 1; i++, k++) {
-          const xx = gx + i, yy = gy + j;
-          if (xx < 0 || yy < 0 || xx >= gw || yy >= gh) continue;
-          const o = (yy * gw + xx) * 4, f = KERNEL[k];
-          r += src[o] * f; g += src[o + 1] * f; b += src[o + 2] * f; a += src[o + 3] * f;
-        }
-        const o = (gy * gw + gx) * 4;
-        dst[o] = r; dst[o + 1] = g; dst[o + 2] = b; dst[o + 3] = a;
-      }
-    }
-    // Ergebnis liegt in gasTmp → tauschen
-    this.gas = gasTmp; this.gasTmp = gas;
   },
 
   gasAt(this: Sim, x: number, y: number, out: number[]) {
@@ -161,7 +151,9 @@ export const renderMethods = {
   render(this: Sim, data: Uint8ClampedArray, view: View) {
     const { type, temp, shade, life, w } = this;
     const n = type.length;
-    if (view === 'normal' && (this.renderN++ & 1) === 0) { this.updateGlow(); this.updateGas(); this.updateRenderFlags(); }
+    const hz = this.gpuHaze && view === 'normal';
+    if (view === 'normal' && (this.renderN++ & 1) === 0) { this.updateHaze(); if (hz) this.hazeVer++; else this.updateRenderFlags(); }
+    else if (hz && this.hazeVer === 0) this.hazeVer = 1;
     const gc = [0, 0, 0], gs = [0, 0, 0, 0], fs = [0, 0, 0, 0];
     const PL = Math.log1p(MAX_P);
     if (!this.out32 || this.out32Buf !== data.buffer || this.out32.length !== n) { this.out32 = new Uint32Array(data.buffer, data.byteOffset, n); this.out32Buf = data.buffer; }
@@ -184,6 +176,7 @@ export const renderMethods = {
         const gci = ((y / GLOW) | 0) * gwid + ((x / GLOW) | 0);
         if (!t) {
           let r = 13, g = 14, b = 18;
+          if (hz) { if (gfOn) { this.gf.shadeAt(x, y, fs, this.frame); if (fs[3] > 0.004) { r += (fs[0] - r) * fs[3]; g += (fs[1] - g) * fs[3]; b += (fs[2] - b) * fs[3]; } } out32[i] = 0xff000000 | (q8(b) << 16) | (q8(g) << 8) | q8(r); continue; } // Schleier und Glühen mischt die Grafikkarte
           if (gasD[gci]) { this.gasAt(x, y, gs); if (gs[3] > 0.01) { const a = Math.min(0.95, (gs[3] / (GLOW * GLOW)) * 1.4); r += (gs[0] / gs[3] - r) * a; g += (gs[1] / gs[3] - g) * a; b += (gs[2] / gs[3] - b) * a; } }
           if (gfOn) { this.gf.shadeAt(x, y, fs, this.frame); if (fs[3] > 0.004) { r += (fs[0] - r) * fs[3]; g += (fs[1] - g) * fs[3]; b += (fs[2] - b) * fs[3]; } }
           if (glowD[gci]) { this.glowAt(x, y, gc); r += gc[0]; g += gc[1]; b += gc[2]; }
@@ -202,7 +195,7 @@ export const renderMethods = {
           p = LAVAT[ti * 32 + sb] || lavafill(ti, sb);
         } else if (t === ID.PIPE && tt <= 450 && !this.dmg[i]) p = this.pipePx(i);
         if (p) {
-          if (!glowD[gci]) { out32[i] = p; continue; }
+          if (hz || !glowD[gci]) { out32[i] = p; continue; }
           this.glowAt(x, y, gc);
           out32[i] = 0xff000000 | (q8(((p >> 16) & 255) + gc[2]) << 16) | (q8(((p >> 8) & 255) + gc[1]) << 8) | q8((p & 255) + gc[0]);
           continue;
@@ -263,8 +256,8 @@ export const renderMethods = {
       }
       if (view === 'normal') {
         if (!t || softGas) {
-          // weiche Gasschwaden aus geglätteter Konzentration
-          this.gasAt(x, y, gs);
+          // weiche Gasschwaden aus geglätteter Konzentration (bei hz auf der Grafikkarte)
+          if (!hz) this.gasAt(x, y, gs); else gs[3] = 0;
           if (gs[3] > 0.01) {
             const a = Math.min(0.95, (gs[3] / (GLOW * GLOW)) * 1.4);
             r += (gs[0] / gs[3] - r) * a; g += (gs[1] / gs[3] - g) * a; b += (gs[2] / gs[3] - b) * a;
@@ -273,8 +266,7 @@ export const renderMethods = {
           this.gf.shadeAt(x, y, fs, this.frame);
           if (fs[3] > 0.004) { r += (fs[0] - r) * fs[3]; g += (fs[1] - g) * fs[3]; b += (fs[2] - b) * fs[3]; }
         }
-        this.glowAt(x, y, gc);
-        r += gc[0]; g += gc[1]; b += gc[2];
+        if (!hz) { this.glowAt(x, y, gc); r += gc[0]; g += gc[1]; b += gc[2]; }
       } else if (view === 'pressure') {
         const p = this.sample(this.pres, x, y);
         const lp = Math.log1p(Math.abs(p));

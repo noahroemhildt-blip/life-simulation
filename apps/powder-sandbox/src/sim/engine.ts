@@ -169,7 +169,7 @@ const QUIET = 20; // Schritte ohne Veränderung, bevor ein Chunk einschläft (Hy
 
 /** Luftwiderstand (Stellschrauben): gain = Rückwirkung der Teilchen auf die Luft (Schleppkraft), pull = Untergrenze/Obergrenze der Mitnahme
  *  der Teilchen durch den Wind. Die Schleppkraft wirkt relativ zur Luft und je Teilchen nacheinander → bleibt für jede Dichte stabil. */
-export const airCfg = { /** Wärmeausdehnung der Luft: Druckänderung = thermal · ΔT / T (ideales Gas, isochor; 1 = voll, 0 = aus). Erwärmte Luft in geschlossenen Räumen baut Druck auf, Abkühlung saugt */ thermal: 1, /** Luftschritte pro Simulationsschritt (2 = bisheriges Verhalten; 1 halbiert die Wellengeschwindigkeit, spart aber nur ~0,4 ms) */ substeps: 2, gain: 1, gasGain: 1, pullMin: 0.2, pullMax: 0.9, /** false = ursprüngliche Schleppkraft mit absoluter Geschwindigkeit (starkes Verwirbeln, Haufen können weggeblasen werden); true = relative Geschwindigkeit (stabile Haufen) */ relative: false,
+export const airCfg = { /** Gas mit halber Bewegungsrate (siehe update) */ gasHalf: false, /** Feuer und Luft: Flammen bleiben am Ort und wehen nur bei kräftigem Wind. fireBuoy = Anteil des Auftriebs bei der Zufallsbewegung (1 = wie andere Gase), fireLift = Anteil der Auftriebskraft, fireCouple = Mitnahme durch den Wind je Schritt (Gase 0,6), fireDrag = Schleppkraft der Flamme auf die Luft (vorher 0,04 · CFDS) */ fireBuoy: 0.1, /** Anteil der Schritte, in denen eine Flamme zufällig wandert */ fireWalk: 0.3, fireLift: 0.1, fireCouple: 0.03, fireDrag: 0.006 * (4 / CELL), /** Wärmeausdehnung der Luft: Druckänderung = thermal · ΔT / T (ideales Gas, isochor; 1 = voll, 0 = aus). Erwärmte Luft in geschlossenen Räumen baut Druck auf, Abkühlung saugt */ thermal: 1, /** Luftschritte pro Simulationsschritt (2 = bisheriges Verhalten; 1 halbiert die Wellengeschwindigkeit, spart aber nur ~0,4 ms) */ substeps: 2, gain: 1, gasGain: 1, pullMin: 0.2, pullMax: 0.9, /** false = ursprüngliche Schleppkraft mit absoluter Geschwindigkeit (starkes Verwirbeln, Haufen können weggeblasen werden); true = relative Geschwindigkeit (stabile Haufen) */ relative: false,
   /** Windschwelle für aufliegende Körner (Bagnold): darunter bleibt ein Haufen liegen; darüber werden Körner abgehoben (Saltation). entrain=false schaltet es ab */
   entrain: true, aboveWind: false, entrainThr: 0.2, lift: 0.15, stick: 0.6,
   /** Durchlässigkeit aufliegender Pulver/Flüssigkeiten für die Luftströmung (Bremsung je vollem Anteil) – schwebende Körner bremsen die Luft nicht */
@@ -302,9 +302,8 @@ export class Sim {
   declare paintPipe: typeof pipeMethods.paintPipe;
   declare pipePx: typeof pipeMethods.pipePx;
   declare color: typeof renderMethods.color;
-  declare updateGlow: typeof renderMethods.updateGlow;
   declare updateRenderFlags: typeof renderMethods.updateRenderFlags;
-  declare updateGas: typeof renderMethods.updateGas;
+  declare updateHaze: typeof renderMethods.updateHaze;
   declare gasAt: typeof renderMethods.gasAt;
   declare glowAt: typeof renderMethods.glowAt;
   declare modPx: typeof renderMethods.modPx;
@@ -328,6 +327,8 @@ export class Sim {
   /** Geglätteter Gas-Puffer (r,g,b,Anzahl) in niedriger Auflösung → weiche Schwaden */
   gas: Float32Array; gasTmp: Float32Array;
   /** Render-Beschleunigung: Glow/Gas-Blur nur jeden 2. Frame; gedehnte Flags je Puffer-Zelle zeigen, wo überhaupt etwas zu sehen ist */
+  /** true = Gasschleier und Glühen mischt die Grafikkarte (gfx.ts); render() lässt dann das Abtasten je Pixel weg und zählt hazeVer hoch, wenn die kleinen Puffer neu sind */
+  gpuHaze = false; hazeVer = 0; hazeT: Uint8Array | null = null; glowLive = true; glowDirty = true; gasLive = true;
   renderN = 0; ldep: Uint8Array = new Uint8Array(0); glowD: Uint8Array = new Uint8Array(0); gasD: Uint8Array = new Uint8Array(0); glowF: Uint8Array = new Uint8Array(0); gasF: Uint8Array = new Uint8Array(0); out32: Uint32Array | null = null; out32Buf: ArrayBufferLike | null = null;
   frame = 0;
   /** Aktive 16×16-Blöcke (leere Blöcke werden nicht simuliert) */
@@ -851,6 +852,11 @@ export class Sim {
         if (sb === S_LIQUID) return (dir > 0 ? da > db : da < db) && rnd() < 0.75; // Druck schiebt nur in Dichte-Richtung: schwerer sinkt, leichter steigt (sonst mischt er Schichten durch)
         return true;
       }
+      // Flamme in leere Luft: kein Dichtevorrang, sonst wird jede zufällige Bewegung zum Aufstieg (nach unten wäre sie immer gesperrt)
+      if (!tb && this.type[a] === ID.FIRE && airCfg.fireBuoy < 1) return true;
+      // Flamme und anderes Gas (vor allem Rauch): auch hier kein Dichtevorrang. Die heiße Flamme ist leichter als Rauch und wurde
+      // sonst durch die Rauchsäule nach oben sortiert (Flammen stiegen über Sekunden auf). Rauch zieht so an ihr vorbei.
+      if (sb === S_GAS && airCfg.fireBuoy < 1 && (this.type[a] === ID.FIRE) !== (tb === ID.FIRE)) return rnd() < 0.3;
       if (dir > 0 ? da <= db : da >= db) return false;
       // In Flüssigkeiten: Sink-/Steiggeschwindigkeit ∝ relativem Dichteunterschied
       if (sb === S_LIQUID) return rnd() < Math.min(1, 0.04 + Math.abs(da - db) / db * 2);
@@ -1333,7 +1339,7 @@ export class Sim {
       if (m >= 0 && !type[m] && life[i] > 8 && rnd() < fireCfg.empty && !(this.ew[m] && !this.ewOpen[m])) { this.place(m, ID.FIRE, temp[i] * 0.95); life[m] = (life[i] * 0.5) | 0; }
       // Flackern: seitliches Zucken, Zungen steigen unregelmäßig auf
       this.pvx[i] += (rnd() - 0.5) * 0.07;
-      this.pvy[i] -= rnd() * 0.05;
+      this.pvy[i] += (rnd() - 0.5) * 0.05; // symmetrisch: kein dauernder Aufwärtsdrall
       // Ruß: Flammen blasen Rauch ins Konzentrationsfeld – Brennstoff-Flammen (Holz, Öl, Kohle …) deutlich mehr als Gasflammen
       // Flammengas ins Feld: die Flamme ist eine heiße, dichte Gaswolke, die sich selbst ausbreitet und umliegendes Material aufheizt
       if (this.gf.gw && !gasPixels.on && rnd() < 0.6 && this.gf.at(GAS_FLAM, x, y) < 5) this.gf.add(x, y - 1, GAS_FLAM, this.ctype[i] ? 0.5 : 0.35, Math.max(700, temp[i]));
@@ -1348,11 +1354,16 @@ export class Sim {
       // Auftrieb proportional zum Dichteunterschied (heißes Gas ist leichter, ideales Gasgesetz)
       const air = this.airDens(i);
       const buoy = Math.max(-1, Math.min(1, (air - this.dens(i)) / air));
-      this.pvy[i] -= buoy * 0.08; // gilt auch für Flammen: sie steigen nur durch Auftrieb
+      this.pvy[i] -= buoy * 0.08 * (t === ID.FIRE ? airCfg.fireLift : 1); // Flammen nur mit einem Bruchteil: sie bleiben am Ort, Rauch und heiße Gase steigen
       if (t === ID.FIRE) temp[i] -= (temp[i] - this.hv[c]) * 0.035; // Strahlungsabkühlung – Flammenspitzen glühen dunkelrot aus
       // Verdünnung: vereinzelter Rauch löst sich in der Luft auf
       if (t === ID.SMKE && rnd() < 0.02 && this.conc(x, y) < 0.15) { type[i] = 0; return; }
     }
+
+    // Gas mit halber Bewegungsrate (Schachbrett, jeder 2. Schritt): kalte, ruhige Gase bewegen sich und koppeln an die Luft nur jeden
+    // zweiten Schritt – ihre Diffusion ist ohnehin zufällig. Wärme und Reaktionen oben laufen weiter jeden Schritt. Ausgenommen sind
+    // Flammen und heiße Gase (Verbrennungsfronten, Explosionen, aufsteigende Heißgase) sowie Gas unter Druck.
+    if (st === S_GAS && airCfg.gasHalf && ((x + y + this.frame) & 1) && t !== ID.FIRE && temp[i] < 300 && this.pres[c] < 0.5 && this.pres[c] > -0.5) return;
 
     // Aufliegende Körner (darunter etwas Festes) liegen im Windschatten des Haufens: Wind wird knapp darüber gemessen,
     // und sie lösen sich erst über der Windschwelle (Bagnold: u_t ∝ √(ρ_Korn), feuchte Körner haften) – dann hüpfen sie (Saltation)
@@ -1371,10 +1382,10 @@ export class Sim {
     }
     // Luftwiderstand: jedes Teilchen wird zur Windrichtung seiner Luftzelle gezogen – leichte Stoffe stark, schwere kaum
     const dn = this.dens(i);
-    const couple = st === S_GAS ? 0.6 : Math.max(airCfg.pullMin, Math.min(airCfg.pullMax, (ph.adv * 60 / Math.sqrt(dn)) * AD[t]));
+    const couple = st === S_GAS ? (t === ID.FIRE ? airCfg.fireCouple : 0.6) : Math.max(airCfg.pullMin, Math.min(airCfg.pullMax, (ph.adv * 60 / Math.sqrt(dn)) * AD[t]));
     let cpl = couple, lift = 0;
     if (supported) {
-      const wsp = Math.hypot(ax, ay) * 3, thr = airCfg.entrainThr * Math.sqrt(dn / 1600) / AD_SQRT[t] * (1 + 3 * COH[this.sub(i)] * Math.min(1, this.wet[i] / 100));
+      const wsp = Math.sqrt(ax * ax + ay * ay) * 3, thr = airCfg.entrainThr * Math.sqrt(dn / 1600) / AD_SQRT[t] * (1 + 3 * COH[this.sub(i)] * Math.min(1, this.wet[i] / 100));
       // unter der Schwelle haftet das Korn (nur schwache Mitnahme), darüber nimmt der Wind es voll mit und hebt es ab
       if (wsp < thr) cpl = couple * airCfg.stick;
       else { const ex = Math.min(1, (wsp - thr) / thr); cpl = couple * (airCfg.stick + (1 - airCfg.stick) * Math.min(1, ex * 1.5)); lift = airCfg.lift * ex * rnd(); }
@@ -1389,7 +1400,7 @@ export class Sim {
       pvx += gx * k; pvy += gy * k;
     }
     // Höchstgeschwindigkeit (Endgeschwindigkeit) je Zustand
-    const vmax = st === S_GAS ? 6 : 9, vm = Math.hypot(pvx, pvy);
+    const vmax = st === S_GAS ? 6 : 9, vm = Math.sqrt(pvx * pvx + pvy * pvy); // sqrt statt Math.hypot: in V8 deutlich schneller
     if (vm > vmax) { pvx *= vmax / vm; pvy *= vmax / vm; }
     this.pvx[i] = pvx; this.pvy[i] = pvy;
     // Ein aufliegendes Teilchen (darunter Pulver, Flüssigkeit oder Feststoff) fällt nicht: seine Gewichtsbeschleunigung
@@ -1403,7 +1414,7 @@ export class Sim {
     // Luftzelle mehr, als der Wind abbaut → Rückkopplung, aus Rauschen wird ein Sturm. Gase bleiben wie bisher.
     const relx = rel ? pvx - ax * 3 : pvx;
     const rely = (rest ? Math.min(pvy, 0) : pvy) - (rel ? ay * 3 : 0);
-    const dg = ph.drag * (st === S_GAS ? airCfg.gasGain : airCfg.gain);
+    const dg = (t === ID.FIRE ? airCfg.fireDrag : ph.drag) * (st === S_GAS ? airCfg.gasGain : airCfg.gain);
     this.vx[c] = this.vx[c] * ph.airLoss + dg * relx;
     this.vy[c] = this.vy[c] * ph.airLoss + dg * rely;
 
@@ -1549,7 +1560,7 @@ export class Sim {
     let t = this.et[k];
     if (t === NEUT && rnd() < 0.0015) { t = this.et[k] = PROT; this.elife[k] = E[PROT].life!; } // β⁻-Zerfall
     let vx = this.evx[k], vy = this.evy[k], fx = this.ex[k], fy = this.ey[k];
-    let sp = Math.hypot(vx, vy) || 0.01;
+    let sp = Math.sqrt(vx * vx + vy * vy) || 0.01;
     const steps = Math.max(1, Math.ceil(sp));
     const dl = sp / steps;
     let alive = true;
@@ -1590,8 +1601,8 @@ export class Sim {
       }
       // Proton: ionisiert, wird stark abgebremst (Bragg-Peak)
       temp[j] += sp * 25; vx *= 0.4; vy *= 0.4;
-      if (Math.hypot(vx, vy) < 0.4) return false;
-      sp = Math.hypot(vx, vy);
+      sp = Math.sqrt(vx * vx + vy * vy);
+      if (sp < 0.4) return false;
     }
     this.ex[k] = fx; this.ey[k] = fy; this.evx[k] = vx; this.evy[k] = vy;
     return true;
@@ -2106,7 +2117,7 @@ export class Sim {
         // Feldverhalten als Pixel: Steigen/Sinken mit Feld-Auftrieb (Pixel/Schritt), Diffusion mit der Feldrate der Gasart
         const sp = GAS_SPECIES[gk];
         if (sp.decay && rnd() < sp.decay * 4) { this.type[i] = 0; return; }
-        const v = buoy * gasPixels.buoy;
+        const v = buoy * (t === ID.FIRE ? airCfg.fireBuoy : gasPixels.buoy);
         const up = y > 0 ? this.type[i - this.w] : 0, inLiq = (up && STATE[up] === S_LIQUID) || (y + 1 < this.h && STATE[this.type[i + this.w]] === S_LIQUID);
         const vy = inLiq ? -1 : rnd() < Math.abs(v) ? (v > 0 ? -1 : 1) : 0; // Blasen in Flüssigkeit steigen sofort auf
         const wander = rnd() < sp.diff * 6;
@@ -2115,7 +2126,10 @@ export class Sim {
         if (vy && this.tryMove(i, x, y, rnd() < 0.5 ? -1 : 1, vy) >= 0) return;
         return;
       }
-      const pUp = 0.33 + buoy * 0.3, pDown = 0.33 - buoy * 0.3;
+      // Flammen (keine Gasart des Felds, daher dieser Zweig): Auftrieb nur mit airCfg.fireBuoy – sie bleiben am Ort statt fast jeden Schritt zu steigen
+      // Flammen zittern nur noch: Zufallsbewegung mit airCfg.fireWalk (Diffusion über ihre Lebensdauer von bis zu 4 s trug sonst einzelne Flammen 20 px hoch)
+      if (t === ID.FIRE && rnd() >= airCfg.fireWalk) return;
+      const bu = t === ID.FIRE ? buoy * airCfg.fireBuoy : buoy, pUp = 0.33 + bu * 0.3, pDown = 0.33 - bu * 0.3;
       const r = rnd();
       const dy = r < pUp ? -1 : r < pUp + pDown ? 1 : 0;
       const dx = ((rnd() * 3) | 0) - 1;

@@ -88,6 +88,12 @@ Pixel-Sandbox nach dem Vorbild von The Powder Toy (TPT): Pulver, Flüssigkeiten,
 - **Halbwertszeiten:** aus NUBASE2020, auch für Z 104–118 (statt 10-s-Platzhalter). Prüfung: `tests/checks/halbwertszeiten.cjs` (37 Elemente).
 - **Tests:** `tests/run.sh` übersetzt ohne `--ignoreConfig` (lief mit der installierten TypeScript-Version nicht mehr). Die Messläufe nutzen ungebündelte CommonJS-Module und sind dadurch bei Luft etwa 25 % langsamer als im Browser; gebündelt ist die Simulation gleich schnell oder schneller als vorher.
 
+## Feuer und Luft
+Flammen bleiben am Ort und neigen sich nur bei kräftigem Wind; Rauch und heiße Gase steigen weiter. Regler in `airCfg` (im laufenden Spiel änderbar): `fireBuoy` = 0,1 (Anteil des Auftriebs bei der Zufallsbewegung im Gaszweig von `move`; Feuer ist keine Gasart des Felds, `GAS_OF[FIRE]` = −1), `fireLift` = 0,1 (Anteil der Auftriebskraft in `update`), `fireCouple` = 0,03 (Mitnahme durch den Wind, Gase 0,6), `fireDrag` = 0,006 · CFDS (Schleppkraft auf die Luft, vorher 0,04 · CFDS). Das Flackern ist senkrecht symmetrisch. `canMove` lässt Flammen in leere Luft auch nach unten (sonst sperrt die Dichteregel jede Abwärtsbewegung, und jede Zufallsbewegung wird zum Aufstieg). Die zufällige Ausbreitung in leere Nachbarzellen (`fireCfg.empty`) und das Anstecken (`fireCfg.spread`) bleiben. Test `tests/checks/feuer-luft.cjs`: Anstieg eines Flammenblocks 41,5 → 1,5 px, Versatz bei Wind 73 → 11 px, Aufwind über dem Holzfeuer 1,01 → 0,12, verbranntes Holz 759 → 748. (`hotAir` in `PHYS` wird nirgends gelesen.)
+
+- Flamme gegen anderes Gas (vor allem Rauch): kein Dichtevorrang in `canMove` (Tausch mit 30 % in beide Richtungen). Vorher war die heiße Flamme leichter als Rauch und wurde durch die Rauchsäule über Sekunden nach oben sortiert.
+- `airCfg.fireWalk` (0,3): Anteil der Schritte, in denen eine Flamme zufällig wandert. Bei bis zu 4 s Lebensdauer trug die Diffusion einzelne Flammen sonst 20 px hoch. Test: 95 % der Flammen höchstens 8 px über dem Holz (vorher 19).
+
 ## Grafik auf der Grafikkarte (`src/components/gfx.ts`)
 - **Aufbau:** Die CPU zeichnet wie bisher das Farbbild (`Sim.render`, unverändert). `Gfx` lädt es zusammen mit `type`, `temp`, `ldep` (Flüssigkeitstiefe) und in der Strömungsansicht dem Luftgitter (`vx`/`vy`) als Texturen hoch; alle Effekte laufen in WebGL2-Shadern. Ohne WebGL2 bleibt es beim alten Canvas-2D-Weg; bei einem WebGL-Fehler schalten sich erst die Effekte, dann WebGL ab.
 - **Durchgänge:** Leuchtanteile (½ Auflösung) → Weichzeichner (½ und ¼) = Bloom · Lichtausbreitung (¼ Auflösung, 8 Schritte je Bild, Feststoffe/Pulver werfen Schatten) · Szene in Weltauflösung · letzter Durchgang in 2 × Weltauflösung (Effekte aus: 1×), den Rest skaliert der Browser pixelgenau. Die Kosten hängen nicht von der Bildschirmgröße ab.
@@ -99,3 +105,10 @@ Pixel-Sandbox nach dem Vorbild von The Powder Toy (TPT): Pulver, Flüssigkeiten,
 - **Pinsel:** Umriss in der Stofffarbe unter dem Mauszeiger, auf einer eigenen 2D-Ebene über dem Bild (wie die Linien-/Kreisvorschau).
 - **Messung** (Chromium ohne Grafikkarte, also Shader auf der CPU, 1000 × 700-Fenster, generierte Welt): vorher 60 FPS · Effekte aus 60 FPS · Effekte an 56 FPS. Mit echter Grafikkarte fallen die Shader praktisch nicht ins Gewicht.
 - In der Entwicklung (`import.meta.env.DEV`) ist die laufende Simulation als `window.__sim()` erreichbar (für Browser-Tests).
+
+## Gas-Schleier und Glühen auf der Grafikkarte
+- `render.ts` `updateHaze()` ersetzt `updateGlow`/`updateGas`: ein gemeinsamer Durchlauf über das grobe Raster (GLOW=3) mit Nachschlagetabelle, Weichzeichnen nur bei Änderung. Ergebnis bitgleich zum alten Bild.
+- Mit `sim.gpuHaze = true` (setzt `SimCanvas`, wenn WebGL2 läuft) mischt die CPU in der Ansicht `normal` Schleier und Glühen nicht mehr pro Pixel ein. `gfx.ts` (Programm `FS_COMPOSE`) lädt beide Raster als Texturen (RGBA16F/RGB16F, linear gefiltert) nur bei neuem `hazeVer` hoch und mischt sie ein; Schleier nur auf leeren Zellen und Gas (Zustand 3). Ohne WebGL2 bleibt der alte CPU-Weg.
+- `airCfg.gasHalf` (Standard aus): ruhiges, kühles Gas bewegt sich nur jeden zweiten Schritt. Brachte im Benchmark keinen messbaren Gewinn.
+- `Math.hypot` im Hauptschritt durch `Math.sqrt` ersetzt (deutlich schneller in V8).
+- Benchmark: `GPU_HAZE=1 node tests/bench/szenen.cjs <build>`.

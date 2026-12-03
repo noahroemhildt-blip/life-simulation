@@ -1,5 +1,5 @@
 // Messszenen für die Performance-Arbeit: Zeit je Bild (step + render) in fünf typischen Lagen, 384 × 240 wie im Spiel.
-// Aufruf: node szenen.cjs <build-dir> [Szenenname]   Ausgabe: Median step/render/Summe in ms und Pixelzahl
+// Aufruf: node szenen.cjs <build-dir> [Szenenname]   (GPU_HAZE=1: Gasschleier/Glühen auf der Grafikkarte, misst nur den CPU-Anteil)   Ausgabe: Median step/render/Summe in ms und Pixelzahl
 // Feste Zufallsfolge, damit zwei Builds dieselbe Szene messen (engine.ts holt Math.random beim Laden)
 let seed = 4711; Math.random = () => { seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0; return seed / 4294967296; };
 const dir = process.argv[2]; const { Sim } = require(dir + '/engine.js'); const { ID } = require(dir + '/elements.js'); const { generateWorld } = require(dir + '/worldgen.js');
@@ -18,7 +18,7 @@ const only = process.argv[3];
 const data = new Uint8ClampedArray(W * H * 4);
 for (const [name, mk] of Object.entries(SZ)) {
   if (only && only !== name) continue;
-  seed = 4711; const s = mk();
+  seed = 4711; const s = mk(); if (process.env.GPU_HAZE) s.gpuHaze = true;
   for (let k = 0; k < WARM; k++) { s.step(); s.render(data, 'normal'); }
   const st = [], rt = []; let px = 0;
   for (let k = 0; k < N; k++) { const t0 = performance.now(); s.step(); const t1 = performance.now(); s.render(data, 'normal'); rt.push(performance.now() - t1); st.push(t1 - t0); px += s.count; }
