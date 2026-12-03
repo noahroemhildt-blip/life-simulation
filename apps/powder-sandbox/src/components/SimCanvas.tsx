@@ -5,6 +5,8 @@ import { downloadSnapshot, resetExportMemory } from '../sim/exportState';
 import { generateWorld } from '../sim/worldgen';
 import { createStepper } from '../sim/stepper';
 import { warmUp } from '../sim/warmup';
+import { ELEMENTS as E, ID } from '../sim/elements';
+import { Gfx } from './gfx';
 
 // Fixed world size (same number of simulation pixels on every device, desktop or tablet, 16:10).
 // The canvas is scaled uniformly to fit the window, so a bigger or smaller window never changes the world.
@@ -14,6 +16,10 @@ const STEP_BUDGET_MS = 13;
 
 /** Zeichenwerkzeug: freier Pinsel, gerade Linie, Kreis (Umfang; mit Shift gefüllt) oder Lupe (Klick zoomt hinein, Rechtsklick hinaus, Ziehen verschiebt) */
 export type Tool = 'brush' | 'line' | 'circle' | 'zoom';
+/** Ansicht: die drei Ansichten der Simulation plus Strömung (nur Grafik, die Simulation zeichnet dafür die Normalansicht) */
+export type ViewMode = View | 'flow';
+/** Grafik-Einstellungen (Effekte laufen auf der Grafikkarte, siehe gfx.ts) */
+export interface GfxSettings { fx: boolean; night: boolean; shake: boolean }
 const ZOOM_MAX = 12;
 
 export interface Controls {
@@ -25,7 +31,8 @@ export interface Controls {
   logicRule?: Rule;
   size: number;
   paused: boolean;
-  view: View;
+  view: ViewMode;
+  gfx: GfxSettings;
   stepOnce: boolean;
   clear: boolean;
   exportReq: boolean;
@@ -46,14 +53,18 @@ export interface Status {
 }
 
 
-export default function SimCanvas({ controls, onStatus, onSize, onNotice }: {
+export default function SimCanvas({ controls, onStatus, onSize, onNotice, onFxAutoOff }: {
   controls: React.MutableRefObject<Controls>;
+  /** Die Effekte haben die Bildrate gesenkt und wurden selbst abgeschaltet */
+  onFxAutoOff?: () => void;
   onStatus: (s: Status) => void;
   onSize: (delta: number) => void;
   onNotice: (msg: string) => void;
 }) {
   const wrapRef = useRef<HTMLDivElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
+  const overlayRef = useRef<HTMLCanvasElement>(null);
+  const stageRef = useRef<HTMLDivElement>(null);
   const [box, setBox] = useState<{ w: number; h: number } | null>(null);
   const simRef = useRef<Sim | null>(null);
 
@@ -73,16 +84,43 @@ export default function SimCanvas({ controls, onStatus, onSize, onNotice }: {
 
   useEffect(() => {
     if (!box) return;
-    const canvas = canvasRef.current!;
+    const canvas = canvasRef.current!, overlay = overlayRef.current!, stage = stageRef.current!;
 
     // Fixed grid: the world keeps its size when the window or format changes; only the view is scaled (letterboxed) to fit.
     // A save file from another size is adopted as it is (see `adopt`).
     warmUp(); // einmalig: gängige Code-Pfade der Simulation vorab heißlaufen lassen (kein Ruckeln beim ersten Malen)
     let sim = simRef.current ?? new Sim(WORLD_W, WORLD_H);
     simRef.current = sim;
+    if (import.meta.env.DEV) (window as unknown as { __sim: () => Sim }).__sim = () => sim; // nur Entwicklung: Zugriff für Tests
 
-    const ctx = canvas.getContext('2d')!;
-    let img = ctx.createImageData(sim.w, sim.h);
+    // Grafikkarte (WebGL2) wenn möglich, sonst wie bisher Canvas 2D. Vorschau von Linie/Kreis und Pinsel liegt auf einer eigenen Ebene darüber.
+    let gfx: Gfx | null = null;
+    try { gfx = Gfx.create(canvas); } catch (err) { console.warn('Grafik-Effekte aus', err); gfx = null; }
+    const ctx2d = gfx ? null : canvas.getContext('2d');
+    const octx = overlay.getContext('2d')!;
+    let img = new ImageData(sim.w, sim.h);
+    let cursorKey = '', gfxFails = 0;
+    // Schutz der Bildrate: fällt sie mit Effekten unter 55 FPS, werden die Effekte kurz abgeschaltet und verglichen.
+    // Läuft es ohne deutlich schneller, bleiben sie aus (die Simulation soll durch die Grafik nie langsamer werden).
+    const guard = { on: (() => { try { return localStorage.getItem('cellsibar.fxguard') !== '0'; } catch { return true; } })(), warm: 0, low: 0, probe: 0, onFps: 0, offFps: 0, tries: 0, forceOff: false };
+    const guardTick = (fpsNow: number) => {
+      const c = controls.current;
+      if (!guard.on || !gfx || gfxFails || guard.tries >= 2) return;
+      if (guard.warm < 12) { guard.warm++; return; } // die ersten ~5 s (Aufwärmen, Laden) zählen nicht
+      if (guard.probe) {
+        // Messung: Fenster 1–3 ohne Effekte (Fenster 3 zählt), Fenster 4–6 wieder mit Effekten (Fenster 6 zählt)
+        guard.probe++;
+        if (guard.probe === 4) { guard.offFps = fpsNow; guard.forceOff = false; }
+        if (guard.probe < 7) return;
+        guard.probe = 0; guard.tries++;
+        const on = Math.max(guard.onFps, fpsNow);
+        if (guard.offFps > on * 1.15 && guard.offFps - on > 5) { guard.tries = 2; onFxAutoOff?.(); }
+        return;
+      }
+      if (!c.gfx.fx || c.paused || c.view === 'heat' || c.view === 'pressure') { guard.low = 0; return; }
+      guard.low = fpsNow < 55 ? guard.low + 1 : 0;
+      if (guard.low >= 5) { guard.low = 0; guard.onFps = fpsNow; guard.probe = 1; guard.forceOff = true; }
+    };
     const pointer = { down: false, button: 0, x: -1, y: -1, lx: -1, ly: -1, sx: 0, sy: 0, cx: 0, cy: 0, moved: false, shift: false };
     // Lupe: CSS-Transform des Canvas (Ursprung links oben); z = Vergrößerung, tx/ty = Verschiebung in Bildschirmpixeln
     const zoom = { z: 1, tx: 0, ty: 0 };
@@ -90,8 +128,8 @@ export default function SimCanvas({ controls, onStatus, onSize, onNotice }: {
       const bw = parseFloat(canvas.style.width) || 1, bh = parseFloat(canvas.style.height) || 1;
       zoom.tx = zoom.z <= 1 ? 0 : Math.min(0, Math.max(bw * (1 - zoom.z), zoom.tx));
       zoom.ty = zoom.z <= 1 ? 0 : Math.min(0, Math.max(bh * (1 - zoom.z), zoom.ty));
-      canvas.style.transformOrigin = '0 0';
-      canvas.style.transform = zoom.z === 1 ? '' : `translate(${zoom.tx}px, ${zoom.ty}px) scale(${zoom.z})`;
+      stage.style.transformOrigin = '0 0';
+      stage.style.transform = zoom.z === 1 ? '' : `translate(${zoom.tx}px, ${zoom.ty}px) scale(${zoom.z})`;
     };
     /** Zoomt um Faktor f, sodass der Punkt unter dem Mauszeiger (clientX/Y) stehen bleibt */
     const zoomAt = (clientX: number, clientY: number, f: number) => {
@@ -107,11 +145,12 @@ export default function SimCanvas({ controls, onStatus, onSize, onNotice }: {
 
     /** Sizes the canvas to the current grid; square simulation pixels, uniformly scaled to fit the container */
     const layout = () => {
-      canvas.width = sim.w; canvas.height = sim.h;
-      const s = Math.min(box.w / sim.w, box.h / sim.h);
-      canvas.style.width = `${sim.w * s}px`;
-      canvas.style.height = `${sim.h * s}px`;
-      img = ctx.createImageData(sim.w, sim.h);
+      const s = Math.min(box.w / sim.w, box.h / sim.h), cw = sim.w * s, ch = sim.h * s;
+      if (!gfx) { canvas.width = sim.w; canvas.height = sim.h; } // mit WebGL passt gfx die Puffergröße selbst an
+      overlay.width = sim.w; overlay.height = sim.h;
+      for (const el of [canvas, overlay, stage]) { el.style.width = `${cw}px`; el.style.height = `${ch}px`; }
+      img = new ImageData(sim.w, sim.h);
+      cursorKey = '';
       resetZoom();
     };
     layout();
@@ -204,6 +243,33 @@ export default function SimCanvas({ controls, onStatus, onSize, onNotice }: {
     canvas.addEventListener('wheel', onWheel, { passive: false });
     canvas.addEventListener('contextmenu', noMenu);
 
+    // Pinsel-Umriss unter dem Mauszeiger in der Farbe des Stoffs (nur neu zeichnen, wenn sich etwas ändert)
+    const drawOverlay = () => {
+      const c = controls.current;
+      const shape = pointer.down && (c.tool === 'line' || c.tool === 'circle');
+      const showBrush = !shape && pointer.x >= 0 && c.tool !== 'zoom';
+      const key = shape ? `s${pointer.sx},${pointer.sy},${pointer.x},${pointer.y},${pointer.button},${c.tool},${zoom.z}` : showBrush ? `b${pointer.x},${pointer.y},${c.size},${c.selected},${pointer.button}` : '';
+      if (key === cursorKey) return;
+      cursorKey = key;
+      octx.clearRect(0, 0, overlay.width, overlay.height);
+      if (shape) { // Vorschau der Form
+        octx.save(); octx.strokeStyle = pointer.button === 2 ? 'rgba(255,90,90,0.9)' : 'rgba(255,255,255,0.9)'; octx.lineWidth = Math.max(0.6, 1 / Math.max(1, zoom.z)); octx.setLineDash([3, 2]);
+        octx.beginPath();
+        if (c.tool === 'line') { octx.moveTo(pointer.sx + 0.5, pointer.sy + 0.5); octx.lineTo(pointer.x + 0.5, pointer.y + 0.5); }
+        else octx.arc(pointer.sx + 0.5, pointer.sy + 0.5, Math.hypot(pointer.x - pointer.sx, pointer.y - pointer.sy), 0, Math.PI * 2);
+        octx.stroke(); octx.restore();
+      } else if (showBrush) {
+        const r = c.size - 1, el = E[ID[c.selected]], col = pointer.down && pointer.button === 2 ? [255, 90, 90] : el && c.selected !== 'ERAS' ? el.color : [255, 255, 255];
+        const inside = (dx: number, dy: number) => dx * dx + dy * dy <= r * r + r * 0.6;
+        octx.fillStyle = `rgba(${col[0]},${col[1]},${col[2]},0.85)`;
+        for (let dy = -r; dy <= r; dy++) for (let dx = -r; dx <= r; dx++) {
+          if (!inside(dx, dy)) continue;
+          if (r > 0 && inside(dx + 1, dy) && inside(dx - 1, dy) && inside(dx, dy + 1) && inside(dx, dy - 1)) continue;
+          octx.fillRect(pointer.x + dx, pointer.y + dy, 1, 1);
+        }
+      }
+    };
+
     let raf = 0, frames = 0, simSteps = 0, last = performance.now(), fps = 0, sps = 0;
     // Feste Simulationsrate (60 Hz): auf 144-Hz-Monitoren läuft die Simulation nicht schneller, auf langsamen Rechnern holt sie bis zu 4 Schritte pro Bild nach
     const stepper = createStepper();
@@ -243,19 +309,22 @@ export default function SimCanvas({ controls, onStatus, onSize, onNotice }: {
           if (performance.now() - tS > STEP_BUDGET_MS) break;
         }
       }
-      sim.render(img.data, c.view);
-      ctx.putImageData(img, 0, 0);
-      if (pointer.down && (c.tool === 'line' || c.tool === 'circle')) { // Vorschau der Form
-        ctx.save(); ctx.strokeStyle = pointer.button === 2 ? 'rgba(255,90,90,0.9)' : 'rgba(255,255,255,0.9)'; ctx.lineWidth = Math.max(0.6, 1 / Math.max(1, zoom.z)); ctx.setLineDash([3, 2]);
-        ctx.beginPath();
-        if (c.tool === 'line') { ctx.moveTo(pointer.sx + 0.5, pointer.sy + 0.5); ctx.lineTo(pointer.x + 0.5, pointer.y + 0.5); }
-        else ctx.arc(pointer.sx + 0.5, pointer.sy + 0.5, Math.hypot(pointer.x - pointer.sx, pointer.y - pointer.sy), 0, Math.PI * 2);
-        ctx.stroke(); ctx.restore();
-      }
+      const simView: View = c.view === 'flow' ? 'normal' : c.view;
+      sim.render(img.data, simView);
+      if (gfx) {
+        try { gfx.render(sim, img.data, { ...c.gfx, fx: c.gfx.fx && !gfxFails && !guard.forceOff, view: c.view, zoom: zoom.z }); }
+        catch (err) {
+          // erster Fehler: Effekte aus, nur noch Skalierung; zweiter: Grafikkarten-Weg ganz aus (Neuladen nötig)
+          console.error('Grafik-Fehler', err);
+          if (++gfxFails === 1) onNotice('Graphics effects disabled (WebGL error)');
+          else { gfx = null; onNotice('WebGL failed – please reload the page'); }
+        }
+      } else if (ctx2d) ctx2d.putImageData(img, 0, 0);
+      drawOverlay();
       frames++;
       const now = performance.now();
       if (now - last > 400) {
-        fps = Math.round((frames * 1000) / (now - last)); sps = Math.round((simSteps * 1000) / (now - last)); frames = 0; simSteps = 0; last = now;
+        fps = Math.round((frames * 1000) / (now - last)); guardTick(fps); sps = Math.round((simSteps * 1000) / (now - last)); frames = 0; simSteps = 0; last = now;
         onStatus({ fps, sps, count: sim.count, probe: pointer.x >= 0 ? sim.probe(pointer.x, pointer.y) : null });
       }
     };
@@ -286,11 +355,18 @@ export default function SimCanvas({ controls, onStatus, onSize, onNotice }: {
 
   return (
     <div ref={wrapRef} className="flex-1 min-h-0 min-w-0 flex items-center justify-center bg-black/40 overflow-hidden">
-      <canvas
-        ref={canvasRef}
-        className="block shrink-0 cursor-crosshair touch-none"
-        style={{ imageRendering: 'pixelated' }}
-      />
+      <div ref={stageRef} className="relative shrink-0">
+        <canvas
+          ref={canvasRef}
+          className="block cursor-crosshair touch-none"
+          style={{ imageRendering: 'pixelated' }}
+        />
+        <canvas
+          ref={overlayRef}
+          className="pointer-events-none absolute left-0 top-0 block"
+          style={{ imageRendering: 'pixelated' }}
+        />
+      </div>
     </div>
   );
 }

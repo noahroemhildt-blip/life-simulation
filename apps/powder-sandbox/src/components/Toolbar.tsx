@@ -1,18 +1,18 @@
 import { useEffect, useRef, useState } from 'react';
-import { Atom, Download, Pause, Play, SkipForward, Upload, ZoomIn } from 'lucide-react';
-import { Tool } from './SimCanvas';
+import { Atom, Download, Moon, Pause, Play, SkipForward, Sparkles, Sun, Upload, Vibrate, ZoomIn } from 'lucide-react';
+import { GfxSettings, Tool, ViewMode } from './SimCanvas';
 import { cn } from '@project/components/lib/utils';
 import { CATEGORIES, Category, ELEMENTS, COMMONNESS } from '../sim/elements';
-import { View } from '../sim/engine';
 import { LOGIC_KINDS, Rule } from '../sim/logic';
 import LogicPanel from './LogicPanel';
 import Mini from './Mini';
 import PeriodicTable from './PeriodicTable';
 
-const VIEWS: { id: View; label: string }[] = [
-  { id: 'normal', label: 'N' },
-  { id: 'heat', label: 'H' },
-  { id: 'pressure', label: 'P' },
+const VIEWS: { id: ViewMode; label: string; title: string }[] = [
+  { id: 'normal', label: 'N', title: 'Normal' },
+  { id: 'heat', label: 'H', title: 'Heat' },
+  { id: 'pressure', label: 'P', title: 'Pressure' },
+  { id: 'flow', label: 'W', title: 'Wind / air flow' },
 ];
 
 interface Props {
@@ -23,7 +23,8 @@ interface Props {
   size: number; setSize: (n: number) => void;
   paused: boolean; togglePause: () => void;
   step: () => void; exportSave: () => void; importSave: () => void;
-  view: View; setView: (v: View) => void;
+  view: ViewMode; setView: (v: ViewMode) => void;
+  gfx: GfxSettings; setGfx: (g: Partial<GfxSettings>) => void;
 }
 
 const textOn = ([r, g, b]: number[]) => (r * 0.299 + g * 0.587 + b * 0.114 > 140 ? '#111' : '#fff');
@@ -68,10 +69,15 @@ export default function Toolbar(p: Props) {
           <span className="w-6 text-center font-mono text-[10px] text-muted-foreground">{p.size}</span>
           <Mini title="Larger brush (])" onClick={() => p.setSize(p.size + 1)}>+</Mini>
           {VIEWS.map((v, i) => (
-            <Mini key={v.id} title={['Normal', 'Heat', 'Pressure'][i] + ` (${i + 1})`} onClick={() => p.setView(v.id)} active={p.view === v.id}>
+            <Mini key={v.id} title={`${v.title} (${i + 1})`} onClick={() => p.setView(v.id)} active={p.view === v.id}>
               <span className="font-mono text-[10px]">{v.label}</span>
             </Mini>
           ))}
+          <Mini title="Graphics effects: bloom, light, water, heat haze (V)" onClick={() => p.setGfx({ fx: !p.gfx.fx })} active={p.gfx.fx}><Sparkles className="h-3.5 w-3.5" /></Mini>
+          <Mini title={`${p.gfx.night ? 'Night' : 'Day'} – toggle (N): at night only fire, lava and lamps light the world`} onClick={() => p.setGfx({ night: !p.gfx.night })} active={p.gfx.night}>
+            {p.gfx.night ? <Moon className="h-3.5 w-3.5" /> : <Sun className="h-3.5 w-3.5" />}
+          </Mini>
+          <Mini title="Screen shake on explosions" onClick={() => p.setGfx({ shake: !p.gfx.shake })} active={p.gfx.shake}><Vibrate className="h-3.5 w-3.5" /></Mini>
         </div>
       </div>
       <div className="flex flex-wrap gap-1 px-1.5 py-1">
