@@ -71,8 +71,8 @@ export const renderMethods = {
   /** Je Puffer-Zelle vermerken, ob in ihrer 3×3-Umgebung überhaupt Glow bzw. Gasschleier liegt – nur dort wird pro Pixel abgetastet */
   updateRenderFlags(this: Sim) {
     const { gw, gh, glow, gas } = this, nc = gw * gh;
-    if (this.glowD.length !== nc) { this.glowD = new Uint8Array(nc); this.gasD = new Uint8Array(nc); }
-    const gl = new Uint8Array(nc), ga = new Uint8Array(nc);
+    if (this.glowD.length !== nc) { this.glowD = new Uint8Array(nc); this.gasD = new Uint8Array(nc); this.glowF = new Uint8Array(nc); this.gasF = new Uint8Array(nc); }
+    const gl = this.glowF, ga = this.gasF; // feste Hilfspuffer statt zwei neuer Arrays je Aufruf (weniger Speicherbereinigung)
     for (let c = 0; c < nc; c++) { gl[c] = glow[c * 3] + glow[c * 3 + 1] + glow[c * 3 + 2] > 0.3 ? 1 : 0; ga[c] = gas[c * 4 + 3] > 0.004 ? 1 : 0; }
     const { glowD, gasD } = this;
     for (let y = 0; y < gh; y++) for (let x = 0; x < gw; x++) {

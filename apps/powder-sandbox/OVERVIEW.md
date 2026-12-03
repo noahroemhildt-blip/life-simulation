@@ -37,7 +37,7 @@ Pixel-Sandbox nach dem Vorbild von The Powder Toy (TPT): Pulver, Flüssigkeiten,
 
 ## Tests
 
-`npm run test:sim` baut `src/sim` und führt `tests/checks/*.cjs` aus (Rohre, WiFi, Clone/Gas, Bruch, Speicherstand, Ruhe der Flüssigkeiten, Schichtung, Gas an Flächen). `BENCH=1 npm run test:sim` zeigt zusätzlich die Messläufe in `tests/bench/` (Dammbruch, Pegelausgleich, Leistung ruhiger Blöcke, Bruchlast). Der Test bricht ab, wenn `engine.ts` unter 2000 Zeilen hat (Schutz vor überschriebener Datei).
+`npm run test:sim` baut `src/sim` und führt `tests/checks/*.cjs` aus (Rohre, WiFi, Clone/Gas, Bruch, Speicherstand, Ruhe der Flüssigkeiten, Schichtung, Gas an Flächen). `BENCH=1 npm run test:sim` zeigt zusätzlich die Messläufe in `tests/bench/` (Dammbruch, Pegelausgleich, Leistung ruhiger Blöcke, Bruchlast). `node tests/bench/szenen.cjs <build>` misst fünf Szenen in 384 × 240 (Weltgenerator, Holzbrand, Gaskammer, Wasser, leere Welt) als Zeit je Bild für `step` und `render`. Zufall: `rnd` in `engine.ts` ist ein eigenes xorshift32 (Startwert einmal aus `Math.random`, daher bleiben Tests mit festem `Math.random` deterministisch). Die Fußzeile zeigt nur FPS und Pixelzahl; der feste 60-Hz-Takt (`stepper.ts`) bleibt. Der Test bricht ab, wenn `engine.ts` unter 2000 Zeilen hat (Schutz vor überschriebener Datei).
 
 ## Regeln für Änderungen
 

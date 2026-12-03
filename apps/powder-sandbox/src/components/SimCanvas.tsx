@@ -47,7 +47,6 @@ export interface Controls {
 export interface Status {
   fps: number;
   /** Simulationsschritte pro Sekunde (fest, unabhängig von der Bildrate) */
-  sps: number;
   count: number;
   probe: { key: string; temp: number; pressure: number; density: number; info: string } | null;
 }
@@ -270,8 +269,8 @@ export default function SimCanvas({ controls, onStatus, onSize, onNotice, onFxAu
       }
     };
 
-    let raf = 0, frames = 0, simSteps = 0, last = performance.now(), fps = 0, sps = 0;
-    // Feste Simulationsrate (60 Hz): auf 144-Hz-Monitoren läuft die Simulation nicht schneller, auf langsamen Rechnern holt sie bis zu 4 Schritte pro Bild nach
+    let raf = 0, frames = 0, last = performance.now(), fps = 0;
+    // Feste Simulationsrate (60 Hz): auf 144-Hz-Monitoren läuft die Simulation nicht schneller, auf langsamen Rechnern holt sie bis zu 2 Schritte pro Bild nach
     const stepper = createStepper();
     const frame = () => {
       const c = controls.current;
@@ -299,13 +298,13 @@ export default function SimCanvas({ controls, onStatus, onSize, onNotice, onFxAu
       if (pointer.down && c.tool === 'brush') paintLine();
       const cur = c.tool === 'zoom' ? (zoom.z > 1 && pointer.down ? 'grabbing' : 'zoom-in') : 'crosshair';
       if (canvas.style.cursor !== cur) canvas.style.cursor = cur;
-      if (c.stepOnce) { sim.step(); simSteps++; c.stepOnce = false; }
+      if (c.stepOnce) { sim.step(); c.stepOnce = false; }
       else {
         // Zeitbudget statt blindem Nachholen: wird ein Schritt teuer, läuft die Simulation lieber etwas langsamer,
         // als dass das Bild einfriert (4 nachgeholte Schritte würden jedes Bild vervierfachen → Abwärtsspirale)
         const tS = performance.now();
         for (let s = 0; s < dueSteps; s++) {
-          sim.step(); simSteps++;
+          sim.step();
           if (performance.now() - tS > STEP_BUDGET_MS) break;
         }
       }
@@ -324,8 +323,8 @@ export default function SimCanvas({ controls, onStatus, onSize, onNotice, onFxAu
       frames++;
       const now = performance.now();
       if (now - last > 400) {
-        fps = Math.round((frames * 1000) / (now - last)); guardTick(fps); sps = Math.round((simSteps * 1000) / (now - last)); frames = 0; simSteps = 0; last = now;
-        onStatus({ fps, sps, count: sim.count, probe: pointer.x >= 0 ? sim.probe(pointer.x, pointer.y) : null });
+        fps = Math.round((frames * 1000) / (now - last)); guardTick(fps); frames = 0; last = now;
+        onStatus({ fps, count: sim.count, probe: pointer.x >= 0 ? sim.probe(pointer.x, pointer.y) : null });
       }
     };
     // Ein Fehler in einem Bild darf die Schleife nie beenden (sonst friert das Bild für immer ein): abfangen, melden, weiterlaufen.

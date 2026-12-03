@@ -25,7 +25,7 @@ export default function App() {
     return n;
   }), []);
   const [seed, setSeed] = useState('');
-  const [status, setStatus] = useState<Status>({ fps: 0, sps: 0, count: 0, probe: null });
+  const [status, setStatus] = useState<Status>({ fps: 0, count: 0, probe: null });
   const [notice, setNotice] = useState('');
   /** Aktuelle Weltgröße; folgt auch einem Import (Format und Auflösung passen sich dann automatisch an) */
   const [world, setWorld] = useState({ w: WORLD_W, h: WORLD_H });
@@ -102,7 +102,7 @@ export default function App() {
   return (
     <div className="flex h-full flex-col bg-background">
       <div className="pointer-events-none fixed left-2 top-1.5 z-10 font-mono text-[10px] text-white/50">
-        {status.fps} FPS · {status.sps} SPS · {status.count.toLocaleString('en-US')}
+        {status.fps} FPS · {status.count.toLocaleString('en-US')}
         {pr && ` · ${pr.key === 'NONE' ? 'Air' : pr.key} ${pr.temp.toFixed(0)} °C · ${pr.density < 10 ? pr.density.toFixed(2) : pr.density.toFixed(0)} kg/m³ · P ${pr.pressure.toFixed(1)}${pr.info ? ` · ${pr.info}` : ''}`}
         {paused && ' · PAUSE'}
         {notice && ` · ${notice}`}
