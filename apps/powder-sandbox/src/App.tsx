@@ -5,6 +5,10 @@ import Toolbar from './components/Toolbar';
 import { Category } from './sim/elements';
 import { LOGIC_KINDS, Rule, defaultRule } from './sim/logic';
 import { parseSnapshotFile, SaveError } from './sim/exportState';
+import { loadTune } from './sim/tuning';
+
+// Physik-Regler (Zahnrad → Physics tuning): gespeicherte Werte vor dem ersten Schritt übernehmen
+loadTune();
 
 export default function App() {
   const [tab, setTab] = useState<Category>('powder');
