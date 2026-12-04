@@ -1,6 +1,6 @@
-// Feuer und Luft. Standard (fireCfg.tpt): Feuer wie im Powder Toy – v = 0,2·v + 0,9·Wind − 0,1 → Flammen steigen langsam (Endgeschwindigkeit
-// 0,125 px/Schritt ≈ 7,5 px in 60 Schritten), wehen mit dem Wind und erlöschen nach 2–4 s. Zum Vergleich wird auch das bisherige Feuer
-// (tpt aus, Konvektion an) mit seinen alten Grenzen geprüft. Aufruf: node feuer-luft.cjs <build-dir>   (MESS=1: nur Werte ausgeben)
+// Feuer und Luft. Wahlweise (fireCfg.tpt, Schalter „Powder Toy fire“): Feuer wie im Powder Toy – v = 0,2·v + 0,9·Wind − 0,1 → Flammen steigen langsam (Endgeschwindigkeit
+// 0,125 px/Schritt ≈ 7,5 px in 60 Schritten), wehen mit dem Wind und erlöschen nach 2–4 s. Standard ist das bisherige Feuer
+// (tpt aus, Konvektion an); beide Systeme werden mit ihren Grenzen geprüft. Aufruf: node feuer-luft.cjs <build-dir>   (MESS=1: nur Werte ausgeben)
 let seed = 99; Math.random = () => { seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0; return seed / 4294967296; };
 const dir = process.argv[2]; const { Sim, CELL, fireCfg, airCfg } = require(dir + '/engine.js'); const { ID } = require(dir + '/elements.js');
 const W = 200, H = 140, TOP = 100, cw = Math.ceil(W / CELL);
@@ -26,8 +26,10 @@ const wood = () => {
 };
 const ok = (c, m) => console.log((c ? 'OK  ' : 'FEHLER ') + m), r = (v) => v.toFixed(2);
 const run = () => ({ calm: blob(0), windy: blob(1), wf: wood() });
-const T = run();
-const tpt = fireCfg.tpt, cv = airCfg.convect; fireCfg.tpt = false; airCfg.convect = 1; const A = run(); fireCfg.tpt = tpt; airCfg.convect = cv;
+const tpt = fireCfg.tpt, cv = airCfg.convect;
+fireCfg.tpt = true; airCfg.convect = 0; const T = run();
+fireCfg.tpt = false; airCfg.convect = 1; const A = run();
+fireCfg.tpt = tpt; airCfg.convect = cv;
 for (const [n, m] of [['TPT', T], ['bisher', A]]) console.log(`${n}: Block ruhig ${m.calm.n} Flammen, Anstieg ${r(m.calm.up)} px · Wind 1: Versatz ${r(m.windy.dx)} px · Holzfeuer: Aufwind ${r(m.wf.vy)}, ${m.wf.burnt} Holzpixel verbrannt, Flammenhöhe p95 ${m.wf.p95} px`);
 if (process.env.MESS) process.exit(0);
 // Powder-Toy-Feuer (Messung beim Umbau: Anstieg 9,4 px, Versatz 89 px, Aufwind 0,43, verbrannt 706, p95 55 px)

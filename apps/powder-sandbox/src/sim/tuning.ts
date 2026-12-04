@@ -15,7 +15,7 @@ export interface TuneParam {
 
 type Spec = [group: string, obj: Record<string, unknown>, key: string, label: string, min: number, max: number, step: number, hint: string];
 const SPECS: Spec[] = [
-  ['Fire', fireCfg, 'tpt', 'Powder Toy fire', 0, 1, 1, '1 = flames move and spread like in The Powder Toy, 0 = previous fire'],
+  ['Fire', fireCfg, 'tpt', 'Powder Toy fire', 0, 1, 1, '0 = previous fire (default), 1 = flames move and spread like in The Powder Toy'],
   ['Fire', fireCfg, 'light', 'Flame glow', 0.1, 1.5, 0.05, 'Brightness of the soft flame light (TPT 1.0)'],
   ['Fire', fireCfg, 'grav', 'Flame gravity', -0.5, 0.2, 0.01, 'Added to the flame velocity each step (TPT -0.1 = slow rise)'],
   ['Fire', fireCfg, 'loss', 'Flame velocity kept', 0, 1, 0.01, 'Share of its velocity a flame keeps per step (TPT 0.2)'],
@@ -25,7 +25,7 @@ const SPECS: Spec[] = [
   ['Fire', fireCfg, 'lifeMin', 'Flame life', 20, 300, 5, 'Minimum lifetime of a drawn flame in steps (TPT 120, +0..49)'],
   ['Gas', gasPixels, 'buoy', 'Gas buoyancy', 0, 2, 0.05, 'Rise speed of light gases in pixels per step'],
   ['Gas', gasBurn, 'p', 'Gas explosion force', 0, 0.5, 0.01, 'Pressure pulse per burnt gas pixel'],
-  ['Air', airCfg, 'convect', 'Hot air rises', 0, 1, 0.05, 'Buoyancy of heated air (0 like The Powder Toy, 1 = strong updraft above fires)'],
+  ['Air', airCfg, 'convect', 'Hot air rises', 0, 1, 0.05, 'Buoyancy of heated air (1 = updraft above fires, default; 0 like The Powder Toy)'],
   ['Air', airCfg, 'thermal', 'Heat expansion', 0, 2, 0.05, 'Pressure from heated air in closed rooms (1 = ideal gas)'],
   ['Air', airCfg, 'substeps', 'Air substeps', 1, 3, 1, 'Air steps per simulation step (speed of pressure waves, costs time)'],
   ['Air', airCfg, 'gain', 'Particle drag on air', 0, 3, 0.05, 'How strongly powder and liquid push the air'],
