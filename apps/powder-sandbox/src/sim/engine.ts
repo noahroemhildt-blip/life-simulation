@@ -257,8 +257,15 @@ const DMG_RATE = [255, 40, 150];
 export const PIPE_SPEED = 3; // Rohrpixel pro Bild
 export const STRIPE = [[190, 70, 70], [70, 170, 90], [80, 110, 210]];
 /** Festigkeit je Stoff (Druckeinheiten), vorberechnet – gleicht strength() */
+const MATERIAL_STRENGTH_MULTIPLIER = 2;
+/** Festigkeit aus dem Elementtyp und dem zugrunde liegenden Stoff; Explosivstoffe behalten ihre Zündschwelle. */
+const materialStrength = (e: typeof E[number], sid: number) => {
+  const explosive = !!E[sid].explosive;
+  const base = e.breaks ? e.breaks.p * (explosive ? 1 : 2.5) : 12 + RHO[sid * 3] / 500;
+  return base * (explosive ? 1 : MATERIAL_STRENGTH_MULTIPLIER);
+};
 const STR_T = new Float32Array(E.length);
-E.forEach((e, k) => { STR_T[k] = e.breaks ? e.breaks.p * (e.explosive ? 1 : 2.5) : 12 + RHO[k * 3] / 500; }); // Schaden je Schritt bei r − 0,6 = 1
+E.forEach((e, k) => { STR_T[k] = materialStrength(e, SUBID[k]); }); // Schaden je Schritt bei r − 0,6 = 1
 export const P_ATM = 1; // 1 Druckeinheit ≈ 1 atm Überdruck
 const EXPAND = 0.003; // Druckanstieg je Volumenfaktor eines verdampfenden Pixels
 const TB = new Float32Array(E.length).fill(373), HVAP = new Float32Array(E.length).fill(40);
@@ -680,8 +687,8 @@ export class Sim {
 
   /** Materialfestigkeit (Druckeinheiten): Belastung, ab der ein Feststoff bricht */
   strength(i: number) {
-    const e = E[this.type[i]], sid = this.sub(i);
-    return e.breaks ? e.breaks.p * (E[sid].explosive ? 1 : 2.5) : 12 + RHO[sid * 3] / 500;
+    const t = this.type[i], sid = this.sub(i);
+    return STR_T[E[t].breaks ? t : sid];
   }
 
   /** Höchster Luftdruck in den Nachbarzellen – Belastung auf eine Feststoffoberfläche */
@@ -1327,7 +1334,7 @@ export class Sim {
     if (pr > MIN_STRENGTH) { // kleinste Materialfestigkeit überhaupt: darunter kann nichts brechen → strength() gar nicht erst berechnen
       if (st === S_SOLID && !S.tool) {
         // Schadensmodell: Belastung gegen die (je Pixel streuende) Festigkeit; Schaden sammelt sich, bei 255 bricht das Pixel
-        const sid = this.sub(i), S0 = STR_T[sid] * (0.8 + 0.4 * (this.shade[i] / 255));
+        const sid = this.sub(i), S0 = STR_T[E[t].breaks ? t : sid] * (0.8 + 0.4 * (this.shade[i] / 255));
         const r = pr / S0;
         if (r > 1 && S.explosive) { this.ignite(i, x, y); return; }
         if (r > 0.6) {
