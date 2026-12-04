@@ -126,3 +126,8 @@ Flammen bleiben am Ort und neigen sich nur bei kräftigem Wind; Rauch und heiße
 - Zahnrad → Reiter „Physics tuning“: 22 Regler (Feuer jetzt mit den Powder-Toy-Werten: Schalter, Helligkeit, Schwerkraft, Geschwindigkeitserhalt, Mitnahme durch Wind, Schleppkraft, Druck, Lebensdauer; Luft zusätzlich „Hot air rises“) für Feuer, Gas, Luft und Pulver. Jeder schreibt direkt in `fireCfg`, `airCfg`, `gasPixels` oder `gasBurn`, die in jedem Schritt neu gelesen werden; die Wirkung ist sofort sichtbar und kostet keine Rechenzeit.
 - Standardwerte kommen beim Laden aus den Objekten. Abweichungen werden in `localStorage` (`powder-tuning-v1`) gespeichert und von `loadTune()` in `App.tsx` vor dem ersten Schritt übernommen. „Reset all“ und je Regler ein Zurück-Knopf.
 - Neuen Regler: eine Zeile in `SPECS` (Gruppe, Objekt, Schlüssel, Name, min, max, Schritt, Hinweis). Test: `tests/checks/regler.cjs`.
+
+## Abgerundete Flüssigkeiten (`gfx.ts`, letzter Durchgang)
+- Im Bildschirm-Durchgang (`FS_FINAL`) wird jede Ecke eines Flüssigkeitspixels als Viertelkreis ausgeschnitten, wenn beide Nachbarn an dieser Ecke Luft, Gas oder Energie sind. Einzelne Tropfen werden so rund, Oberflächenkanten laufen aus; an Festkörpern, Pulver und anderen Flüssigkeiten bleibt die Kante eckig. Gilt für alle Flüssigkeiten (Wasser, Öl, Lava …).
+- Die Fläche hinter der Ecke bekommt die Farbe des Nachbarpixels. Dafür liest der Durchgang `uType`/`uProp`.
+- Der Bildschirmpuffer ist jetzt 4 × Weltgröße (bei Welten über 200 000 Pixel weiter 2 ×); Rundung nur ab 3 Bildschirmpixeln je Weltpixel und in der Normalansicht. Ohne WebGL2 (Canvas-Fallback) bleibt es eckig.
