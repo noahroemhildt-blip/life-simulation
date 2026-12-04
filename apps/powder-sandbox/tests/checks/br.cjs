@@ -1,4 +1,4 @@
-const dir=process.argv[2]; const { Sim, CELL } = require(dir+'/engine.js'); const { ID } = require(dir+'/elements.js');
+const dir=process.argv[2]; const { Sim, CELL } = require(dir+'/engine.js'); const { ID, ELEMENTS } = require(dir+'/elements.js');
 const ok=(n,c)=>console.log((c?'OK  ':'FEHLER ')+n); const w=160,h=80;
 const box=(s)=>{for(let x=0;x<w;x++){s.paint(x,h-1,0,'WALL');}for(let y=0;y<h;y++){s.paint(0,y,0,'WALL');s.paint(w-1,y,0,'WALL');}};
 const cnt=(s,t)=>{let n=0;for(let i=0;i<s.type.length;i++) if(s.type[i]===t) n++;return n;};
@@ -30,3 +30,15 @@ const wall=(s,t,x0,x1,y0,y1)=>{for(let y=y0;y<=y1;y++) for(let x=x0;x<=x1;x++) s
   ok('Brücke mit Pfeilern bleibt stehen (Rest tragend)', beam>=41*3-12); }
 // 5) Energie: Bruch dämpft Druck
 { const s=new Sim(w,h); box(s); wall(s,ID.BRCK,40,100,40,70); const i=50*w+60, c=s.cell(60,50); s.pres[c]=10; const before=s.pres[c]; s.dmg[i]=255; s.step(); console.log('Druck',before,'→',s.pres[c].toFixed(2)); ok('Bruch entzieht dem Druckpuls Energie', s.pres[c]<before-0.02); }
+// 6) Festigkeitsverhaeltnis: alle sichtbaren Feststoffe, Varianten und Explosivstoffe gegen die zentrale Tabelle pruefen
+{ const s=new Sim(w,h), failures=[]; let checked=0;
+  for(let id=1;id<ELEMENTS.length;id++){ const e=ELEMENTS[id]; if(e.hidden || (e.state!=='solid' && !e.breaks)) continue;
+    const sid=ID[e.sub || e.key], backing=ELEMENTS[sid], source=e.breaks ? e : backing;
+    const sourceSid=ID[source.sub || source.key], material=ELEMENTS[sourceSid];
+    const base=source.breaks ? source.breaks.p*(material.explosive ? 1 : 2.5) : 12+(material.rho?.[0] ?? 1000)/500;
+    const expected=base*(material.explosive ? 1 : 2), i=id; s.place(i,id,e.temp ?? 22);
+    const actual=s.strength(i); if(Math.abs(actual-expected)>0.002) failures.push(e.key+':'+actual+' != '+expected); checked++;
+  }
+  console.log('Festigkeiten geprueft',checked,'Fehler',failures.slice(0,5));
+  ok('Festigkeit: Nicht-Explosive x2, Explosiv-Zuendung unveraendert', checked>0 && failures.length===0);
+}
