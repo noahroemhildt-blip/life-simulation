@@ -135,8 +135,8 @@ export const gasBurn = { p: 0.12 };
 export const fireCfg = { spread: 0.16, /** Chance je Schritt, eine Flamme in eine leere Nachbarzelle zu setzen (Lebensdauer halbiert sich, damit es ausbrennt) */ empty: 0.5,
   /** Feuer wie im Powder Toy (src/simulation/elements/FIRE.cpp): Bewegung nur über die Geschwindigkeit (Loss, Advection, Gravity, keine Diffusion),
    *  Lebensdauer 120–169 (gezeichnet) bzw. 180–259 (entzündet), Ausbreitung im 5×5-Umkreis mit (Flammable + Druck·10)/1000, keine Flammen in leere Zellen,
-   *  erkaltete Flammen werden zu Rauch, Darstellung als weiches Leuchten (render.ts updateFireLight). false = bisheriges Feuer */
-  tpt: true, /** Helligkeit des Flammenlichts (TPT fireIntensity 1) */ light: 0.5, adv: 0.9, loss: 0.2, grav: -0.1, lifeMin: 120, lifeRand: 50, igniteMin: 180, igniteRand: 80,
+   *  erkaltete Flammen werden zu Rauch, Darstellung als weiches Leuchten (render.ts updateFireLight). false (Standard) = bisheriges Feuer mit Gasgrafik */
+  tpt: false, /** Helligkeit des Flammenlichts (TPT fireIntensity 1) */ light: 0.5, adv: 0.9, loss: 0.2, grav: -0.1, lifeMin: 120, lifeRand: 50, igniteMin: 180, igniteRand: 80,
   /** Rückwirkung auf die Luft je Flammenpixel, auf die Fläche umgerechnet (TPT-Zelle 4 × 4, unsere 8 × 8): AirLoss 0,97, AirDrag 0,04, HotAir 0,001 */
   airLoss: 1 - 0.03 * (4 / CELL) ** 2, airDrag: 0.04 * (4 / CELL) ** 2, hotAir: 4 * 0.001 * (4 / CELL) ** 2 };
 /** Flammable-Werte aus dem Powder Toy (elements/*.cpp) für unsere Entsprechungen; sonst unser Wert × 40 (Öl 0,5 → 20 wie TPT) */
@@ -183,7 +183,7 @@ const QUIET = 20; // Schritte ohne Veränderung, bevor ein Chunk einschläft (Hy
 
 /** Luftwiderstand (Stellschrauben): gain = Rückwirkung der Teilchen auf die Luft (Schleppkraft), pull = Untergrenze/Obergrenze der Mitnahme
  *  der Teilchen durch den Wind. Die Schleppkraft wirkt relativ zur Luft und je Teilchen nacheinander → bleibt für jede Dichte stabil. */
-export const airCfg = { /** Feuer und Luft: Flammen bleiben am Ort und wehen nur bei kräftigem Wind. fireBuoy = Anteil des Auftriebs bei der Zufallsbewegung (1 = wie andere Gase), fireLift = Anteil der Auftriebskraft, fireCouple = Mitnahme durch den Wind je Schritt (Gase 0,6), fireDrag = Schleppkraft der Flamme auf die Luft (vorher 0,04 · CFDS) */ fireBuoy: 0.1, /** Anteil der Schritte, in denen eine Flamme zufällig wandert */ fireWalk: 0.3, fireLift: 0.1, fireCouple: 0.03, fireDrag: 0.006 * (4 / CELL), /** Wärmeausdehnung der Luft: Druckänderung = thermal · ΔT / T (ideales Gas, isochor; 1 = voll, 0 = aus). Erwärmte Luft in geschlossenen Räumen baut Druck auf, Abkühlung saugt */ thermal: 1, /** Auftrieb warmer Luft (Boussinesq). 0 wie im Powder Toy ohne „Ambient heat“: sonst reißt die Wärme großer Brände die Flammen in einer Rückkopplung nach oben; 1 = bisher */ convect: 0, /** Luftschritte pro Simulationsschritt (2 = bisheriges Verhalten; 1 halbiert die Wellengeschwindigkeit, spart aber nur ~0,4 ms) */ substeps: 2, gain: 1, gasGain: 1, pullMin: 0.2, pullMax: 0.9, /** false = ursprüngliche Schleppkraft mit absoluter Geschwindigkeit (starkes Verwirbeln, Haufen können weggeblasen werden); true = relative Geschwindigkeit (stabile Haufen) */ relative: false,
+export const airCfg = { /** Feuer und Luft: Flammen bleiben am Ort und wehen nur bei kräftigem Wind. fireBuoy = Anteil des Auftriebs bei der Zufallsbewegung (1 = wie andere Gase), fireLift = Anteil der Auftriebskraft, fireCouple = Mitnahme durch den Wind je Schritt (Gase 0,6), fireDrag = Schleppkraft der Flamme auf die Luft (vorher 0,04 · CFDS) */ fireBuoy: 0.1, /** Anteil der Schritte, in denen eine Flamme zufällig wandert */ fireWalk: 0.3, fireLift: 0.1, fireCouple: 0.03, fireDrag: 0.006 * (4 / CELL), /** Wärmeausdehnung der Luft: Druckänderung = thermal · ΔT / T (ideales Gas, isochor; 1 = voll, 0 = aus). Erwärmte Luft in geschlossenen Räumen baut Druck auf, Abkühlung saugt */ thermal: 1, /** Auftrieb warmer Luft (Boussinesq). 0 wie im Powder Toy ohne „Ambient heat“: sonst reißt die Wärme großer Brände die Flammen in einer Rückkopplung nach oben; 1 = bisher */ convect: 1, /** Luftschritte pro Simulationsschritt (2 = bisheriges Verhalten; 1 halbiert die Wellengeschwindigkeit, spart aber nur ~0,4 ms) */ substeps: 2, gain: 1, gasGain: 1, pullMin: 0.2, pullMax: 0.9, /** false = ursprüngliche Schleppkraft mit absoluter Geschwindigkeit (starkes Verwirbeln, Haufen können weggeblasen werden); true = relative Geschwindigkeit (stabile Haufen) */ relative: false,
   /** Windschwelle für aufliegende Körner (Bagnold): darunter bleibt ein Haufen liegen; darüber werden Körner abgehoben (Saltation). entrain=false schaltet es ab */
   entrain: true, aboveWind: false, entrainThr: 0.2, lift: 0.15, stick: 0.6,
   /** Durchlässigkeit aufliegender Pulver/Flüssigkeiten für die Luftströmung (Bremsung je vollem Anteil) – schwebende Körner bremsen die Luft nicht */
@@ -252,8 +252,15 @@ const DMG_RATE = [255, 40, 150];
 export const PIPE_SPEED = 3; // Rohrpixel pro Bild
 export const STRIPE = [[190, 70, 70], [70, 170, 90], [80, 110, 210]];
 /** Festigkeit je Stoff (Druckeinheiten), vorberechnet – gleicht strength() */
+const MATERIAL_STRENGTH_MULTIPLIER = 2;
+/** Festigkeit aus dem Elementtyp und dem zugrunde liegenden Stoff; Explosivstoffe behalten ihre Zündschwelle. */
+const materialStrength = (e: typeof E[number], sid: number) => {
+  const explosive = !!E[sid].explosive;
+  const base = e.breaks ? e.breaks.p * (explosive ? 1 : 2.5) : 12 + RHO[sid * 3] / 500;
+  return base * (explosive ? 1 : MATERIAL_STRENGTH_MULTIPLIER);
+};
 const STR_T = new Float32Array(E.length);
-E.forEach((e, k) => { STR_T[k] = e.breaks ? e.breaks.p * (e.explosive ? 1 : 2.5) : 12 + RHO[k * 3] / 500; }); // Schaden je Schritt bei r − 0,6 = 1
+E.forEach((e, k) => { STR_T[k] = materialStrength(e, SUBID[k]); }); // Schaden je Schritt bei r − 0,6 = 1
 export const P_ATM = 1; // 1 Druckeinheit ≈ 1 atm Überdruck
 const EXPAND = 0.003; // Druckanstieg je Volumenfaktor eines verdampfenden Pixels
 const TB = new Float32Array(E.length).fill(373), HVAP = new Float32Array(E.length).fill(40);
@@ -674,8 +681,8 @@ export class Sim {
 
   /** Materialfestigkeit (Druckeinheiten): Belastung, ab der ein Feststoff bricht */
   strength(i: number) {
-    const e = E[this.type[i]], sid = this.sub(i);
-    return e.breaks ? e.breaks.p * (E[sid].explosive ? 1 : 2.5) : 12 + RHO[sid * 3] / 500;
+    const t = this.type[i], sid = this.sub(i);
+    return STR_T[E[t].breaks ? t : sid];
   }
 
   /** Höchster Luftdruck in den Nachbarzellen – Belastung auf eine Feststoffoberfläche */
@@ -1315,7 +1322,7 @@ export class Sim {
     if (pr > MIN_STRENGTH) { // kleinste Materialfestigkeit überhaupt: darunter kann nichts brechen → strength() gar nicht erst berechnen
       if (st === S_SOLID && !S.tool) {
         // Schadensmodell: Belastung gegen die (je Pixel streuende) Festigkeit; Schaden sammelt sich, bei 255 bricht das Pixel
-        const sid = this.sub(i), S0 = STR_T[sid] * (0.8 + 0.4 * (this.shade[i] / 255));
+        const sid = this.sub(i), S0 = STR_T[E[t].breaks ? t : sid] * (0.8 + 0.4 * (this.shade[i] / 255));
         const r = pr / S0;
         if (r > 1 && S.explosive) { this.ignite(i, x, y); return; }
         if (r > 0.6) {
