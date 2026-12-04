@@ -24,7 +24,7 @@ const SPECS: Spec[] = [
   ['Fire', fireCfg, 'hotAir', 'Flame pressure', 0, 0.01, 0.0002, 'Pressure added per flame pixel and step (hot air expands)'],
   ['Fire', fireCfg, 'lifeMin', 'Flame life', 20, 300, 5, 'Minimum lifetime of a drawn flame in steps (TPT 120, +0..49)'],
   ['Gas', gasPixels, 'buoy', 'Gas buoyancy', 0, 2, 0.05, 'Rise speed of light gases in pixels per step'],
-  ['Gas', gasBurn, 'p', 'Gas explosion force', 0, 0.5, 0.01, 'Pressure pulse per burnt gas pixel'],
+  ['Gas', gasBurn, 'p', 'Non-explosive gas pressure', 0, 0.5, 0.01, 'Pressure pulse for non-explosive burning gas'],
   ['Air', airCfg, 'convect', 'Hot air rises', 0, 1, 0.05, 'Buoyancy of heated air (1 = updraft above fires, default; 0 like The Powder Toy)'],
   ['Air', airCfg, 'thermal', 'Heat expansion', 0, 2, 0.05, 'Pressure from heated air in closed rooms (1 = ideal gas)'],
   ['Air', airCfg, 'substeps', 'Air substeps', 1, 3, 1, 'Air steps per simulation step (speed of pressure waves, costs time)'],

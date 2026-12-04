@@ -117,10 +117,12 @@ export const reactMethods = {
     const S = E[this.sub(i)];
     if (t === ID.THRM) { this.setPhase(i, ID.METL, 1, 2700); return; }
     if (STATE[t] === S_GAS && S.flammable) {
-      // Brennendes Gas: Flamme + heißes Reaktionsgas (CO₂ bzw. Wasserdampf); die Expansion erzeugt einen Druckpuls und erwärmt die Luft
+      // Brennendes Gas: Flamme + heißes Reaktionsgas; nur nicht-explosive Gase erzeugen den Gasdruckpuls.
       const old = this.temp[i];
-      this.blast(x, y, (S.explosive || 1) * CHEM_P * gasBurn.p);
-      this.hv[this.cell(x, y)] += (S.explosive || 1) * 3;
+      if (!S.explosive) {
+        this.blast(x, y, CHEM_P * gasBurn.p);
+        this.hv[this.cell(x, y)] += 3;
+      }
       this.place(i, ID.FIRE, Math.max(old, S.key === 'HYDR' ? 1300 : 1000));
       this.life[i] = 28 + ((rnd() * 40) | 0); // Gasflammen sind kurz und zucken (TPT: 180–259 – bei uns kurz, sonst verdoppelt eine brennende Gaswolke die Rechenzeit)
       this.ctype[i] = 0;
@@ -160,21 +162,15 @@ export const reactMethods = {
   /** Detonation eines einzelnen Pixels: gespeicherte chemische Energie (MJ/kg) → Wärme + Impuls.
    *  Druckwelle, Feuer, Staub und Brüche entstehen daraus von selbst. */
   detonate(this: Sim, i: number, x: number, y: number, energy: number) {
-    // Reaktionsprodukte: heißes Gas (CO₂/Wasserdampf)
-    // Reaktionsprodukte: glühend heißes Gas (Flamme), nur ein kleiner Teil bleibt als CO₂ zurück
+    // Reaktionsprodukte: heiße Flammen, nur ein kleiner Teil bleibt als CO₂ zurück
     this.place(i, rnd() < 0.05 ? ID.CO2 : ID.FIRE, 2200 + rnd() * 400);
     if (this.type[i] === ID.FIRE) this.life[i] = 80 + ((rnd() * 80) | 0);
-    const c = this.cell(x, y);
-    // Gasexpansion: Druckpuls ∝ freigesetzter Energie (1 Einheit ≈ 1 bar)
-    this.blast(x, y, energy * CHEM_P);
-    this.hv[c] += energy * 4;
-    // Feuerball: freie Nachbarzellen füllen sich mit heißem Reaktionsgas, das nach außen strömt
+    // Explosivstoffe erzeugen Feuer und Wärme, aber keinen Druckimpuls.
+    // Feuerball: freie Nachbarzellen füllen sich mit heißen Flammen.
     for (let k = 0; k < 6; k++) {
       const j = this.randNeighbor(x, y);
       if (j < 0 || (this.type[j] && STATE[this.type[j]] !== S_GAS)) continue;
       this.place(j, ID.FIRE, Math.min(2500, 2000 + energy * 60 + rnd() * 200)); this.life[j] = 70 + ((rnd() * 90) | 0);
-      const jx = j % this.w - x, jy = ((j / this.w) | 0) - y;
-      this.pvx[j] = jx * energy * 0.5; this.pvy[j] = jy * energy * 0.5;
     }
     for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) {
       if (!dx && !dy) continue;
@@ -183,7 +179,6 @@ export const reactMethods = {
       const j = ny * this.w + nx, tj = this.type[j];
       if (!tj || tj === ID.WALL) continue;
       this.temp[j] += energy * 80; // Wärmeübertrag an direkte Nachbarn
-      if (STATE[tj] !== S_SOLID) { const d = Math.hypot(dx, dy); this.pvx[j] += (dx / d) * energy * 0.6; this.pvy[j] += (dy / d) * energy * 0.6; }
     }
   },
 
@@ -200,10 +195,11 @@ export const reactMethods = {
     else this.type[i] = 0;
   },
 
-  /** Verbrennung von Feldgas: verbrannte Menge `mass` (Pixel-Einheiten) mit Sprengwert `ex` → Druckpuls und Lufterwärmung */
+  /** Explosive Feldgase erzeugen keinen Druckpuls; nicht-explosive Verbrennung bleibt regelbar. */
   burnBlast(this: Sim, x: number, y: number, mass: number, ex: number) {
-    this.blast(x, y, mass * (ex || 1) * CHEM_P * gasBurn.p);
-    this.hv[this.cell(x, y)] += mass * (ex || 1) * 3;
+    if (ex > 0) return;
+    this.blast(x, y, mass * CHEM_P * gasBurn.p);
+    this.hv[this.cell(x, y)] += mass * 3;
   },
 
   /** Elektrolyse: Strom zersetzt Wasser in H₂ + O₂ (2:1), Salzwasser in H₂ + Cl₂ */
