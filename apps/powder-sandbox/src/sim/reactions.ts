@@ -1,6 +1,6 @@
 /** Reaktionen: Stoffpaare, Alkalimetalle in Wasser, Valenzmodell mit Pixeln und Feldgasen, Zünden, Explosionen, Elektrolyse. Methoden der Simulation (Sim), in engine.ts dem Prototyp zugewiesen. */
 import type { Sim } from './engine';
-import { ARX, CHEM_P, fireCfg, CLNE, FUEL_BY_ID, IRNP, MELT, NEUT, PIPE, PWDR, STATE, SYM_OF, S_GAS, S_SOLID, V_BAT, WRX, gasBurn, rnd, vreact } from './engine';
+import { ARX, CHEM_P, fireCfg, CLNE, P_ATM, FUEL_BY_ID, IRNP, MELT, NEUT, PIPE, PWDR, STATE, SYM_OF, S_GAS, S_SOLID, V_BAT, WRX, gasBurn, rnd, vreact } from './engine';
 import { ID, ELEMENTS as E } from './elements';
 import type { WaterRx } from './reactivity';
 import { GAS_OF } from './gasfield';
@@ -90,15 +90,25 @@ export const reactMethods = {
     const T = (this.temp[i] + this.temp[n]) * 0.5;
     // Kontakt mit Sauerstoff-Pixeln: Alkali-/Erdalkalimetalle laufen unter ihrer Zündtemperatur nur langsam an
     const ar = tn === ID.OXYG ? ARX[t] : t === ID.OXYG ? ARX[tn] : undefined;
-    if (ar ? rnd() >= (T >= ar.ignitC ? 0.25 : ar.room) : T < r.tact || rnd() > 0.25 * Math.min(1, 0.1 + (T - r.tact) / 120)) return false;
-    this.place(i, r.prod, T + (ar && T < ar.ignitC ? r.dT * 0.03 : r.dT));
-    if (r.cat) this.ctype[i] = r.cat;
+    if (ar ? rnd() >= (T >= ar.ignitC ? (ar.ignitC <= 0 ? 0.5 : 0.25) : ar.room) : T < r.tact || rnd() > r.rate * 0.25 * Math.min(1, 0.1 + (T - r.tact) / 120)) return false;
+    if (r.minP && 1 + this.pres[this.cell(x, y)] * P_ATM < r.minP) return false; // Druckbedingung (Haber-Bosch, XeF₄)
+    // Kohlenstoff bei Sauerstoffmangel (weniger als zwei Sauerstoff-Nachbarn): unvollständige Verbrennung zu Kohlenmonoxid (−111 statt −394 kJ/mol)
+    const co = (t === ID.OXYG && SYM_OF[tn] === 'C') || (tn === ID.OXYG && SYM_OF[t] === 'C');
+    let lean = false;
+    if (co) {
+      let nO = 0;
+      for (let q = 0; q < 8; q++) { const j = this.randNeighbor(x, y); if (j >= 0 && this.type[j] === ID.OXYG) nO++; }
+      lean = nO < 2;
+    }
+    const prod = lean ? ID.COXD : r.prod, dH = lean ? Math.min(1200, (0.12 * 111e6) / (28 * 900)) : (ar && T < ar.ignitC ? r.dT * 0.03 : r.dT);
+    this.place(i, prod, T + dH);
+    if (r.cat && !lean) this.ctype[i] = r.cat;
     // Masse bleibt erhalten: beide Edukt-Pixel werden zum Produkt (1 + 1 → 2), die Wärme verteilt sich auf beide
-    this.place(n, r.prod, T + (ar && T < ar.ignitC ? r.dT * 0.03 : r.dT));
-    if (r.cat) this.ctype[n] = r.cat;
+    this.place(n, prod, T + dH);
+    if (r.cat && !lean) this.ctype[n] = r.cat;
     this.moved[n] = this.frame;
     this.moved[i] = this.frame;
-    if (STATE[r.prod] === S_GAS) this.addPressure(x, y, Math.min(2, r.dT / 600));
+    if (STATE[prod] === S_GAS) this.addPressure(x, y, Math.min(2, dH / 600));
     return true;
   },
 
