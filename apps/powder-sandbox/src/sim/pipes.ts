@@ -1,7 +1,6 @@
 /** Rohre: Weiterreichen der Teilchen, Flussrichtung (Streifen), Kanäle, Rohrhülle, Zeichnen. Methoden der Simulation (Sim), in engine.ts dem Prototyp zugewiesen. */
 import type { Sim } from './engine';
 import { DSTG, FRZN, INST, MAX_P, MELT, NSCN, PIPE, PIPE_SPEED, PSCN, PWDR, SHELL, STATE, STRIPE, S_GAS, S_LIQUID, S_POWDER, VAPR, VTAB, rnd, vfill } from './engine';
-import { GAS_SPECIES } from './gasfield';
 import { ID } from './elements';
 
 export const pipeMethods = {
@@ -106,13 +105,8 @@ export const pipeMethods = {
       }
       if (pj >= 0) { this.swap(pj, pk); this.moved[pk] = this.frame; }
     }
-    // offenes Pixel zieht die Luft zu sich und saugt Gas aus dem Konzentrationsfeld an
+    // offenes Pixel zieht die Luft zu sich
     const c = this.cell(x, y); this.pres[c] = Math.max(this.pres[c] - 0.01, -MAX_P);
-    if (!this.gf.active) return;
-    const ox = open % w, oy = (open / w) | 0;
-    let best = -1, bv = 0.12;
-    for (let k = 0; k < GAS_SPECIES.length; k++) { const v = this.gf.at(k, ox, oy); if (v > bv) { bv = v; best = k; } }
-    if (best >= 0 && this.gf.take(best, ox, oy, 1) > 0.05) { pc[i] = GAS_SPECIES[best].eid; this.pcc[i] = 0; this.pct[i] = this.temp[i]; pnext[i] = -1; this.moved[i] = this.frame; }
   },
 
   /** Richtung wie in TPT: vom Einlass (Seed + offene Rohrpixel in 2 Zellen Umkreis = Abstand 1) breitet sich der Abstand durch das ganze Rohr aus;

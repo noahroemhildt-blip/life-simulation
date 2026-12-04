@@ -1,6 +1,6 @@
 /** Reaktionen: Stoffpaare, Alkalimetalle in Wasser, Valenzmodell mit Pixeln und Feldgasen, Zünden, Explosionen, Elektrolyse. Methoden der Simulation (Sim), in engine.ts dem Prototyp zugewiesen. */
 import type { Sim } from './engine';
-import { ARX, CHEM_P, fireCfg, CLNE, FIELD_REACTIVE, FUEL_BY_ID, IRNP, MELT, NEUT, PIPE, PWDR, STATE, SYM_OF, S_GAS, S_SOLID, V_BAT, WRX, gasBurn, rnd, vreact } from './engine';
+import { ARX, CHEM_P, fireCfg, CLNE, FUEL_BY_ID, IRNP, MELT, NEUT, PIPE, PWDR, STATE, SYM_OF, S_GAS, S_SOLID, V_BAT, WRX, gasBurn, rnd, vreact } from './engine';
 import { ID, ELEMENTS as E } from './elements';
 import type { WaterRx } from './reactivity';
 import { GAS_OF } from './gasfield';
@@ -100,35 +100,6 @@ export const reactMethods = {
     this.moved[i] = this.frame;
     if (STATE[r.prod] === S_GAS) this.addPressure(x, y, Math.min(2, r.dT / 600));
     return true;
-  },
-
-  /** Valenzmodell mit Feldgasen: ein Element-Pixel reagiert mit Sauerstoff, Chlor oder Wasserstoff aus seiner Zelle */
-  fieldReact(this: Sim, i: number, x: number, y: number, t: number): boolean {
-    const T = this.temp[i];
-    for (let k = 0; k < FIELD_REACTIVE.length; k++) {
-      const ge = FIELD_REACTIVE[k], r = vreact(t, ge);
-      if (!r) continue;
-      // Alkali-/Erdalkalimetalle: unter der Zündtemperatur nur Anlaufen (Oxidhaut), darüber Verbrennung
-      const ar = ge === ID.OXYG ? ARX[t] : undefined;
-      if (ar ? rnd() >= (T >= ar.ignitC ? 0.12 : ar.room) : T < r.tact || rnd() > 0.12 * Math.min(1, 0.1 + (T - r.tact) / 120)) continue;
-      const sp = GAS_OF[ge];
-      if (sp < 0) continue;
-      // Gas liegt nur in freien Zellen: das eigene Pixel und die vier Nachbarn absuchen
-      let gx = -1, gy = -1;
-      for (let q = 0; q < 5 && gx < 0; q++) {
-        const qx = x + (q === 1 ? 1 : q === 2 ? -1 : 0), qy = y + (q === 3 ? 1 : q === 4 ? -1 : 0);
-        if (qx >= 0 && qy >= 0 && qx < this.w && qy < this.h && this.gf.at(sp, qx, qy) >= 0.2) { gx = qx; gy = qy; }
-      }
-      if (gx < 0) continue;
-      this.gf.take(sp, gx, gy, 0.5);
-      const dT = ar && T < ar.ignitC ? r.dT * 0.03 : r.dT; // Anlaufen unter der Zündtemperatur gibt kaum Wärme ab
-      this.place(i, r.prod, T + dT);
-      if (r.cat) this.ctype[i] = r.cat;
-      this.moved[i] = this.frame;
-      if (STATE[r.prod] === S_GAS) this.addPressure(x, y, Math.min(2, dT / 600));
-      return true;
-    }
-    return false;
   },
 
   ignite(this: Sim, i: number, x: number, y: number) {

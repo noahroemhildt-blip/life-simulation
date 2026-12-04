@@ -235,12 +235,12 @@ export const renderMethods = {
     const hz = this.gpuHaze && view === 'normal';
     if (view === 'normal' && (this.renderN++ & 1) === 0) { this.updateHaze(); if (hz) this.hazeVer++; else this.updateRenderFlags(); }
     else if (hz && this.hazeVer === 0) this.hazeVer = 1;
-    const gc = [0, 0, 0], gs = [0, 0, 0, 0], fs = [0, 0, 0, 0];
+    const gc = [0, 0, 0], gs = [0, 0, 0, 0];
     const PL = Math.log1p(MAX_P);
     if (!this.out32 || this.out32Buf !== data.buffer || this.out32.length !== n) { this.out32 = new Uint32Array(data.buffer, data.byteOffset, n); this.out32Buf = data.buffer; }
     if (this.ldep.length !== n) this.ldep = new Uint8Array(n);
     const ldep = this.ldep;
-    const out32 = this.out32, ew = this.ew, wet = this.wet, glowD = this.glowD, gasD = this.gasD, gwid = this.gw, normal = view === 'normal', gfOn = this.gf.active;
+    const out32 = this.out32, ew = this.ew, wet = this.wet, glowD = this.glowD, gasD = this.gasD, gwid = this.gw, normal = view === 'normal';
     const q8 = (v: number) => (v < 0 ? 0 : v > 255 ? 255 : (v + 0.5) | 0);
     const tptFire = normal && fireCfg.tpt, FIRE = ID.FIRE;
     for (let y = 0, i = 0; y < this.h; y++) for (let x = 0; x < w; x++, i++) {
@@ -258,9 +258,8 @@ export const renderMethods = {
         const gci = ((y / GLOW) | 0) * gwid + ((x / GLOW) | 0);
         if (!t) {
           let r = 13, g = 14, b = 18;
-          if (hz) { if (gfOn) { this.gf.shadeAt(x, y, fs, this.frame); if (fs[3] > 0.004) { r += (fs[0] - r) * fs[3]; g += (fs[1] - g) * fs[3]; b += (fs[2] - b) * fs[3]; } } out32[i] = 0xff000000 | (q8(b) << 16) | (q8(g) << 8) | q8(r); continue; } // Schleier und Glühen mischt die Grafikkarte
+          if (hz) { out32[i] = 0xff000000 | (q8(b) << 16) | (q8(g) << 8) | q8(r); continue; } // Schleier und Glühen mischt die Grafikkarte
           if (gasD[gci]) { this.gasAt(x, y, gs); if (gs[3] > 0.01) { const a = Math.min(0.95, (gs[3] / (GLOW * GLOW)) * 1.4); r += (gs[0] / gs[3] - r) * a; g += (gs[1] / gs[3] - g) * a; b += (gs[2] / gs[3] - b) * a; } }
-          if (gfOn) { this.gf.shadeAt(x, y, fs, this.frame); if (fs[3] > 0.004) { r += (fs[0] - r) * fs[3]; g += (fs[1] - g) * fs[3]; b += (fs[2] - b) * fs[3]; } }
           if (glowD[gci]) { this.glowAt(x, y, gc); r += gc[0]; g += gc[1]; b += gc[2]; }
           out32[i] = 0xff000000 | (q8(b) << 16) | (q8(g) << 8) | q8(r);
           continue;
@@ -344,9 +343,6 @@ export const renderMethods = {
             const a = Math.min(0.95, (gs[3] / (GLOW * GLOW)) * 1.4);
             r += (gs[0] / gs[3] - r) * a; g += (gs[1] / gs[3] - g) * a; b += (gs[2] / gs[3] - b) * a;
           }
-          // Konzentrationsfeld: Rauch (verschiedene Dichten) und CO₂
-          this.gf.shadeAt(x, y, fs, this.frame);
-          if (fs[3] > 0.004) { r += (fs[0] - r) * fs[3]; g += (fs[1] - g) * fs[3]; b += (fs[2] - b) * fs[3]; }
         }
         if (!hz) { this.glowAt(x, y, gc); r += gc[0]; g += gc[1]; b += gc[2]; }
       } else if (view === 'pressure') {
