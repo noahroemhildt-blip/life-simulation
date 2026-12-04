@@ -15,8 +15,7 @@ export interface TuneParam {
 
 type Spec = [group: string, obj: Record<string, unknown>, key: string, label: string, min: number, max: number, step: number, hint: string];
 const SPECS: Spec[] = [
-  ['Fire', fireCfg, 'spread', 'Ignite neighbours', 0, 1, 0.01, 'Chance per step that a flammable neighbour catches fire'],
-  ['Fire', fireCfg, 'empty', 'Spread into air', 0, 1, 0.01, 'Chance per step that a flame spawns into an empty neighbour'],
+  ['Fire', fireCfg, 'spread', 'Ignite chance', 0, 2, 0.01, 'Multiplier on the Powder-Toy ignite chance (flammability + pressure) per step'],
   ['Fire', airCfg, 'fireWalk', 'Flame jitter', 0, 1, 0.01, 'Share of steps in which a flame moves randomly'],
   ['Fire', airCfg, 'fireBuoy', 'Flame rise', 0, 1, 0.01, 'Upward bias of the random flame movement (1 = like other gases)'],
   ['Fire', airCfg, 'fireLift', 'Flame lift force', 0, 1, 0.01, 'Share of the buoyancy force acting on flames'],

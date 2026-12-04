@@ -126,8 +126,8 @@ const FISSION_P = 4.6 * CHEM_P * FISSION_SCALE; // ≈ 150 bar je Spaltung
 const FISSION_T = 8000;
 /** Verbrennendes Gas: Expansion der heißen Reaktionsprodukte → Druckpuls je verbranntem Pixel = Explosivwert × CHEM_P × GAS_BURN_P (die Gaswolke brennt schnell ab, die Pulse addieren sich zur Druckwelle) */
 export const gasBurn = { p: 0.12 };
-/** Feuer: Wahrscheinlichkeit je Schritt, dass ein brennbarer Nachbar direkt entzündet wird (wie im Powder Toy) */
-export const fireCfg = { spread: 0.16, /** Chance je Schritt, eine Flamme in eine leere Nachbarzelle zu setzen (Lebensdauer halbiert sich, damit es ausbrennt) */ empty: 0.5 };
+/** Feuer: Multiplikator auf die Powder-Toy-Entzündungswahrscheinlichkeit (1 = exakt wie im Powder Toy) */
+export const fireCfg = { spread: 1 };
 
 // Stoffdaten vorberechnen: Dichte & Wärmeleitwert je (Stoff, Zustand)
 const RHO = new Float32Array(E.length * 3);
@@ -454,7 +454,8 @@ export class Sim {
     if (NETSRC[t]) this.netHot = true;
     this.chg[this.chk(i)] = 1;
     this.temp[i] = temp ?? e.temp;
-    this.life[i] = e.life ? Math.round(e.life * (0.6 + rnd() * 0.8)) : 0;
+    // Powder Toy: neue Flammen beginnen mit 120–169 Schritten Lebensdauer
+    this.life[i] = t === ID.FIRE ? 120 + ((rnd() * 50) | 0) : e.life ? Math.round(e.life * (0.6 + rnd() * 0.8)) : 0;
     this.ctype[i] = 0;
     this.pvx[i] = 0; this.pvy[i] = 0;
     this.lat[i] = 0; this.wet[i] = 0; this.dmg[i] = 0;
@@ -1323,27 +1324,30 @@ export class Sim {
 
     if (S.flammable && temp[i] > (S.burnTemp ?? 400)) { this.ignite(i, x, y); return; }
     if (LIFEK[t]) { this.lifeStep(i, x, y, t); if (type[i] !== t) return; }
-    if (t === ID.FIRE && this.gf.active && this.gf.at(GAS_CO2, x, y) > 0.4 && rnd() < 0.2) { this.gf.take(GAS_CO2, x, y, 0.1); type[i] = 0; return; } // CO₂ erstickt Flammen
     if (t === ID.PLNT && this.gf.active && rnd() < 0.01 && this.gf.at(GAS_CO2, x, y) > 0.3) { // Photosynthese
       this.gf.take(GAS_CO2, x, y, 0.5);
       const m = this.randNeighbor(x, y);
       if (m >= 0 && !type[m]) this.place(m, ID.OXYG, temp[i]);
     }
     if (t === ID.FIRE) {
-      // Flammen breiten sich aus: heißes Feuer erzeugt neue Flammen in freien Nachbarzellen
-      // Flamme = heißes, reagierendes Gas: gibt Wärme an Nachbarn ab, Brennstoff entzündet sich erst an seiner Zündtemperatur
-      const m = this.randNeighbor(x, y);
-      if (m >= 0 && type[m] && type[m] !== ID.WALL) { const d = (temp[i] - temp[m]) * 0.25; temp[m] += d; temp[i] -= d * 0.3; }
-      // Powder-Toy-Ausbreitung: brennbare Nachbarn fangen mit einer gewissen Wahrscheinlichkeit direkt Feuer
-      if (m >= 0 && type[m] && type[m] !== ID.FIRE && E[this.sub(m)].flammable && rnd() < fireCfg.spread * Math.min(3, E[this.sub(m)].flammable! * (E[this.sub(m)].explosive ? 3 : 1))) { this.ignite(m, m % this.w, (m / this.w) | 0); }
-      if (m >= 0 && !type[m] && life[i] > 8 && rnd() < fireCfg.empty && !(this.ew[m] && !this.ewOpen[m])) { this.place(m, ID.FIRE, temp[i] * 0.95); life[m] = (life[i] * 0.5) | 0; }
+      // Powder-Toy-Ausbreitung: im 5×5-Umfeld entzündet jeder brennbare Nachbar je Schritt mit (Flammbarkeit + Druck)/1000 —
+      // aber nur, wenn die Flamme Brennraum hat (freie orthogonale Nachbarzelle); explosive Stoffe zünden auch ohne
+      const space = (y > 0 && !type[i - this.w]) || (y < this.h - 1 && !type[i + this.w]) || (x > 0 && !type[i - 1]) || (x < this.w - 1 && !type[i + 1]);
+      for (let dy = -2; dy <= 2; dy++) for (let dx = -2; dx <= 2; dx++) {
+        if (!dx && !dy) continue;
+        const nx = x + dx, ny = y + dy;
+        if (nx < 0 || ny < 0 || nx >= this.w || ny >= this.h) continue;
+        const nj = ny * this.w + nx;
+        if (!type[nj]) continue;
+        const Sn = E[this.sub(nj)];
+        if (Sn.flammable && (space || Sn.explosive) && rnd() < Math.min(1, fireCfg.spread * (Sn.flammable + Math.max(0, this.pres[this.cell(nx, ny)]) * 0.01))) this.ignite(nj, nx, ny);
+      }
       // Flackern: seitliches Zucken, Zungen steigen unregelmäßig auf
       this.pvx[i] += (rnd() - 0.5) * 0.07;
       this.pvy[i] += (rnd() - 0.5) * 0.05; // symmetrisch: kein dauernder Aufwärtsdrall
-      // Ruß: Flammen blasen Rauch ins Konzentrationsfeld – Brennstoff-Flammen (Holz, Öl, Kohle …) deutlich mehr als Gasflammen
-      // Flammengas ins Feld: die Flamme ist eine heiße, dichte Gaswolke, die sich selbst ausbreitet und umliegendes Material aufheizt
-      if (this.gf.gw && !gasPixels.on && rnd() < 0.6 && this.gf.at(GAS_FLAM, x, y) < 5) this.gf.add(x, y - 1, GAS_FLAM, this.ctype[i] ? 0.5 : 0.35, Math.max(700, temp[i]));
-      if (this.gf.gw && rnd() < (this.ctype[i] ? 0.16 : 0.07) * (gasPixels.on ? 0.2 : 1) && this.gf.at(GAS_SMKE, x, y) < 7) this.gf.add(x, y - 1, GAS_SMKE, this.ctype[i] ? 1.1 : 0.7, Math.max(250, temp[i] * 0.5));
+      // Flammengas und Ruß ins Konzentrationsfeld: die Flamme ist eine heiße Gaswolke, die sich ausbreitet und Rauch aufwirbelt
+      if (this.gf.gw && !gasPixels.on && rnd() < 0.6 && this.gf.at(GAS_FLAM, x, y) < 5) this.gf.add(x, y - 1, GAS_FLAM, 0.35, Math.max(700, temp[i]));
+      if (this.gf.gw && rnd() < 0.07 * (gasPixels.on ? 0.2 : 1) && this.gf.at(GAS_SMKE, x, y) < 7) this.gf.add(x, y - 1, GAS_SMKE, 0.7, Math.max(250, temp[i] * 0.5));
     }
     if (n >= 0 && this.react(i, x, y, t, n)) return;
     if (SYM_OF[t] && st !== S_GAS && this.gf.active && this.fieldReact(i, x, y, t)) return;

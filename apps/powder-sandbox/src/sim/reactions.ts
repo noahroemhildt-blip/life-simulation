@@ -15,11 +15,8 @@ export const reactMethods = {
     if (wr && (tn === ID.WATR || tn === ID.SLTW) && this.waterReact(i, x, y, t, n, nx, ny, wr)) return true;
     switch (t) {
       case ID.FIRE: {
-        const Sn = E[this.sub(n)];
-        if (tn === ID.OXYG || tn === ID.LOXY) { this.place(n, ID.FIRE, 1100); this.life[i] += 10; this.temp[i] += 100; return false; }
-        if (tn === ID.CO2 && rnd() < 0.3) { type[i] = 0; return true; }
-        if (Sn.flammable && rnd() < Math.min(1, Sn.flammable * 2.5) && !(Sn.explosive && Sn.burnTemp! > 800)) { this.ignite(n, nx, ny); return false; }
-        if ((tn === ID.WATR || tn === ID.SLTW) && rnd() < 0.5) { type[i] = 0; return true; }
+        // Powder Toy: Wasser löscht die Flamme sofort (auch das Wasser), Sauerstoff und CO₂ haben keinen Einfluss
+        if (tn === ID.WATR || tn === ID.SLTW) { type[n] = 0; type[i] = 0; return true; }
         return false;
       }
       case ID.WATR: case ID.SLTW:
