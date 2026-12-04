@@ -1,6 +1,6 @@
 /** Darstellung: Farben, Glut, Gaswolken, Schnellpfade über Farbtabellen. Methoden der Simulation (Sim), in engine.ts dem Prototyp zugewiesen. */
 import type { Sim } from './engine';
-import { fireCfg, ALWAYSMOD, CLNE, CONDT, DSTG, FASTCOL, FRZN, GLOW, GLOW_DECAY, GLOW_GAIN, KERNEL, LAMP, LAVAT, LCOVER, LD, LIFECOL, LOGIC, LSNS, LTAB, MAX_P, MELT, PIPE, POWERED, PSNS, PWDR, SENST, SPRK, STATE, STRIPE, SWCH, S_ENERGY, S_GAS, S_LIQUID, S_NONE, S_POWDER, S_SOLID, TSNS, VAPR, VTAB, View, blackbody, heatColor, lavafill, lfill, presColor, variant, vfill } from './engine';
+import { ALWAYSMOD, CLNE, CONDT, DSTG, FASTCOL, FRZN, GLOW, GLOW_DECAY, GLOW_GAIN, KERNEL, LAMP, LAVAT, LCOVER, LD, LIFECOL, LOGIC, LSNS, LTAB, MAX_P, MELT, PIPE, POWERED, PSNS, PWDR, SENST, SPRK, STATE, STRIPE, SWCH, S_ENERGY, S_GAS, S_LIQUID, S_NONE, S_POWDER, S_SOLID, TSNS, VAPR, VTAB, View, blackbody, heatColor, lavafill, lfill, presColor, variant, vfill } from './engine';
 import { ELEMENTS as E, ID } from './elements';
 
 /** Feuerfarbe nach Alter wie im Powder Toy: frische Flamme gelb-weiß → orange → kräftiges Rot (nie dunkel) */
@@ -10,87 +10,7 @@ const FIRE_MAX_LIFE = (E[ID.FIRE].life ?? 70) * 1.4;
 /** Feuerfarbe nach Hitze: ~400 °C kräftiges Rot … ~1600 °C gelb-weiß */
 export function fireCol(temp: number) { const k = Math.max(0, Math.min(255, (((temp - 400) / 1200) * 255) | 0)) * 3; return [FIRE_LUT[k], FIRE_LUT[k + 1], FIRE_LUT[k + 2]] as const; }
 
-/** Powder Toy (Renderer.cpp): Flammenfarbe nach Lebensdauer, 200 Stufen, Verlauf schwarz → 0x60300F (50 %) → 0xDFBF6F (90 %) → 0xAF9F0F */
-const FLAME = (() => {
-  const st: [number, number][] = [[0x000000, 0], [0x60300f, 0.5], [0xdfbf6f, 0.9], [0xaf9f0f, 1]], o = new Uint8Array(200 * 3);
-  for (let k = 0; k < 200; k++) {
-    const f = k / 199; let n = 1; while (n < st.length - 1 && f > st[n][1]) n++;
-    const [a, fa] = st[n - 1], [b, fb] = st[n], u = (f - fa) / (fb - fa);
-    for (let ch = 0; ch < 3; ch++) { const sh = 16 - ch * 8, ca = (a >> sh) & 255, cb = (b >> sh) & 255; o[k * 3 + ch] = Math.round(ca + (cb - ca) * u); }
-  }
-  return o;
-})();
-/** Powder Toy prepare_alpha: Deckkraft des weichen Lichtflecks (12 × 12 px) um eine 4 × 4-Feuerzelle, Summe von exp(−0,1·d²) über die Zellpixel */
-const FCELL = 4;
-const FIRE_T = (() => {
-  const t = new Float32Array(144);
-  for (let x = 0; x < FCELL; x++) for (let y = 0; y < FCELL; y++) for (let i = -FCELL; i < FCELL; i++) for (let j = -FCELL; j < FCELL; j++) t[(y + FCELL + j) * 12 + x + FCELL + i] += Math.exp(-0.1 * (i * i + j * j));
-  return t;
-})();
-/** fireIntensity wie prepare_alpha(CELL, intensity); TPT 1,0 – bei uns kleiner, weil das Bild stark vergrößert und mit Bloom gezeigt wird */
-const FIRE_ALPHA = new Uint16Array(144); let fireAlphaFor = -1;
-const fireAlpha = (k: number) => { if (k !== fireAlphaFor) { fireAlphaFor = k; for (let q = 0; q < 144; q++) FIRE_ALPHA[q] = (255 * k * FIRE_T[q] / (FCELL * FCELL)) | 0; } return FIRE_ALPHA; };
-
 export const renderMethods = {
-  /**
-   * Feuer wie im Powder Toy: Flammenpixel werden nicht selbst gezeichnet (PMODE_NONE), sondern tragen ihre Farbe nach Lebensdauer
-   * in einen groben Feuerpuffer ein (FIRE_ADD: +31/256 der Farbe je Pixel). Jede Zelle legt einen weichen Lichtfleck additiv aufs Bild
-   * (render_fire), danach wird der Puffer mit den Nachbarn verwischt und um 4 abgeschwächt – so entsteht das Nachglühen und die
-   * weichen, flackernden Flammenzungen.
-   */
-  updateFireLight(this: Sim, out32: Uint32Array) {
-    const { w, h, type, life } = this, fw = Math.ceil(w / FCELL), fh = Math.ceil(h / FCELL);
-    if (this.fireBuf.length !== fw * fh * 3) { this.fireBuf = new Uint8Array(fw * fh * 3); this.fireOn = false; }
-    const F = this.fireBuf, FIRE = ID.FIRE;
-    let any = this.fireOn;
-    for (let y = 0, i = 0; y < h; y++) {
-      const row = ((y / FCELL) | 0) * fw;
-      for (let x = 0; x < w; x++, i++) {
-        if (type[i] !== FIRE) continue;
-        const l = life[i] < 0 ? 0 : life[i] > 199 ? 199 : life[i] | 0, c = (row + ((x / FCELL) | 0)) * 3, k = l * 3;
-        const r = F[c] + ((31 * FLAME[k]) >> 8), g = F[c + 1] + ((31 * FLAME[k + 1]) >> 8), b = F[c + 2] + ((31 * FLAME[k + 2]) >> 8);
-        // Abweichung: TPT kappt jeden Kanal einzeln → dichte Flammen werden weiß; wir kappen farberhaltend (bleibt gelb-orange)
-        if (r > 255 || g > 255 || b > 255) { const m = 255 / Math.max(r, g, b); F[c] = r * m; F[c + 1] = g * m; F[c + 2] = b * m; } else { F[c] = r; F[c + 1] = g; F[c + 2] = b; }
-        any = true;
-      }
-    }
-    if (!any) return;
-    any = false;
-    const FIRE_ALPHA = fireAlpha(fireCfg.light);
-    for (let j = 0; j < fh; j++) for (let i = 0; i < fw; i++) {
-      const c = (j * fw + i) * 3;
-      let r = F[c], g = F[c + 1], b = F[c + 2];
-      if (r < 3 && g < 3 && b < 3) continue; // fast dunkle Zellen tragen höchstens 1 Helligkeitsstufe bei
-      r *= 257; g *= 257; b *= 257; // (a·r)/255 ≈ (a·r·257) >> 16
-      const x0 = i * FCELL - FCELL < 0 ? -i * FCELL : -FCELL, x1 = i * FCELL + 2 * FCELL > w ? w - i * FCELL : 2 * FCELL;
-      for (let y = -FCELL; y < 2 * FCELL; y++) {
-        const py = j * FCELL + y; if (py < 0 || py >= h) continue;
-        const ar = (y + FCELL) * 12 + FCELL, rowO = py * w + i * FCELL;
-        for (let x = x0; x < x1; x++) {
-          const a = FIRE_ALPHA[ar + x], o = rowO + x, p = out32[o];
-          const pr = (p & 255) + ((a * r) >> 16), pg = ((p >> 8) & 255) + ((a * g) >> 16), pb = ((p >> 16) & 255) + ((a * b) >> 16);
-          if (pr > 255 || pg > 255 || pb > 255) { const m = 255 / Math.max(pr, pg, pb); out32[o] = 0xff000000 | ((pb * m) << 16) | ((pg * m) << 8) | (pr * m); }
-          else out32[o] = 0xff000000 | (pb << 16) | (pg << 8) | pr;
-        }
-      }
-    }
-    // Verwischen und Abklingen, im Puffer selbst wie im Original (bereits bearbeitete Nachbarn fließen mit ein)
-    for (let j = 0; j < fh; j++) for (let i = 0; i < fw; i++) {
-      const c = (j * fw + i) * 3;
-      let r = F[c] * 8, g = F[c + 1] * 8, b = F[c + 2] * 8, s = r | g | b;
-      for (let y = -1; y < 2; y++) for (let x = -1; x < 2; x++) {
-        if ((!x && !y) || i + x < 0 || j + y < 0 || i + x >= fw || j + y >= fh) continue;
-        const n = ((j + y) * fw + i + x) * 3; r += F[n]; g += F[n + 1]; b += F[n + 2]; s |= F[n] | F[n + 1] | F[n + 2];
-      }
-      if (!s) continue;
-      r = (r / 16) | 0; g = (g / 16) | 0; b = (b / 16) | 0;
-      F[c] = r > 4 ? r - 4 : 0; F[c + 1] = g > 4 ? g - 4 : 0; F[c + 2] = b > 4 ? b - 4 : 0;
-      if (F[c] | F[c + 1] | F[c + 2]) any = true;
-    }
-    this.fireOn = any;
-  },
-
-
   color(this: Sim, i: number, t: number): [number, number, number] {
     if (t === FRZN || t === MELT || t === VAPR || t === PWDR || t === DSTG) {
       const c = variant(this.ctype[i], this.shade[i]);
@@ -136,7 +56,6 @@ export const renderMethods = {
       if (kind === 2) { const o = gc * 3, f = (life[i] > 0 ? 1 : 0.18) * GLOW_GAIN; glowTmp[o] += 60 * f; glowTmp[o + 1] += 12 * f; glowTmp[o + 2] += 8 * f; glowAny = true; continue; }
       if (kind === 3) { if (this.temp[i] > 900) { const o = gc * 3, bb = blackbody(this.temp[i]), f = Math.min(1, (this.temp[i] - 900) / 1200) * 0.05 * GLOW_GAIN; glowTmp[o] += bb[0] * f; glowTmp[o + 1] += bb[1] * f; glowTmp[o + 2] += bb[2] * f; glowAny = true; } continue; }
       // Gas: Schwaden; Flammen zusätzlich Glühen
-      if (t === ID.FIRE && fireCfg.tpt) continue; // Powder-Toy-Feuer leuchtet über updateFireLight, nicht über Glühen und Schwaden
       const o4 = gc * 4; gasAny = true;
       if (t === ID.FIRE) {
         const fc = fireCol(this.temp[i]), o = gc * 3, f = Math.min(1, (this.temp[i] - 300) / 1200 + 0.15) * 0.3 * GLOW_GAIN;
@@ -235,16 +154,15 @@ export const renderMethods = {
     const hz = this.gpuHaze && view === 'normal';
     if (view === 'normal' && (this.renderN++ & 1) === 0) { this.updateHaze(); if (hz) this.hazeVer++; else this.updateRenderFlags(); }
     else if (hz && this.hazeVer === 0) this.hazeVer = 1;
-    const gc = [0, 0, 0], gs = [0, 0, 0, 0];
+    const gc = [0, 0, 0], gs = [0, 0, 0, 0], fs = [0, 0, 0, 0];
     const PL = Math.log1p(MAX_P);
     if (!this.out32 || this.out32Buf !== data.buffer || this.out32.length !== n) { this.out32 = new Uint32Array(data.buffer, data.byteOffset, n); this.out32Buf = data.buffer; }
     if (this.ldep.length !== n) this.ldep = new Uint8Array(n);
     const ldep = this.ldep;
-    const out32 = this.out32, ew = this.ew, wet = this.wet, glowD = this.glowD, gasD = this.gasD, gwid = this.gw, normal = view === 'normal';
+    const out32 = this.out32, ew = this.ew, wet = this.wet, glowD = this.glowD, gasD = this.gasD, gwid = this.gw, normal = view === 'normal', gfOn = this.gf.active;
     const q8 = (v: number) => (v < 0 ? 0 : v > 255 ? 255 : (v + 0.5) | 0);
-    const tptFire = normal && fireCfg.tpt, FIRE = ID.FIRE;
     for (let y = 0, i = 0; y < this.h; y++) for (let x = 0; x < w; x++, i++) {
-      const t = tptFire && type[i] === FIRE ? 0 : type[i]; // Powder-Toy-Feuer: die Flamme selbst ist unsichtbar, sichtbar ist nur ihr Licht
+      const t = type[i];
       // Flüssigkeitstiefe = Zahl zusammenhängender Flüssigkeitspixel darüber (eine Rechnung je Pixel, Zeile für Zeile von oben)
       let ld = 0;
       if (STATE[t] === S_LIQUID) {
@@ -258,8 +176,9 @@ export const renderMethods = {
         const gci = ((y / GLOW) | 0) * gwid + ((x / GLOW) | 0);
         if (!t) {
           let r = 13, g = 14, b = 18;
-          if (hz) { out32[i] = 0xff000000 | (q8(b) << 16) | (q8(g) << 8) | q8(r); continue; } // Schleier und Glühen mischt die Grafikkarte
+          if (hz) { if (gfOn) { this.gf.shadeAt(x, y, fs, this.frame); if (fs[3] > 0.004) { r += (fs[0] - r) * fs[3]; g += (fs[1] - g) * fs[3]; b += (fs[2] - b) * fs[3]; } } out32[i] = 0xff000000 | (q8(b) << 16) | (q8(g) << 8) | q8(r); continue; } // Schleier und Glühen mischt die Grafikkarte
           if (gasD[gci]) { this.gasAt(x, y, gs); if (gs[3] > 0.01) { const a = Math.min(0.95, (gs[3] / (GLOW * GLOW)) * 1.4); r += (gs[0] / gs[3] - r) * a; g += (gs[1] / gs[3] - g) * a; b += (gs[2] / gs[3] - b) * a; } }
+          if (gfOn) { this.gf.shadeAt(x, y, fs, this.frame); if (fs[3] > 0.004) { r += (fs[0] - r) * fs[3]; g += (fs[1] - g) * fs[3]; b += (fs[2] - b) * fs[3]; } }
           if (glowD[gci]) { this.glowAt(x, y, gc); r += gc[0]; g += gc[1]; b += gc[2]; }
           out32[i] = 0xff000000 | (q8(b) << 16) | (q8(g) << 8) | q8(r);
           continue;
@@ -343,6 +262,9 @@ export const renderMethods = {
             const a = Math.min(0.95, (gs[3] / (GLOW * GLOW)) * 1.4);
             r += (gs[0] / gs[3] - r) * a; g += (gs[1] / gs[3] - g) * a; b += (gs[2] / gs[3] - b) * a;
           }
+          // Konzentrationsfeld: Rauch (verschiedene Dichten) und CO₂
+          this.gf.shadeAt(x, y, fs, this.frame);
+          if (fs[3] > 0.004) { r += (fs[0] - r) * fs[3]; g += (fs[1] - g) * fs[3]; b += (fs[2] - b) * fs[3]; }
         }
         if (!hz) { this.glowAt(x, y, gc); r += gc[0]; g += gc[1]; b += gc[2]; }
       } else if (view === 'pressure') {
@@ -358,8 +280,6 @@ export const renderMethods = {
       }
       out32[i] = 0xff000000 | (q8(b) << 16) | (q8(g) << 8) | q8(r);
     }
-    if (tptFire) this.updateFireLight(out32);
-    else if (this.fireOn) { this.fireBuf.fill(0); this.fireOn = false; }
     // Strahlungsteilchen über allem zeichnen (fliegen sichtbar durch Materie)
     if (view !== 'heat') for (let k = 0; k < this.en; k++) {
       const x = this.ex[k] | 0, y = this.ey[k] | 0;

@@ -1,11 +1,10 @@
 import { ELEMENTS as E, ID } from './elements';
-import { GasField, GAS_OF, GAS_SPECIES, gasPixels } from './gasfield';
+import { GasField, GAS_OF, GAS_SPECIES, GAS_FLAM, gasPixels } from './gasfield';
 import { Rule, defaultRule, MAX_RULES, Cond, isBool, describe } from './logic';
 import { PERIODIC } from './periodic';
 import { ELEMENT_KEY } from './periodicelements';
-import { reaction, pairClass } from './valence';
+import { reaction } from './valence';
 import { KNOWN_PRODUCT, compoundKey } from './compounds';
-import { knownReaction } from './knownreactions';
 import { AIR_RX, AirRx, WATER_RX, WaterRx } from './reactivity';
 import { COHESION, CV_REF, FUEL, GAS_CV_FLOOR, cpOf, fusionK, reposeOf, toppleParams } from './thermo';
 import { airMethods } from './air';
@@ -53,7 +52,9 @@ for (const p of PERIODIC) { const k = ELEMENT_KEY[p.sym]; const id = k ? ID[k] :
 export const WRX: (WaterRx | undefined)[] = SYM_OF.map((s) => WATER_RX[s]);
 export const ARX: (AirRx | undefined)[] = SYM_OF.map((s) => AIR_RX[s]);
 const CLASS_ID: Record<string, number> = { oxide: ID.OXID, halide: ID.HALD, sulfide: ID.SLFD, nitride: ID.NTRD, hydride: ID.HYDD, carbide: ID.CRBD, molecular: ID.MOLG };
-export interface VRec { prod: number; cat: number; tact: number; dT: number; rate: number; minP: number }
+/** Feldgase, die mit Festkörpern reagieren können (Gase sind keine Pixel, sondern liegen im GasField) */
+export const FIELD_REACTIVE = [ID.OXYG, ID.CHLR, ID.HYDR];
+interface VRec { prod: number; cat: number; tact: number; dT: number }
 /** Index je Element-Stoff (0 … 117, sonst −1): Reaktionen stehen in einer festen Tabelle Element × Element */
 const EIDX = new Int16Array(E.length).fill(-1);
 let NEL = 0;
@@ -68,23 +69,14 @@ export function vreact(t: number, tn: number): VRec | null {
   if (r !== undefined) return r;
   r = null;
   const solid = STATE[t] === S_SOLID || STATE[t] === S_POWDER || STATE[tn] === S_SOLID || STATE[tn] === S_POWDER;
-  const kn = knownReaction(SYM_OF[t], SYM_OF[tn]);
-  if (kn?.none) { VREACT_TAB[k] = null; return null; }
   const x = reaction(SYM_OF[t], SYM_OF[tn], solid);
-  // Bekannte Reaktion (knownreactions.ts) hat Vorrang: Formel, Reaktionswärme, Zündtemperatur, Mindestdruck und Rate stammen aus der Tabelle
-  if (kn) {
-    const pc = x ? { cls: x.cls, cation: x.cation } : pairClass(SYM_OF[t], SYM_OF[tn]);
-    const own = pc && x ? ID[compoundKey(x.cation.sym, x.anion.sym)] : undefined;
-    const catId = pc && SYM_OF[t] === pc.cation.sym ? t : tn;
-    const dT = Math.max(-300, Math.min(1200, (0.12 * -kn.dH * 1e6) / (kn.mass * 900)));
-    r = { prod: kn.product ? ID[kn.product] : own !== undefined ? own : CLASS_ID[pc?.cls ?? 'molecular'], cat: kn.product || own !== undefined ? 0 : catId, tact: kn.tact, dT, rate: kn.rate ?? 1, minP: kn.minP ?? 0 };
-  } else if (x) {
+  if (x) {
     const known = KNOWN_PRODUCT[x.cation.sym + '+' + x.anion.sym];
     const own = ID[compoundKey(x.cation.sym, x.anion.sym)];
     const catId = SYM_OF[t] === x.cation.sym ? t : tn;
     // Wärme: ein Zehntel der Reaktionsenthalpie bleibt im Pixel (Rest strahlt und leitet ab), deckelt bei 1200 K
     const dT = Math.min(1200, (0.12 * -x.dH * 1e6) / (x.molMass * 900));
-    r = known ? { prod: ID[known], cat: 0, tact: x.tact, dT, rate: 1, minP: 0 } : own !== undefined ? { prod: own, cat: 0, tact: x.tact, dT, rate: 1, minP: 0 } : { prod: CLASS_ID[x.cls], cat: catId, tact: x.tact, dT, rate: 1, minP: 0 };
+    r = known ? { prod: ID[known], cat: 0, tact: x.tact, dT } : own !== undefined ? { prod: own, cat: 0, tact: x.tact, dT } : { prod: CLASS_ID[x.cls], cat: catId, tact: x.tact, dT };
   }
   VREACT_TAB[k] = r;
   return r;
@@ -119,7 +111,10 @@ const RES_KEY: Record<string, number> = {
 const RES = new Float32Array(E.length).fill(8);
 E.forEach((e, i) => { if (RES_KEY[e.key] !== undefined) RES[i] = RES_KEY[e.key]; });
 export const NEUT = ID.NEUT, PROT = ID.PROT, ELEC = ID.ELEC, PHOT = ID.PHOT;
-const GAS_SMKE = 0;
+/** Gas-Konzentrationsfeld: diese Stoffe sperren Zellen; Rauch und CO₂ leben als Menge je Zelle statt als Pixel (s. gasfield.ts) */
+const GBLOCK = new Uint8Array(E.length);
+E.forEach((e, i) => { const st = STATE[i]; GBLOCK[i] = st === S_SOLID || st === S_POWDER || st === S_LIQUID ? 1 : 0; });
+const GAS_SMKE = 0, GAS_CO2 = 1;
 const TRANSPARENT = new Set([ID.GLAS, ID.WATR, ID.ICE, ID.SLTW, ID.HEVW]);
 /** Energieskalierung: Kernspaltung setzt ~1,7·10⁷-mal mehr Energie pro kg frei als TNT (≈80 TJ/kg vs. 4,6 MJ/kg).
  *  Wirkung wird mit der vierten Wurzel komprimiert (≈64×), damit beides sichtbar bleibt, ohne alles zu sprengen. */
@@ -129,19 +124,10 @@ export const CHEM_P = 4; // bar je MJ/kg und Pixel
 const FISSION_SCALE = Math.pow(80e6 / 4.6, 0.25); // ≈ 64
 const FISSION_P = 4.6 * CHEM_P * FISSION_SCALE; // ≈ 150 bar je Spaltung
 const FISSION_T = 8000;
-/** Nicht-explosive Gasverbrennung: gasBurn.p steuert ihren Druckpuls; explosive Gase behalten Feuer und Wärme, überspringen aber den Druckimpuls. */
+/** Verbrennendes Gas: Expansion der heißen Reaktionsprodukte → Druckpuls je verbranntem Pixel = Explosivwert × CHEM_P × GAS_BURN_P (die Gaswolke brennt schnell ab, die Pulse addieren sich zur Druckwelle) */
 export const gasBurn = { p: 0.12 };
 /** Feuer: Wahrscheinlichkeit je Schritt, dass ein brennbarer Nachbar direkt entzündet wird (wie im Powder Toy) */
-export const fireCfg = { spread: 0.16, /** Chance je Schritt, eine Flamme in eine leere Nachbarzelle zu setzen (Lebensdauer halbiert sich, damit es ausbrennt) */ empty: 0.5,
-  /** Feuer wie im Powder Toy (src/simulation/elements/FIRE.cpp): Bewegung nur über die Geschwindigkeit (Loss, Advection, Gravity, keine Diffusion),
-   *  Lebensdauer 120–169 (gezeichnet) bzw. 180–259 (entzündet), Ausbreitung im 5×5-Umkreis mit (Flammable + Druck·10)/1000, keine Flammen in leere Zellen,
-   *  erkaltete Flammen werden zu Rauch, Darstellung als weiches Leuchten (render.ts updateFireLight). false (Standard) = bisheriges Feuer mit Gasgrafik */
-  tpt: false, /** Helligkeit des Flammenlichts (TPT fireIntensity 1) */ light: 0.5, adv: 0.9, loss: 0.2, grav: -0.1, lifeMin: 120, lifeRand: 50, igniteMin: 180, igniteRand: 80,
-  /** Rückwirkung auf die Luft je Flammenpixel, auf die Fläche umgerechnet (TPT-Zelle 4 × 4, unsere 8 × 8): AirLoss 0,97, AirDrag 0,04, HotAir 0,001 */
-  airLoss: 1 - 0.03 * (4 / CELL) ** 2, airDrag: 0.04 * (4 / CELL) ** 2, hotAir: 4 * 0.001 * (4 / CELL) ** 2 };
-/** Flammable-Werte aus dem Powder Toy (elements/*.cpp) für unsere Entsprechungen; sonst unser Wert × 40 (Öl 0,5 → 20 wie TPT) */
-const TPT_FLAM_KEY: Record<string, number> = { WOOD: 20, OIL: 20, HOIL: 20, GAS: 600, PROP: 600, BUTN: 600, DUST: 10, PLNT: 20, TREE: 20, TBUD: 20, ALGA: 20, DPLT: 20, INSL: 7, GUNP: 600, NITR: 1000, C4: 1000, TNT: 1000, SODM: 1000, LITH: 1000, WAX: 5 };
-export const TPT_FLAM = E.map((e) => !e.flammable ? 0 : TPT_FLAM_KEY[e.key] ?? Math.max(1, Math.round(e.flammable * 40)));
+export const fireCfg = { spread: 0.16, /** Chance je Schritt, eine Flamme in eine leere Nachbarzelle zu setzen (Lebensdauer halbiert sich, damit es ausbrennt) */ empty: 0.5 };
 
 // Stoffdaten vorberechnen: Dichte & Wärmeleitwert je (Stoff, Zustand)
 const RHO = new Float32Array(E.length * 3);
@@ -183,7 +169,7 @@ const QUIET = 20; // Schritte ohne Veränderung, bevor ein Chunk einschläft (Hy
 
 /** Luftwiderstand (Stellschrauben): gain = Rückwirkung der Teilchen auf die Luft (Schleppkraft), pull = Untergrenze/Obergrenze der Mitnahme
  *  der Teilchen durch den Wind. Die Schleppkraft wirkt relativ zur Luft und je Teilchen nacheinander → bleibt für jede Dichte stabil. */
-export const airCfg = { /** Feuer und Luft: Flammen bleiben am Ort und wehen nur bei kräftigem Wind. fireBuoy = Anteil des Auftriebs bei der Zufallsbewegung (1 = wie andere Gase), fireLift = Anteil der Auftriebskraft, fireCouple = Mitnahme durch den Wind je Schritt (Gase 0,6), fireDrag = Schleppkraft der Flamme auf die Luft (vorher 0,04 · CFDS) */ fireBuoy: 0.1, /** Anteil der Schritte, in denen eine Flamme zufällig wandert */ fireWalk: 0.3, fireLift: 0.1, fireCouple: 0.03, fireDrag: 0.006 * (4 / CELL), /** Wärmeausdehnung der Luft: Druckänderung = thermal · ΔT / T (ideales Gas, isochor; 1 = voll, 0 = aus). Erwärmte Luft in geschlossenen Räumen baut Druck auf, Abkühlung saugt */ thermal: 1, /** Auftrieb warmer Luft (Boussinesq). 0 wie im Powder Toy ohne „Ambient heat“: sonst reißt die Wärme großer Brände die Flammen in einer Rückkopplung nach oben; 1 = bisher */ convect: 1, /** Luftschritte pro Simulationsschritt (2 = bisheriges Verhalten; 1 halbiert die Wellengeschwindigkeit, spart aber nur ~0,4 ms) */ substeps: 2, gain: 1, gasGain: 1, pullMin: 0.2, pullMax: 0.9, /** false = ursprüngliche Schleppkraft mit absoluter Geschwindigkeit (starkes Verwirbeln, Haufen können weggeblasen werden); true = relative Geschwindigkeit (stabile Haufen) */ relative: false,
+export const airCfg = { /** Gas mit halber Bewegungsrate (siehe update) */ gasHalf: false, /** Feuer und Luft: Flammen bleiben am Ort und wehen nur bei kräftigem Wind. fireBuoy = Anteil des Auftriebs bei der Zufallsbewegung (1 = wie andere Gase), fireLift = Anteil der Auftriebskraft, fireCouple = Mitnahme durch den Wind je Schritt (Gase 0,6), fireDrag = Schleppkraft der Flamme auf die Luft (vorher 0,04 · CFDS) */ fireBuoy: 0.1, /** Anteil der Schritte, in denen eine Flamme zufällig wandert */ fireWalk: 0.3, fireLift: 0.1, fireCouple: 0.03, fireDrag: 0.006 * (4 / CELL), /** Wärmeausdehnung der Luft: Druckänderung = thermal · ΔT / T (ideales Gas, isochor; 1 = voll, 0 = aus). Erwärmte Luft in geschlossenen Räumen baut Druck auf, Abkühlung saugt */ thermal: 1, /** Luftschritte pro Simulationsschritt (2 = bisheriges Verhalten; 1 halbiert die Wellengeschwindigkeit, spart aber nur ~0,4 ms) */ substeps: 2, gain: 1, gasGain: 1, pullMin: 0.2, pullMax: 0.9, /** false = ursprüngliche Schleppkraft mit absoluter Geschwindigkeit (starkes Verwirbeln, Haufen können weggeblasen werden); true = relative Geschwindigkeit (stabile Haufen) */ relative: false,
   /** Windschwelle für aufliegende Körner (Bagnold): darunter bleibt ein Haufen liegen; darüber werden Körner abgehoben (Saltation). entrain=false schaltet es ab */
   entrain: true, aboveWind: false, entrainThr: 0.2, lift: 0.15, stick: 0.6,
   /** Durchlässigkeit aufliegender Pulver/Flüssigkeiten für die Luftströmung (Bremsung je vollem Anteil) – schwebende Körner bremsen die Luft nicht */
@@ -252,16 +238,9 @@ const DMG_RATE = [255, 40, 150];
 export const PIPE_SPEED = 3; // Rohrpixel pro Bild
 export const STRIPE = [[190, 70, 70], [70, 170, 90], [80, 110, 210]];
 /** Festigkeit je Stoff (Druckeinheiten), vorberechnet – gleicht strength() */
-const MATERIAL_STRENGTH_MULTIPLIER = 2;
-/** Festigkeit aus dem Elementtyp und dem zugrunde liegenden Stoff; Explosivstoffe behalten ihre Zündschwelle. */
-const materialStrength = (e: typeof E[number], sid: number) => {
-  const explosive = !!E[sid].explosive;
-  const base = e.breaks ? e.breaks.p * (explosive ? 1 : 2.5) : 12 + RHO[sid * 3] / 500;
-  return base * (explosive ? 1 : MATERIAL_STRENGTH_MULTIPLIER);
-};
 const STR_T = new Float32Array(E.length);
-E.forEach((e, k) => { STR_T[k] = materialStrength(e, SUBID[k]); }); // Schaden je Schritt bei r − 0,6 = 1
-export const P_ATM = 1; // 1 Druckeinheit ≈ 1 atm Überdruck
+E.forEach((e, k) => { STR_T[k] = e.breaks ? e.breaks.p * (e.explosive ? 1 : 2.5) : 12 + RHO[k * 3] / 500; }); // Schaden je Schritt bei r − 0,6 = 1
+const P_ATM = 1; // 1 Druckeinheit ≈ 1 atm Überdruck
 const EXPAND = 0.003; // Druckanstieg je Volumenfaktor eines verdampfenden Pixels
 const TB = new Float32Array(E.length).fill(373), HVAP = new Float32Array(E.length).fill(40);
 const TCRIT = new Float32Array(E.length).fill(647), VF = new Float32Array(E.length).fill(1), EXTRA = new Uint8Array(E.length);
@@ -302,6 +281,7 @@ export class Sim {
   declare react: typeof reactMethods.react;
   declare waterReact: typeof reactMethods.waterReact;
   declare valenceReact: typeof reactMethods.valenceReact;
+  declare fieldReact: typeof reactMethods.fieldReact;
   declare ignite: typeof reactMethods.ignite;
   declare detonate: typeof reactMethods.detonate;
   declare burnOut: typeof reactMethods.burnOut;
@@ -324,7 +304,6 @@ export class Sim {
   declare color: typeof renderMethods.color;
   declare updateRenderFlags: typeof renderMethods.updateRenderFlags;
   declare updateHaze: typeof renderMethods.updateHaze;
-  declare updateFireLight: typeof renderMethods.updateFireLight;
   declare gasAt: typeof renderMethods.gasAt;
   declare glowAt: typeof renderMethods.glowAt;
   declare modPx: typeof renderMethods.modPx;
@@ -350,8 +329,6 @@ export class Sim {
   /** Render-Beschleunigung: Glow/Gas-Blur nur jeden 2. Frame; gedehnte Flags je Puffer-Zelle zeigen, wo überhaupt etwas zu sehen ist */
   /** true = Gasschleier und Glühen mischt die Grafikkarte (gfx.ts); render() lässt dann das Abtasten je Pixel weg und zählt hazeVer hoch, wenn die kleinen Puffer neu sind */
   gpuHaze = false; hazeVer = 0; hazeT: Uint8Array | null = null; glowLive = true; glowDirty = true; gasLive = true;
-  /** Powder-Toy-Feuerpuffer (4 × 4 px je Zelle, RGB 0…255), siehe render.ts updateFireLight */
-  fireBuf: Uint8Array = new Uint8Array(0); fireOn = false;
   renderN = 0; ldep: Uint8Array = new Uint8Array(0); glowD: Uint8Array = new Uint8Array(0); gasD: Uint8Array = new Uint8Array(0); glowF: Uint8Array = new Uint8Array(0); gasF: Uint8Array = new Uint8Array(0); out32: Uint32Array | null = null; out32Buf: ArrayBufferLike | null = null;
   frame = 0;
   /** Aktive 16×16-Blöcke (leere Blöcke werden nicht simuliert) */
@@ -396,7 +373,7 @@ export class Sim {
     this.act = new Uint8Array(this.kw * this.kh); this.actNext = new Uint8Array(this.act.length);
     this.chg = new Uint8Array(this.act.length); this.quiet = new Uint8Array(this.act.length); this.ccnt = new Uint16Array(this.act.length);
     this.act.fill(1); this.actNext.fill(1);
-    this.gf = new GasField(w, h);
+    this.gf = new GasField(w, h, GBLOCK);
     this.gf.spawn = (x, y, eid, T) => {
       for (const [dx, dy] of [[0, 0], [0, -1], [-1, 0], [1, 0], [0, 1], [-1, -1], [1, -1]]) {
         const px = x + dx, py = y + dy;
@@ -478,7 +455,6 @@ export class Sim {
     this.chg[this.chk(i)] = 1;
     this.temp[i] = temp ?? e.temp;
     this.life[i] = e.life ? Math.round(e.life * (0.6 + rnd() * 0.8)) : 0;
-    if (t === ID.FIRE && fireCfg.tpt) this.life[i] = fireCfg.lifeMin + ((rnd() * fireCfg.lifeRand) | 0); // TPT: create() → 120–169
     this.ctype[i] = 0;
     this.pvx[i] = 0; this.pvy[i] = 0;
     this.lat[i] = 0; this.wet[i] = 0; this.dmg[i] = 0;
@@ -681,8 +657,8 @@ export class Sim {
 
   /** Materialfestigkeit (Druckeinheiten): Belastung, ab der ein Feststoff bricht */
   strength(i: number) {
-    const t = this.type[i], sid = this.sub(i);
-    return STR_T[E[t].breaks ? t : sid];
+    const e = E[this.type[i]], sid = this.sub(i);
+    return e.breaks ? e.breaks.p * (E[sid].explosive ? 1 : 2.5) : 12 + RHO[sid * 3] / 500;
   }
 
   /** Höchster Luftdruck in den Nachbarzellen – Belastung auf eine Feststoffoberfläche */
@@ -970,6 +946,7 @@ export class Sim {
     this.solidCnt.fill(0);
     this.netStep();
     for (let k = 0; k < airCfg.substeps; k++) this.updateAir();
+    this.gf.step(this);
     this.growStripes();
     this.statics();
     const { w, h, type } = this;
@@ -1257,6 +1234,11 @@ export class Sim {
   update(i: number, x: number, y: number, t: number) {
     const { type, temp, life } = this;
 
+    // Rauch und CO₂ leben im Konzentrationsfeld: jedes entstehende Gaspixel geht als Menge 1 in seine Zelle über
+    // (reaktive Gase bleiben Pixel, solange Flamme, Funke, Lava … daneben ist oder sie selbst zündheiß sind)
+    const gsp = GAS_OF[t];
+    if (gsp >= 0 && !gasPixels.on && !(GAS_SPECIES[gsp].rx && (temp[i] > GAS_SPECIES[gsp].burn || this.gf.reactorAt(this, x, y)))) { this.gf.add(x, y, gsp, 1, temp[i]); type[i] = 0; return; }
+
     if (t === SPRK) {
       if (--life[i] <= 0) { type[i] = this.ctype[i] || ID.METL; this.ctype[i] = type[i] === SWCH ? 1 : 0; life[i] = 6; this.volt[i] = 0; }
       else this.spark(i, x, y);
@@ -1322,7 +1304,7 @@ export class Sim {
     if (pr > MIN_STRENGTH) { // kleinste Materialfestigkeit überhaupt: darunter kann nichts brechen → strength() gar nicht erst berechnen
       if (st === S_SOLID && !S.tool) {
         // Schadensmodell: Belastung gegen die (je Pixel streuende) Festigkeit; Schaden sammelt sich, bei 255 bricht das Pixel
-        const sid = this.sub(i), S0 = STR_T[E[t].breaks ? t : sid] * (0.8 + 0.4 * (this.shade[i] / 255));
+        const sid = this.sub(i), S0 = STR_T[sid] * (0.8 + 0.4 * (this.shade[i] / 255));
         const r = pr / S0;
         if (r > 1 && S.explosive) { this.ignite(i, x, y); return; }
         if (r > 0.6) {
@@ -1341,52 +1323,32 @@ export class Sim {
 
     if (S.flammable && temp[i] > (S.burnTemp ?? 400)) { this.ignite(i, x, y); return; }
     if (LIFEK[t]) { this.lifeStep(i, x, y, t); if (type[i] !== t) return; }
+    if (t === ID.FIRE && this.gf.active && this.gf.at(GAS_CO2, x, y) > 0.4 && rnd() < 0.2) { this.gf.take(GAS_CO2, x, y, 0.1); type[i] = 0; return; } // CO₂ erstickt Flammen
+    if (t === ID.PLNT && this.gf.active && rnd() < 0.01 && this.gf.at(GAS_CO2, x, y) > 0.3) { // Photosynthese
+      this.gf.take(GAS_CO2, x, y, 0.5);
+      const m = this.randNeighbor(x, y);
+      if (m >= 0 && !type[m]) this.place(m, ID.OXYG, temp[i]);
+    }
     if (t === ID.FIRE) {
       // Flammen breiten sich aus: heißes Feuer erzeugt neue Flammen in freien Nachbarzellen
       // Flamme = heißes, reagierendes Gas: gibt Wärme an Nachbarn ab, Brennstoff entzündet sich erst an seiner Zündtemperatur
       const m = this.randNeighbor(x, y);
-      if (!fireCfg.tpt && m >= 0 && type[m] && type[m] !== ID.WALL) { const d = (temp[i] - temp[m]) * 0.25; temp[m] += d; temp[i] -= d * 0.3; }
+      if (m >= 0 && type[m] && type[m] !== ID.WALL) { const d = (temp[i] - temp[m]) * 0.25; temp[m] += d; temp[i] -= d * 0.3; }
       // Powder-Toy-Ausbreitung: brennbare Nachbarn fangen mit einer gewissen Wahrscheinlichkeit direkt Feuer
-      if (fireCfg.tpt) {
-        // TPT: jeder Nachbar im 5×5-Umkreis fängt mit (Flammable + Druck·10)/1000 Feuer – nur wenn um die Flamme Platz ist oder der Stoff explosiv ist
-        let space = false;
-        for (let dy = -1; dy <= 1 && !space; dy++) for (let dx = -1; dx <= 1; dx++) { const xx = x + dx, yy = y + dy; if ((dx || dy) && xx >= 0 && yy >= 0 && xx < this.w && yy < this.h && !type[yy * this.w + xx]) { space = true; break; } }
-        for (let dy = -2; dy <= 2; dy++) for (let dx = -2; dx <= 2; dx++) {
-          const xx = x + dx, yy = y + dy;
-          if ((!dx && !dy) || xx < 0 || yy < 0 || xx >= this.w || yy >= this.h) continue;
-          const j = yy * this.w + xx, tj = type[j];
-          if (!tj || tj === ID.FIRE) continue;
-          const sj = this.sub(j), F = TPT_FLAM[sj];
-          if (!F || !(space || E[sj].explosive)) continue;
-          if (rnd() * 1000 < F + this.pres[this.cell(xx, yy)] * 10) this.ignite(j, xx, yy);
-        }
-      } else {
       if (m >= 0 && type[m] && type[m] !== ID.FIRE && E[this.sub(m)].flammable && rnd() < fireCfg.spread * Math.min(3, E[this.sub(m)].flammable! * (E[this.sub(m)].explosive ? 3 : 1))) { this.ignite(m, m % this.w, (m / this.w) | 0); }
       if (m >= 0 && !type[m] && life[i] > 8 && rnd() < fireCfg.empty && !(this.ew[m] && !this.ewOpen[m])) { this.place(m, ID.FIRE, temp[i] * 0.95); life[m] = (life[i] * 0.5) | 0; }
       // Flackern: seitliches Zucken, Zungen steigen unregelmäßig auf
       this.pvx[i] += (rnd() - 0.5) * 0.07;
       this.pvy[i] += (rnd() - 0.5) * 0.05; // symmetrisch: kein dauernder Aufwärtsdrall
-      }
       // Ruß: Flammen blasen Rauch ins Konzentrationsfeld – Brennstoff-Flammen (Holz, Öl, Kohle …) deutlich mehr als Gasflammen
-      if (!fireCfg.tpt && rnd() < (this.ctype[i] ? 0.16 : 0.07) * 0.2) this.gf.add(x, y - 1, GAS_SMKE, this.ctype[i] ? 1.1 : 0.7, Math.max(250, temp[i] * 0.5));
+      // Flammengas ins Feld: die Flamme ist eine heiße, dichte Gaswolke, die sich selbst ausbreitet und umliegendes Material aufheizt
+      if (this.gf.gw && !gasPixels.on && rnd() < 0.6 && this.gf.at(GAS_FLAM, x, y) < 5) this.gf.add(x, y - 1, GAS_FLAM, this.ctype[i] ? 0.5 : 0.35, Math.max(700, temp[i]));
+      if (this.gf.gw && rnd() < (this.ctype[i] ? 0.16 : 0.07) * (gasPixels.on ? 0.2 : 1) && this.gf.at(GAS_SMKE, x, y) < 7) this.gf.add(x, y - 1, GAS_SMKE, this.ctype[i] ? 1.1 : 0.7, Math.max(250, temp[i] * 0.5));
     }
     if (n >= 0 && this.react(i, x, y, t, n)) return;
+    if (SYM_OF[t] && st !== S_GAS && this.gf.active && this.fieldReact(i, x, y, t)) return;
 
     if (st === S_SOLID) return;
-
-    if (t === ID.FIRE && fireCfg.tpt) {
-      // TPT-Bewegung (Simulation.cpp UpdateParticles): v = v·Loss + Advection·Wind + Gravity, keine Diffusion; die Flamme bremst die Luft (AirLoss),
-      // zieht sie mit (AirDrag) und erhöht den Druck (HotAir). Strahlungsabkühlung wie bisher.
-      temp[i] -= (temp[i] - this.hv[c]) * 0.035;
-      this.sample2(this.vx, this.vy, x, y);
-      const fvx = this.pvx[i] * fireCfg.loss + fireCfg.adv * this.sax * 3, fvy = this.pvy[i] * fireCfg.loss + fireCfg.adv * this.say * 3 + fireCfg.grav;
-      this.pvx[i] = fvx; this.pvy[i] = fvy;
-      this.vx[c] = this.vx[c] * fireCfg.airLoss + fireCfg.airDrag * fvx / 3; // Luft-Einheiten: Pixelgeschwindigkeit = Wind · 3
-      this.vy[c] = this.vy[c] * fireCfg.airLoss + fireCfg.airDrag * fvy / 3;
-      this.pres[c] += fireCfg.hotAir;
-      this.moveVel(i, x, y);
-      return;
-    }
 
     if (st === S_GAS) {
       // Auftrieb proportional zum Dichteunterschied (heißes Gas ist leichter, ideales Gasgesetz)
@@ -1398,6 +1360,10 @@ export class Sim {
       if (t === ID.SMKE && rnd() < 0.02 && this.conc(x, y) < 0.15) { type[i] = 0; return; }
     }
 
+    // Gas mit halber Bewegungsrate (Schachbrett, jeder 2. Schritt): kalte, ruhige Gase bewegen sich und koppeln an die Luft nur jeden
+    // zweiten Schritt – ihre Diffusion ist ohnehin zufällig. Wärme und Reaktionen oben laufen weiter jeden Schritt. Ausgenommen sind
+    // Flammen und heiße Gase (Verbrennungsfronten, Explosionen, aufsteigende Heißgase) sowie Gas unter Druck.
+    if (st === S_GAS && airCfg.gasHalf && ((x + y + this.frame) & 1) && t !== ID.FIRE && temp[i] < 300 && this.pres[c] < 0.5 && this.pres[c] > -0.5) return;
 
     // Aufliegende Körner (darunter etwas Festes) liegen im Windschatten des Haufens: Wind wird knapp darüber gemessen,
     // und sie lösen sich erst über der Windschwelle (Bagnold: u_t ∝ √(ρ_Korn), feuchte Körner haften) – dann hüpfen sie (Saltation)
@@ -1821,13 +1787,18 @@ export class Sim {
       if (tj && tj !== CLNE && tj !== PIPE && tj !== ID.WALL && tj !== SPRK && !E[tj].tool) {
         const gen = tj === FRZN || tj === MELT || tj === VAPR || tj === PWDR || tj === DSTG;
         this.ctype[i] = gen ? this.sub(j) : tj; this.thr[i] = this.temp[j];
+      } else if (!tj && this.gf.active) { // Gas im Konzentrationsfeld (CO₂, Methan, O₂ …) lernen
+        const jx = j % this.w, jy = (j / this.w) | 0;
+        let best = -1, bv = 0.15;
+        for (let k = 0; k < GAS_SPECIES.length; k++) { const v = this.gf.at(k, jx, jy); if (v > bv) { bv = v; best = k; } }
+        if (best >= 0) { this.ctype[i] = GAS_SPECIES[best].eid; this.thr[i] = this.temp[i]; }
       }
       return;
     }
     if (tj || (this.ew[j] && !this.ewOpen[j])) return;
-    if (GAS_OF[ct] >= 0) { // Gas-Clone: gibt Gaspixel ab
+    if (GAS_OF[ct] >= 0) { // Gas-Clone: gibt Gas ins Konzentrationsfeld ab
       const k = GAS_OF[ct], jx = j % this.w, jy = (j / this.w) | 0;
-      this.gf.add(jx, jy, k, 0.4, this.thr[i]);
+      if (this.gf.at(k, jx, jy) < 3) this.gf.add(jx, jy, k, 0.4, this.thr[i]);
       return;
     }
     if (STATE[ct] === S_ENERGY) { if (rnd() < 0.15) this.place(j, ct); return; }
@@ -2218,6 +2189,7 @@ export class Sim {
     }
     for (let k = 0; k < o.en; k++) if (o.ex[k] < this.w && o.ey[k] < this.h) this.spawnE(o.et[k], o.ex[k] | 0, o.ey[k] | 0, o.evx[k], o.evy[k]);
     this.setRules(o.rules);
+    this.gf.copyFrom(o.gf);
     this.wakeAll();
   }
 
@@ -2258,6 +2230,7 @@ export class Sim {
     }
     if (this.ew[i]) info = (info ? info + ' · ' : '') + (this.ewOpen[i] ? 'E-wall open' : 'E-wall closed');
     if (this.dmg[i] && STATE[t] === S_SOLID) info = (info ? info + ' · ' : '') + `damage ${Math.round(this.dmg[i] / 2.55)} %`;
+    if (this.gf.active) GAS_SPECIES.forEach((sp, k) => { const v = this.gf.at(k, x, y); if (v > 0.05) info += (info ? ' · ' : '') + `${E[sp.eid].name.toLowerCase()} ${v.toFixed(1)}`; });
     return { key, temp: t ? this.temp[i] : this.hv[c], pressure: this.sample(this.pres, x, y), density: this.dens(i), info };
   }
 }

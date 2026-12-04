@@ -105,11 +105,3 @@ export function reaction(symA: string, symB: string, solid = true): Reaction | n
   const molMass = nCat * cat.mass + nAn * an.mass;
   return { cation: cat, anion: an, c, a, nCat, nAn, formula: hFirst ? an.sym + sub(nAn) + cat.sym + sub(nCat) : cat.sym + sub(nCat) + an.sym + sub(nAn), bond: bondType(dEN), dEN, dH, ea, tact, cls: classOf(cat, an), molMass };
 }
-
-/** Verbindungsklasse und Kation eines Paares ohne Energierechnung (für Reaktionen aus knownreactions.ts, die das Modell nicht kennt, z. B. XeF₄) */
-export function pairClass(symA: string, symB: string): { cls: Cls; cation: PElement } | null {
-  const A = BY_SYM.get(symA), B = BY_SYM.get(symB);
-  if (!A || !B) return null;
-  const [cat, an] = (A.en ?? 99) <= (B.en ?? 99) ? [A, B] : [B, A];
-  return { cls: classOf(cat, an), cation: cat };
-}
