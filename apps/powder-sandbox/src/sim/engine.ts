@@ -3,8 +3,9 @@ import { GasField, GAS_OF, GAS_SPECIES, GAS_FLAM, gasPixels } from './gasfield';
 import { Rule, defaultRule, MAX_RULES, Cond, isBool, describe } from './logic';
 import { PERIODIC } from './periodic';
 import { ELEMENT_KEY } from './periodicelements';
-import { reaction } from './valence';
+import { reaction, pairClass } from './valence';
 import { KNOWN_PRODUCT, compoundKey } from './compounds';
+import { knownReaction } from './knownreactions';
 import { AIR_RX, AirRx, WATER_RX, WaterRx } from './reactivity';
 import { COHESION, CV_REF, FUEL, GAS_CV_FLOOR, cpOf, fusionK, reposeOf, toppleParams } from './thermo';
 import { airMethods } from './air';
@@ -54,7 +55,7 @@ export const ARX: (AirRx | undefined)[] = SYM_OF.map((s) => AIR_RX[s]);
 const CLASS_ID: Record<string, number> = { oxide: ID.OXID, halide: ID.HALD, sulfide: ID.SLFD, nitride: ID.NTRD, hydride: ID.HYDD, carbide: ID.CRBD, molecular: ID.MOLG };
 /** Feldgase, die mit Festkörpern reagieren können (Gase sind keine Pixel, sondern liegen im GasField) */
 export const FIELD_REACTIVE = [ID.OXYG, ID.CHLR, ID.HYDR];
-interface VRec { prod: number; cat: number; tact: number; dT: number }
+export interface VRec { prod: number; cat: number; tact: number; dT: number; rate: number; minP: number }
 /** Index je Element-Stoff (0 … 117, sonst −1): Reaktionen stehen in einer festen Tabelle Element × Element */
 const EIDX = new Int16Array(E.length).fill(-1);
 let NEL = 0;
@@ -69,14 +70,23 @@ export function vreact(t: number, tn: number): VRec | null {
   if (r !== undefined) return r;
   r = null;
   const solid = STATE[t] === S_SOLID || STATE[t] === S_POWDER || STATE[tn] === S_SOLID || STATE[tn] === S_POWDER;
+  const kn = knownReaction(SYM_OF[t], SYM_OF[tn]);
+  if (kn?.none) { VREACT_TAB[k] = null; return null; }
   const x = reaction(SYM_OF[t], SYM_OF[tn], solid);
-  if (x) {
+  // Bekannte Reaktion (knownreactions.ts) hat Vorrang: Formel, Reaktionswärme, Zündtemperatur, Mindestdruck und Rate stammen aus der Tabelle
+  if (kn) {
+    const pc = x ? { cls: x.cls, cation: x.cation } : pairClass(SYM_OF[t], SYM_OF[tn]);
+    const own = pc && x ? ID[compoundKey(x.cation.sym, x.anion.sym)] : undefined;
+    const catId = pc && SYM_OF[t] === pc.cation.sym ? t : tn;
+    const dT = Math.max(-300, Math.min(1200, (0.12 * -kn.dH * 1e6) / (kn.mass * 900)));
+    r = { prod: kn.product ? ID[kn.product] : own !== undefined ? own : CLASS_ID[pc?.cls ?? 'molecular'], cat: kn.product || own !== undefined ? 0 : catId, tact: kn.tact, dT, rate: kn.rate ?? 1, minP: kn.minP ?? 0 };
+  } else if (x) {
     const known = KNOWN_PRODUCT[x.cation.sym + '+' + x.anion.sym];
     const own = ID[compoundKey(x.cation.sym, x.anion.sym)];
     const catId = SYM_OF[t] === x.cation.sym ? t : tn;
     // Wärme: ein Zehntel der Reaktionsenthalpie bleibt im Pixel (Rest strahlt und leitet ab), deckelt bei 1200 K
     const dT = Math.min(1200, (0.12 * -x.dH * 1e6) / (x.molMass * 900));
-    r = known ? { prod: ID[known], cat: 0, tact: x.tact, dT } : own !== undefined ? { prod: own, cat: 0, tact: x.tact, dT } : { prod: CLASS_ID[x.cls], cat: catId, tact: x.tact, dT };
+    r = known ? { prod: ID[known], cat: 0, tact: x.tact, dT, rate: 1, minP: 0 } : own !== undefined ? { prod: own, cat: 0, tact: x.tact, dT, rate: 1, minP: 0 } : { prod: CLASS_ID[x.cls], cat: catId, tact: x.tact, dT, rate: 1, minP: 0 };
   }
   VREACT_TAB[k] = r;
   return r;
@@ -249,7 +259,7 @@ export const STRIPE = [[190, 70, 70], [70, 170, 90], [80, 110, 210]];
 /** Festigkeit je Stoff (Druckeinheiten), vorberechnet – gleicht strength() */
 const STR_T = new Float32Array(E.length);
 E.forEach((e, k) => { STR_T[k] = e.breaks ? e.breaks.p * (e.explosive ? 1 : 2.5) : 12 + RHO[k * 3] / 500; }); // Schaden je Schritt bei r − 0,6 = 1
-const P_ATM = 1; // 1 Druckeinheit ≈ 1 atm Überdruck
+export const P_ATM = 1; // 1 Druckeinheit ≈ 1 atm Überdruck
 const EXPAND = 0.003; // Druckanstieg je Volumenfaktor eines verdampfenden Pixels
 const TB = new Float32Array(E.length).fill(373), HVAP = new Float32Array(E.length).fill(40);
 const TCRIT = new Float32Array(E.length).fill(647), VF = new Float32Array(E.length).fill(1), EXTRA = new Uint8Array(E.length);
