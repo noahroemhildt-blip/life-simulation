@@ -6,7 +6,7 @@
  * Bloom, 2D-Licht mit Schatten (Tag/Nacht), Kanten-Schattierung, Stoff-Texturen, Wasser-Glanz und Lichtmuster,
  * Strömungsansicht, Farbabstimmung, Vignette, Bildwackeln und scharfe Pixel-Skalierung.
  * Die Effekte rechnen in Weltauflösung (384 × 240) bzw. darunter; nur der letzte Durchgang läuft in Bildschirmauflösung
- * (fest 2 × Weltgröße) und liest dort ein bis zwei Texel. Die Simulation selbst wird dadurch nicht langsamer.
+ * (4 × Weltgröße, bei großen Welten 2 ×) und liest dort ein bis zwei Texel. Die Simulation selbst wird dadurch nicht langsamer.
  */
 import { ELEMENTS as E, ID } from '../sim/elements';
 import { CELL, STATE, S_ENERGY, S_GAS, S_LIQUID, S_NONE, S_POWDER, S_SOLID } from '../sim/engine';
@@ -196,12 +196,30 @@ void main(){
 /** Bildschirm: scharfe Pixel-Skalierung, Farbabstimmung, Vignette, Bildwackeln */
 const FS_FINAL = COMMON + `
 uniform sampler2D uScene; uniform vec2 uCanvas; uniform vec2 uWorldF; uniform float uScale; uniform float uTime; uniform int uFx; uniform vec2 uShake;
+uniform usampler2D uType; uniform sampler2D uProp; uniform int uRound;
+float stAt(ivec2 p){ ivec2 w = ivec2(uWorldF); if (p.x < 0 || p.y < 0 || p.x >= w.x || p.y >= w.y) return 4.0; uint t = texelFetch(uType, p, 0).r; return floor(texelFetch(uProp, ivec2(int(t), 0), 0).r * 255.0 + 0.5); }
+float openSt(float s){ return (s < 0.5 || s == 3.0 || s == 5.0) ? 1.0 : 0.0; }
 void main(){
   vec2 suv = gl_FragCoord.xy / uCanvas; suv.y = 1.0 - suv.y;
   vec2 uv = suv + uShake / uWorldF;
   // scharfe bilineare Skalierung: Pixel bleiben eckig, nur die Kante wird geglättet
   vec2 tx = uv * uWorldF - 0.5; vec2 i = floor(tx); vec2 f = clamp((tx - i - 0.5) * uScale + 0.5, 0.0, 1.0);
   vec3 c = texture(uScene, (i + f + 0.5) / uWorldF).rgb;
+  // Abgerundete Flüssigkeiten: Ecken eines Flüssigkeitspixels, an denen beide Nachbarn Luft oder Gas sind, werden als Viertelkreis
+  // ausgeschnitten (Tropfen werden rund, Oberflächenkanten laufen aus). Festkörper, Pulver und andere Flüssigkeiten bleiben eckig.
+  if (uRound == 1) {
+    vec2 wp = uv * uWorldF; ivec2 ip = ivec2(floor(wp)); vec2 loc = wp - vec2(ip);
+    if (stAt(ip) == 2.0) {
+      ivec2 sg = ivec2(loc.x < 0.5 ? -1 : 1, loc.y < 0.5 ? -1 : 1);
+      float ox = openSt(stAt(ip + ivec2(sg.x, 0))), oy = openSt(stAt(ip + ivec2(0, sg.y)));
+      if (ox * oy > 0.5) {
+        const float R = 0.5; vec2 q = abs(loc - 0.5);
+        float d = length(max(q - (0.5 - R), 0.0)) - R;
+        float a = clamp(0.5 - d * uScale, 0.0, 1.0);
+        if (a < 1.0) { vec3 bg = texture(uScene, (vec2(ip + ivec2(sg.x, 0)) + 0.5) / uWorldF).rgb; c = mix(bg, c, a); }
+      }
+    }
+  }
   if (uFx == 1) {
     // Farbabstimmung: leichte S-Kurve und etwas mehr Sättigung, Vignette
     float l = dot(c, vec3(0.299, 0.587, 0.114)); c = mix(vec3(l), c, 1.07);
@@ -257,7 +275,7 @@ export class Gfx {
     mk('down', FS_DOWN, ['uSrc', 'uSize']);
     mk('light', FS_LIGHT, ['uPrev', 'uEmit', 'uType', 'uProp', 'uWorld', 'uSize']);
     mk('scene', FS_SCENE, ['uColor', 'uType', 'uProp', 'uDepth', 'uTemp', 'uBloomA', 'uBloomB', 'uLight', 'uVx', 'uVy', 'uWorld', 'uTime', 'uNight', 'uFx', 'uView']);
-    mk('final', FS_FINAL, ['uScene', 'uCanvas', 'uWorldF', 'uScale', 'uTime', 'uFx', 'uShake']);
+    mk('final', FS_FINAL, ['uScene', 'uCanvas', 'uWorldF', 'uScale', 'uTime', 'uFx', 'uShake', 'uType', 'uProp', 'uRound']);
     // Stofftabelle: R = Zustand, G = Eigenleuchten, B = Texturklasse
     const pd = new Uint8Array(256 * 4);
     E.forEach((e, i) => {
@@ -328,7 +346,8 @@ export class Gfx {
    * übernimmt der Browser (pixelgenau). So kostet die Grafik auf großen und hochauflösenden Bildschirmen nicht mehr.
    */
   private fit(canvas: HTMLCanvasElement, w: number, h: number, fx: boolean) {
-    const k = fx ? 2 : 1;
+    // 4 × Weltgröße (bei großen Welten 2 ×): auf dieser Auflösung werden die Ecken der Flüssigkeiten rund
+    const k = fx ? (w * h <= 200000 ? 4 : 2) : 1;
     if (canvas.width !== w * k || canvas.height !== h * k) { canvas.width = w * k; canvas.height = h * k; }
   }
 
@@ -387,7 +406,8 @@ export class Gfx {
     this.fit(cv, w, h, fx);
     const scale = (cv.width / w) * Math.max(1, opt.zoom);
     this.draw('final', null, cv.width, cv.height, (u) => {
-      this.bind(0, this.scene, u.uScene);
+      this.bind(0, this.scene, u.uScene); this.bind(1, this.type, u.uType); this.bind(2, this.prop, u.uProp);
+      gl.uniform1i(u.uRound, fx && scale >= 3 && opt.view === 'normal' ? 1 : 0);
       gl.uniform2f(u.uCanvas, cv.width, cv.height); gl.uniform2f(u.uWorldF, w, h); gl.uniform1f(u.uScale, scale); gl.uniform1f(u.uTime, time);
       gl.uniform1i(u.uFx, fx ? 1 : 0); gl.uniform2f(u.uShake, sx, sy);
     });

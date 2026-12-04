@@ -133,3 +133,8 @@ Flammen bleiben am Ort und neigen sich nur bei kräftigem Wind; Rauch und heiße
 - Kohlenstoff mit wenig Sauerstoff (weniger als zwei Sauerstoff-Nachbarn) verbrennt unvollständig zu CO (neues Gas `COXD`, −111 kJ/mol). Neue Gase: `COXD`, `SO2`, `HCL`, `H2S`.
 - Da Gase Pixel sind, gilt die Tabelle auch für Gas + Gas (H₂ + Cl₂ → HCl, N₂ + H₂ → NH₃ unter Druck). Stöchiometrie wird nicht als Pixelzahl erzwungen (1 + 1 → 2).
 - Test: `tests/checks/bekannte-reaktionen.cjs`.
+
+## Abgerundete Flüssigkeiten (`gfx.ts`, letzter Durchgang)
+- Im Bildschirm-Durchgang (`FS_FINAL`) wird jede Ecke eines Flüssigkeitspixels als Viertelkreis ausgeschnitten, wenn beide Nachbarn an dieser Ecke Luft, Gas oder Energie sind. Einzelne Tropfen werden so rund, Oberflächenkanten laufen aus; an Festkörpern, Pulver und anderen Flüssigkeiten bleibt die Kante eckig. Gilt für alle Flüssigkeiten (Wasser, Öl, Lava …).
+- Die Fläche hinter der Ecke bekommt die Farbe des Nachbarpixels. Dafür liest der Durchgang `uType`/`uProp`.
+- Der Bildschirmpuffer ist jetzt 4 × Weltgröße (bei Welten über 200 000 Pixel weiter 2 ×); Rundung nur ab 3 Bildschirmpixeln je Weltpixel und in der Normalansicht. Ohne WebGL2 (Canvas-Fallback) bleibt es eckig.
