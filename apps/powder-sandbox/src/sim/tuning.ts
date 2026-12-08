@@ -1,4 +1,4 @@
-import { airCfg, fireCfg, gasBurn } from './engine';
+import { airCfg, gasBurn } from './engine';
 import { gasPixels } from './gasfield';
 
 /**
@@ -15,15 +15,6 @@ export interface TuneParam {
 
 type Spec = [group: string, obj: Record<string, unknown>, key: string, label: string, min: number, max: number, step: number, hint: string];
 const SPECS: Spec[] = [
-  ['Fire', fireCfg, 'spread', 'Ignite chance', 0, 2, 0.01, 'Multiplier on the chance that a hot flame ignites fuel next to it (flammability · heat) per step'],
-  ['Fire', fireCfg, 'radiate', 'Heat radiation', 0, 0.05, 0.001, 'Heat a flame radiates onto fuel within 2 pixels per step (∝ 1/d²); long-range rays use the same factor'],
-  ['Fire', fireCfg, 'cool', 'Flame cooling', 0, 30, 0.5, 'Radiative cooling of free flames at 1000 °C per step (∝ T⁴); flames go out below 380 °C'],
-  ['Fire', fireCfg, 'starve', 'Soot / smothering', 0, 2, 0.05, 'Air starvation: flames without free air next to them burn out faster and make much more soot (0 = off)'],
-  ['Fire', airCfg, 'fireWalk', 'Flame jitter', 0, 1, 0.01, 'Share of steps in which a flame moves randomly (turbulence)'],
-  ['Fire', airCfg, 'fireBuoy', 'Flame rise', 0, 1, 0.01, 'Upward bias of the random flame movement (1 = hot gas rises like other gases)'],
-  ['Fire', airCfg, 'fireLift', 'Flame lift force', 0, 1, 0.01, 'Share of the buoyancy force acting on flames'],
-  ['Fire', airCfg, 'fireCouple', 'Flames follow wind', 0, 0.6, 0.005, 'How strongly the wind carries flames (other gases 0.6)'],
-  ['Fire', airCfg, 'fireDrag', 'Flames push air', 0, 0.03, 0.0005, 'How strongly flames drag the air along'],
   ['Gas', gasPixels, 'buoy', 'Gas buoyancy', 0, 2, 0.05, 'Rise speed of light gases in pixels per step'],
   ['Gas', gasBurn, 'p', 'Gas explosion force', 0, 0.5, 0.01, 'Pressure pulse per burnt gas pixel'],
   ['Air', airCfg, 'thermal', 'Heat expansion', 0, 2, 0.05, 'Pressure from heated air in closed rooms (1 = ideal gas)'],
