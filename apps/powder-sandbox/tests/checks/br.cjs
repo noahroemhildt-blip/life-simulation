@@ -1,4 +1,4 @@
-const dir=process.argv[2]; const { Sim, CELL } = require(dir+'/engine.js'); const { ID } = require(dir+'/elements.js');
+const dir=process.argv[2]; const { Sim, CELL } = require(dir+'/engine.js'); const { ID } = require(dir+'/elements.js'); require(dir+'/engine.js').blastCfg.on = true; // Test des Druckpulses selbst
 const ok=(n,c)=>console.log((c?'OK  ':'FEHLER ')+n); const w=160,h=80;
 const box=(s)=>{for(let x=0;x<w;x++){s.paint(x,h-1,0,'WALL');}for(let y=0;y<h;y++){s.paint(0,y,0,'WALL');s.paint(w-1,y,0,'WALL');}};
 const cnt=(s,t)=>{let n=0;for(let i=0;i<s.type.length;i++) if(s.type[i]===t) n++;return n;};
