@@ -309,7 +309,6 @@ export default function SimCanvas({ controls, onStatus, onSize, onNotice, onFxAu
         }
       }
       const simView: View = c.view === 'flow' ? 'normal' : c.view;
-      sim.gpuFlames = !!gfx && c.gfx.fx && !gfxFails && !guard.forceOff && (c.view === 'normal' || c.view === 'flow'); // Flammen zeichnet dann der Flammen-Durchgang der Grafikkarte
       sim.gpuHaze = !!gfx; // Gasschwaden und Glühen mischt dann die Grafikkarte (spart das Abtasten je Pixel auf der CPU)
       sim.render(img.data, simView);
       if (gfx) {
