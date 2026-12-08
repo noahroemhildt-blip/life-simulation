@@ -4,6 +4,7 @@ import { ARX, CHEM_P, CLNE, FIELD_REACTIVE, FUEL_BY_ID, IRNP, MELT, NEUT, PIPE, 
 import { ID, ELEMENTS as E } from './elements';
 import type { WaterRx } from './reactivity';
 import { GAS_OF } from './gasfield';
+import { FIRE_T0, FLAM } from './fire';
 
 export const reactMethods = {
   react(this: Sim, i: number, x: number, y: number, t: number, n: number): boolean {
@@ -14,11 +15,6 @@ export const reactMethods = {
     const wr = WRX[t];
     if (wr && (tn === ID.WATR || tn === ID.SLTW) && this.waterReact(i, x, y, t, n, nx, ny, wr)) return true;
     switch (t) {
-      case ID.FIRE: {
-        // Powder Toy: Wasser löscht die Flamme sofort (auch das Wasser), Sauerstoff und CO₂ haben keinen Einfluss
-        if (tn === ID.WATR || tn === ID.SLTW) { type[n] = 0; type[i] = 0; return true; }
-        return false;
-      }
       case ID.WATR: case ID.SLTW:
         if (tn === ID.LAVA) { this.setPhase(i, ID.WATR, 2, 150); this.place(n, PWDR, 600); this.ctype[n] = ID.BASL; this.addPressure(x, y, 0.3); return true; } // Lava erstarrt am Wasser zu Basaltschutt (Pulver), nicht zu einem festen Block
         return false;
@@ -128,7 +124,8 @@ export const reactMethods = {
     return false;
   },
 
-  ignite(this: Sim, i: number, x: number, y: number) {
+  /** Entzündet ein Pixel. thermal = durch Erhitzen über die Zündtemperatur (Flamme behält ihre Temperatur, Lebensdauer 120–169), sonst durch eine Flamme (422 °C + F/2, 180–259) */
+  ignite(this: Sim, i: number, x: number, y: number, thermal = false) {
     const t = this.type[i];
     const S = E[this.sub(i)];
     if (t === ID.THRM) { this.setPhase(i, ID.METL, 1, 2700); return; }
@@ -137,8 +134,8 @@ export const reactMethods = {
       const old = this.temp[i];
       this.blast(x, y, (S.explosive || 1) * CHEM_P * gasBurn.p);
       this.hv[this.cell(x, y)] += (S.explosive || 1) * 3;
-      this.place(i, ID.FIRE, Math.max(old, S.key === 'HYDR' ? 1300 : 1000));
-      this.life[i] = 28 + ((rnd() * 40) | 0); // Gasflammen sind kurz und zucken
+      this.place(i, ID.FIRE, S.key === 'HYDR' ? 2200 : thermal ? Math.max(old, FIRE_T0) : FIRE_T0 + FLAM[this.sub(i)] / 2); // wie im Powder Toy: die Gaswolke wird selbst zur Flamme
+      this.life[i] = thermal ? 120 + ((rnd() * 50) | 0) : 180 + ((rnd() * 80) | 0);
       this.ctype[i] = 0;
       // Kettenreaktion: brennbare Gas-Nachbarn im Umkreis 2 werden sofort über ihre Zündtemperatur gehoben → Flammenfront rast durch die Wolke
       for (let dy = -2; dy <= 2; dy++) for (let dx = -2; dx <= 2; dx++) {
@@ -147,29 +144,18 @@ export const reactMethods = {
         const nj = ny * this.w + nx, tn = this.type[nj];
         if (tn && STATE[tn] === S_GAS && E[this.sub(nj)].flammable) this.temp[nj] = Math.max(this.temp[nj], (E[this.sub(nj)].burnTemp ?? 540) + 150);
       }
-      const j = this.randNeighbor(x, y);
-      if (j >= 0 && !this.type[j] && rnd() < 0.5) this.place(j, S.key === 'HYDR' ? ID.STEM : ID.CO2, 600);
-      return;
+      return; // (kein CO₂ als Brandprodukt: es würde die Flammen in der Nachbarschaft löschen)
     }
     if (S.explosive) { this.detonate(i, x, y, S.explosive); return; }
     if (S.key === 'HYDR') { this.setPhase(i, ID.WATR, 2, 1200); this.addPressure(x, y, 0.6); return; }
-    const fuel = FUEL_BY_ID[t];
-    if (fuel?.char && rnd() < fuel.charP!) {
-      // Pyrolyse: Holzkohle bleibt zurück, flüchtige Bestandteile entweichen als Rauch
-      const j = this.randNeighbor(x, y);
-      this.change(i, fuel.char);
-      if (j >= 0 && !this.type[j]) this.place(j, ID.SMKE, Math.max(this.temp[i], 300));
-      return;
-    }
-    const old = this.temp[i];
-    this.place(i, ID.FIRE, Math.max(old, 900));
-    if (fuel) this.ctype[i] = t; // Flamme merkt sich ihren Brennstoff → Rückstände beim Erlöschen
-    if (t === ID.COAL) { this.life[i] = 260; this.temp[i] = 1300; }
+    const old = this.temp[i], f = FLAM[this.sub(i)];
+    // Powder Toy: der Brennstoff selbst wird zur Flamme (kein Glutkörper, keine Asche, keine Holzkohle)
+    this.place(i, ID.FIRE, thermal ? Math.max(old, FIRE_T0) : FIRE_T0 + f / 2);
+    this.life[i] = thermal ? 120 + ((rnd() * 50) | 0) : 180 + ((rnd() * 80) | 0);
     if (t === ID.NAPM) { this.life[i] = 320; this.temp[i] = 1250; }
     if (t === ID.FUSE) { this.life[i] = 25; this.temp[i] = 700; }
-    if (S.key === 'MGNS') { this.life[i] = 150; this.temp[i] = 3000; }
+    if (E[this.sub(i)].key === 'MGNS') { this.life[i] = 150; this.temp[i] = 3000; }
     if (t === ID.DUST) this.pres[this.cell(x, y)] += 0.3;
-    if (rnd() < 0.1) { /* Verbrennung erzeugt CO2 */ const j = this.randNeighbor(x, y); if (j >= 0 && !this.type[j]) this.place(j, ID.CO2, 600); }
   },
 
   /** Detonation eines einzelnen Pixels: gespeicherte chemische Energie (MJ/kg) → Wärme + Impuls.
@@ -177,8 +163,8 @@ export const reactMethods = {
   detonate(this: Sim, i: number, x: number, y: number, energy: number) {
     // Reaktionsprodukte: heißes Gas (CO₂/Wasserdampf)
     // Reaktionsprodukte: glühend heißes Gas (Flamme), nur ein kleiner Teil bleibt als CO₂ zurück
-    this.place(i, rnd() < 0.05 ? ID.CO2 : ID.FIRE, 2200 + rnd() * 400);
-    if (this.type[i] === ID.FIRE) this.life[i] = 80 + ((rnd() * 80) | 0);
+    this.place(i, ID.FIRE, 2200 + rnd() * 400);
+    this.life[i] = 80 + ((rnd() * 80) | 0);
     const c = this.cell(x, y);
     // Gasexpansion: Druckpuls ∝ freigesetzter Energie (1 Einheit ≈ 1 bar)
     this.blast(x, y, energy * CHEM_P);
@@ -204,12 +190,8 @@ export const reactMethods = {
 
   /** Flamme erlischt: je nach Brennstoff bleiben Asche oder Rauch zurück, sonst verschwindet sie */
   burnOut(this: Sim, i: number) {
-    const f = FUEL_BY_ID[this.ctype[i]];
-    const r = rnd();
-    const ash = f?.ash ?? 0, smoke = f ? f.smoke : 0.06;
-    if (r < ash) { this.change(i, 'ASH'); this.temp[i] = Math.min(this.temp[i], 700); }
-    else if (r < ash + smoke) this.change(i, 'SMKE');
-    else this.type[i] = 0;
+    // Powder Toy (FIRE.cpp): bei Lebensende kälter als 625 K (352 °C) wird die Flamme zu Rauch (Lebensdauer 250–269), sonst verschwindet sie
+    if (this.temp[i] < 352) { this.change(i, 'SMKE'); this.life[i] = 250 + ((rnd() * 20) | 0); } else this.type[i] = 0;
   },
 
   /** Verbrennung von Feldgas: verbrannte Menge `mass` (Pixel-Einheiten) mit Sprengwert `ex` → Druckpuls und Lufterwärmung */

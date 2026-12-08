@@ -101,9 +101,9 @@ export const ELEMENTS: ElementDef[] = [
 
   // ── Gase (Dichte bei 20 °C, Luft = 1,204 kg/m³)
   { key: 'STEM', name: 'Steam', desc: '0.6 kg/m³ at 100 °C · rises, condenses', cat: 'gas', state: 'gas', color: [200, 205, 225], temp: 120, sub: 'WATR' },
-  { key: 'SMKE', name: 'Smoke', desc: 'Lighter than air when hot, sinks as it cools', cat: 'gas', state: 'gas', color: [78, 78, 82], temp: 180, rho: [1800, 1500, 1.3], k: [0.2, 0.15, 0.025], life: 200 },
+  { key: 'SMKE', name: 'Smoke', desc: 'Lighter than air when hot, sinks as it cools', cat: 'gas', state: 'gas', color: [78, 78, 82], temp: 180, rho: [1800, 1500, 1.3], k: [0.2, 0.15, 0.025], life: 260 },
   { key: 'FIRE', name: 'Fire', desc: 'Burning gas (422 °C) · dies to smoke, extinguished by water', cat: 'gas', state: 'gas', color: [255, 140, 40], temp: 422, rho: [1800, 1500, 1.2], k: [0.2, 0.15, 0.08], life: 145 },
-  { key: 'GAS', name: 'Methane', desc: '0.67 kg/m³ · lighter than air, flammable', cat: 'gas', state: 'gas', color: [220, 220, 140], temp: 22, rho: [500, 422, 0.668], k: [0.3, 0.19, 0.03], melt: -182, boil: -162, flammable: 1, burnTemp: 540, explosive: 1.2, hvap: 8.19, crit: -82.6 },
+  { key: 'GAS', name: 'Methane', desc: '0.67 kg/m³ · lighter than air, flammable', cat: 'gas', state: 'gas', color: [220, 220, 140], temp: 22, rho: [500, 422, 0.668], k: [0.3, 0.19, 0.03], melt: -182, boil: -162, flammable: 1, burnTemp: 300, explosive: 1.2, hvap: 8.19, crit: -82.6 },
   { key: 'OXYG', name: 'Oxygen', desc: '1.33 kg/m³ · heavier than air, fuels fire', cat: 'gas', state: 'gas', color: [140, 180, 255], temp: 22, rho: [1426, 1141, 1.331], k: [0.2, 0.15, 0.024], melt: -218, boil: -183, forms: { 1: 'LOXY' }, hvap: 6.82, crit: -118.6 },
   { key: 'HYDR', name: 'Hydrogen', desc: '0.084 kg/m³ · lightest gas, burns to steam', cat: 'gas', state: 'gas', color: [235, 240, 255], temp: 22, rho: [86, 71, 0.0838], k: [0.2, 0.1, 0.168], melt: -259, boil: -253, flammable: 1, burnTemp: 500, explosive: 1.5, hvap: 0.904, crit: -240 },
   { key: 'NITG', name: 'Nitrogen', desc: '1.165 kg/m³ · boils at −196 °C, freezes at −210 °C', cat: 'gas', state: 'gas', color: [150, 160, 200], temp: 22, rho: [1030, 808, 1.165], k: [0.2, 0.14, 0.024], melt: -210, boil: -196, forms: { 1: 'LN2' }, hvap: 5.57, crit: -147 },
@@ -112,16 +112,16 @@ export const ELEMENTS: ElementDef[] = [
   // ── Feststoffe
   { key: 'STNE', name: 'Stone', desc: '2700 kg/m³ · λ 2.5 · melts at 1200 °C', cat: 'solid', state: 'solid', color: [130, 130, 135], temp: 22, rho: [2700, 2600, 3], k: [2.5, 0.4, 0.03], melt: 1200, boil: 2500, forms: { 1: 'LAVA' }, breaks: { p: 6, to: 'SAND' } },
   { key: 'METL', name: 'Iron', desc: '7870 kg/m³ · λ 80 · melts at 1538 °C, conducts electricity', cat: 'solid', state: 'solid', color: [150, 158, 170], temp: 22, rho: [7870, 6980, 5], k: [80, 40, 0.03], melt: 1538, boil: 2862, conductor: true, hvap: 340, crit: 8977, absorber: 0.05 },
-  { key: 'WOOD', name: 'Wood', desc: '700 kg/m³ · λ 0.15 · ignites at 300 °C', cat: 'solid', state: 'solid', color: [130, 85, 45], temp: 22, rho: [700, 1100, 2.5], k: [0.15, 0.2, 0.03], melt: 2000, boil: 2500, flammable: 0.06, burnTemp: 300, porous: true },
+  { key: 'WOOD', name: 'Wood', desc: '700 kg/m³ · λ 0.15 · ignites at 600 °C or from a flame', cat: 'solid', state: 'solid', color: [130, 85, 45], temp: 22, rho: [700, 1100, 2.5], k: [0.15, 0.2, 0.03], melt: 2000, boil: 2500, flammable: 0.06, burnTemp: 600, porous: true },
   { key: 'ICE', name: 'Ice', desc: '917 kg/m³ · λ 2.18 · melts at 0 °C', cat: 'solid', state: 'solid', color: [170, 210, 250], temp: -15, sub: 'WATR', breaks: { p: 4, to: 'SNOW' }, moderator: 0.5 },
   { key: 'GLAS', name: 'Glass', desc: '2500 kg/m³ · λ 1.0 · melts at 1500 °C, fragile', cat: 'solid', state: 'solid', color: [180, 220, 220], temp: 22, rho: [2500, 2300, 3], k: [1.0, 1.5, 0.03], melt: 1500, boil: 2230, breaks: { p: 3, to: 'SAND' } },
-  { key: 'COAL', name: 'Coal', desc: '1350 kg/m³ · λ 0.2 · glows for a long time', cat: 'solid', state: 'solid', color: [40, 40, 42], temp: 22, rho: [1350, 1800, 2], k: [0.2, 1.5, 0.03], melt: 3550, boil: 3825, flammable: 0.02, burnTemp: 450, porous: true },
+  { key: 'COAL', name: 'Coal', desc: '1350 kg/m³ · λ 0.2 · glows for a long time', cat: 'solid', state: 'solid', color: [40, 40, 42], temp: 22, rho: [1350, 1800, 2], k: [0.2, 1.5, 0.03], melt: 3550, boil: 3825, porous: true },
   { key: 'PLNT', name: 'Plant', desc: 'Grass and leaves · spreads over moist ground, dies without water or wood nearby, flammable', cat: 'life', state: 'solid', color: [40, 170, 55], temp: 22, rho: [1000, 1000, 0.75], k: [0.4, 0.6, 0.025], melt: 1500, boil: 1800, flammable: 0.15, burnTemp: 300 },
 
   // ── Explosiv
-  { key: 'GUNP', name: 'Gunpowder', desc: '1700 kg/m³ · ignites at 330 °C', cat: 'explosive', state: 'powder', color: [190, 190, 160], temp: 22, rho: [1700, 1600, 2], k: [0.2, 0.2, 0.03], melt: 900, boil: 1500, flammable: 1, burnTemp: 330, explosive: 3 },
+  { key: 'GUNP', name: 'Gunpowder', desc: '1700 kg/m³ · ignites at 400 °C', cat: 'explosive', state: 'powder', color: [190, 190, 160], temp: 22, rho: [1700, 1600, 2], k: [0.2, 0.2, 0.03], melt: 900, boil: 1500, flammable: 1, burnTemp: 400, explosive: 3 },
   { key: 'C4', name: 'C-4', desc: '1600 kg/m³ · ignites only by spark or heat', cat: 'explosive', state: 'solid', color: [210, 160, 220], temp: 22, rho: [1600, 1500, 2], k: [0.25, 0.2, 0.03], melt: 1000, boil: 1500, flammable: 1, burnTemp: 900, explosive: 6.7 },
-  { key: 'NITR', name: 'Nitroglycerin', desc: '1600 kg/m³ · explodes under pressure or at 200 °C', cat: 'explosive', state: 'liquid', color: [40, 210, 80], temp: 22, rho: [1600, 1600, 7.8], k: [0.2, 0.2, 0.02], melt: 13, boil: 256, flammable: 1, burnTemp: 200, explosive: 6.3, breaks: { p: 2, to: 'FIRE' }, viscosity: 2 },
+  { key: 'NITR', name: 'Nitroglycerin', desc: '1600 kg/m³ · explodes under pressure or at 200 °C', cat: 'explosive', state: 'liquid', color: [40, 210, 80], temp: 22, rho: [1600, 1600, 7.8], k: [0.2, 0.2, 0.02], melt: 13, boil: 256, flammable: 1, burnTemp: 400, explosive: 6.3, breaks: { p: 2, to: 'FIRE' }, viscosity: 2 },
   { key: 'THRM', name: 'Thermite', desc: '4000 kg/m³ · reacts to liquid iron (2700 °C)', cat: 'explosive', state: 'powder', color: [180, 110, 90], temp: 22, rho: [4000, 3500, 4], k: [0.5, 1, 0.03], melt: 1550, boil: 2900, flammable: 1, burnTemp: 600 },
 
   // ── Elektronik
@@ -135,7 +135,7 @@ export const ELEMENTS: ElementDef[] = [
   { key: 'MERC', name: 'Mercury', desc: '13534 kg/m³ · λ 8.3 · freezes at −39 °C, boils at 357 °C', cat: 'liquid', state: 'liquid', color: [180, 185, 195], temp: 22, rho: [14190, 13534, 8.2], k: [30, 8.3, 0.009], melt: -39, boil: 357, conductor: true, viscosity: 3, hvap: 59.1, crit: 1477 },
   { key: 'ETHA', name: 'Ethanol', desc: '789 kg/m³ · λ 0.17 · boils at 78 °C, highly flammable', cat: 'liquid', state: 'liquid', color: [215, 235, 245], temp: 22, rho: [1025, 789, 1.9], k: [0.25, 0.17, 0.015], melt: -114, boil: 78, flammable: 0.8, burnTemp: 365, viscosity: 5, hvap: 38.56, crit: 241 },
   { key: 'BENZ', name: 'Gasoline', desc: '740 kg/m³ · boils at ~95 °C, very volatile, highly flammable', cat: 'liquid', state: 'liquid', color: [235, 215, 150], temp: 22, rho: [800, 740, 3.9], k: [0.15, 0.12, 0.015], melt: -60, boil: 95, flammable: 1, burnTemp: 250, viscosity: 6, hvap: 33, crit: 280 },
-  { key: 'WAX', name: 'Wax', desc: '900 kg/m³ · λ 0.25 · melts at 60 °C, flammable', cat: 'solid', state: 'solid', color: [240, 225, 180], temp: 22, rho: [900, 780, 4], k: [0.25, 0.15, 0.02], melt: 60, boil: 370, flammable: 0.3, burnTemp: 240 },
+  { key: 'WAX', name: 'Wax', desc: '900 kg/m³ · λ 0.25 · melts at 60 °C, flammable', cat: 'solid', state: 'solid', color: [240, 225, 180], temp: 22, rho: [900, 780, 4], k: [0.25, 0.15, 0.02], melt: 60, boil: 370, flammable: 0.3, burnTemp: 400 },
 
   // ── Elektronik (neu)
   { key: 'SILI', name: 'Silicon', desc: '2330 kg/m³ · λ 148 · semiconductor, conducts only above 100 °C', cat: 'electronic', state: 'solid', color: [90, 100, 125], temp: 22, rho: [2330, 2570, 2], k: [148, 60, 0.03], melt: 1414, boil: 3265, semiconductor: 100 },

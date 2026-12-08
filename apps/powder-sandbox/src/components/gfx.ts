@@ -206,8 +206,8 @@ uniform usampler2D uType; uniform usampler2D uCtype; uniform sampler2D uTemp; un
 void main(){
   ivec2 p = ivec2(gl_FragCoord.xy); vec2 v = vec2(0.0);
   if (int(texelFetch(uType, p, 0).r) == uFire) {
-    float k = smoothstep(350.0, 1300.0, texelFetch(uTemp, p, 0).r);
-    if (texelFetch(uCtype, p, 0).r == 0u) v.x = 0.2 + 0.8 * k; else v.y = 0.3 + 0.7 * k; // frei (ctype 0) = Flamme, sonst brennender Brennstoff = Glutkörper
+    float k = smoothstep(330.0, 850.0, texelFetch(uTemp, p, 0).r); // Powder-Toy-Flammen: 352 °C (verlöschend) … ~700 °C (frisch), Explosionen darüber
+    if (texelFetch(uCtype, p, 0).r == 0u) v.x = 0.25 + 0.75 * k; else v.y = 0.3 + 0.7 * k; // frei (ctype 0) = Flamme, sonst brennender Brennstoff = Glutkörper
   }
   o = vec4(v, 0.0, 1.0);
 }`;
