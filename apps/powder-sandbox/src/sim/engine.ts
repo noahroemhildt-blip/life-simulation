@@ -127,6 +127,8 @@ const FISSION_P = 4.6 * CHEM_P * FISSION_SCALE; // ≈ 150 bar je Spaltung
 const FISSION_T = 8000;
 /** Verbrennendes Gas: Expansion der heißen Reaktionsprodukte → Druckpuls je verbranntem Pixel = Explosivwert × CHEM_P × GAS_BURN_P (die Gaswolke brennt schnell ab, die Pulse addieren sich zur Druckwelle) */
 export const gasBurn = { p: 0.12 };
+/** on = Explosionen (blast) erzeugen einen Druckpuls; Vorgabe aus */
+export const blastCfg = { on: false };
 // Stoffdaten vorberechnen: Dichte & Wärmeleitwert je (Stoff, Zustand)
 const RHO = new Float32Array(E.length * 3);
 const KF = new Float32Array(E.length * 3);
@@ -546,7 +548,9 @@ export class Sim {
 
   /** Schockwelle: Energie wird schlagartig in Druck UND nach außen gerichtete Luftgeschwindigkeit umgesetzt.
    *  Die Welle verteilt sich danach auf immer größeres Volumen → Druck fällt schnell ab. */
+  /** Explosionsdruck: aus (Vorgabe) = Explosionen erzeugen keinen Druckpuls; Hitze, Flammen und Schleuderimpuls bleiben */
   blast(x: number, y: number, p: number) {
+    if (!blastCfg.on) return;
     const cx = (x / CELL) | 0, cy = (y / CELL) | 0;
     const R = p > 60 ? 2 : 1;
     for (let dy = -R; dy <= R; dy++) for (let dx = -R; dx <= R; dx++) {

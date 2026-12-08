@@ -1,6 +1,6 @@
 // Druckstrahl: ein Druckstoß aus einem Rohr breitet sich vor allem nach vorne aus (nicht rund); Kurven im Rohr werden weiter durchlaufen
 let seed = 4242; Math.random = () => { seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0; return seed / 4294967296; };
-const dir = process.argv[2]; const { Sim, airCfg } = require(dir + '/engine.js'); const { ID } = require(dir + '/elements.js');
+const dir = process.argv[2]; const { Sim, airCfg } = require(dir + '/engine.js'); const { ID } = require(dir + '/elements.js'); require(dir + '/engine.js').blastCfg.on = true; // Test des Druckpulses selbst
 const ok = (n, c) => console.log((c ? 'OK  ' : 'FEHLER ') + n);
 const CELL = 8;
 function tube() {
