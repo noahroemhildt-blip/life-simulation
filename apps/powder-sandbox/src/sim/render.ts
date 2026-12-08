@@ -4,11 +4,11 @@ import { ALWAYSMOD, CLNE, CONDT, DSTG, FASTCOL, FRZN, GLOW, GLOW_DECAY, GLOW_GAI
 import { ELEMENTS as E, ID } from './elements';
 
 /** Feuerfarbe nach Alter wie im Powder Toy: frische Flamme gelb-weiß → orange → kräftiges Rot (nie dunkel) */
-const FIRE_STOPS: [number, number, number, number][] = [[0, 200, 40, 0], [0.2, 235, 70, 0], [0.45, 255, 110, 10], [0.7, 255, 170, 40], [1, 255, 235, 170]];
+const FIRE_STOPS: [number, number, number, number][] = [[0, 200, 40, 0], [0.1, 235, 70, 0], [0.25, 255, 120, 10], [0.45, 255, 175, 40], [0.7, 255, 215, 100], [1, 255, 245, 175]];
 const FIRE_LUT = (() => { const o = new Uint8Array(256 * 3); for (let k = 0; k < 256; k++) { const f = k / 255; let a = FIRE_STOPS[0], b = FIRE_STOPS[FIRE_STOPS.length - 1]; for (let n = 1; n < FIRE_STOPS.length; n++) if (f <= FIRE_STOPS[n][0]) { a = FIRE_STOPS[n - 1]; b = FIRE_STOPS[n]; break; } const u = (f - a[0]) / (b[0] - a[0] || 1); for (let c = 0; c < 3; c++) o[k * 3 + c] = a[c + 1] + (b[c + 1] - a[c + 1]) * u; } return o; })();
 const FIRE_MAX_LIFE = (E[ID.FIRE].life ?? 70) * 1.4;
-/** Feuerfarbe nach Hitze: ~400 °C kräftiges Rot … ~1600 °C gelb-weiß */
-export function fireCol(temp: number) { const k = Math.max(0, Math.min(255, (((temp - 400) / 1200) * 255) | 0)) * 3; return [FIRE_LUT[k], FIRE_LUT[k + 1], FIRE_LUT[k + 2]] as const; }
+/** Feuerfarbe nach Hitze: ~400 °C kräftiges Rot … ~2200 °C (Explosion) hellgelb */
+export function fireCol(temp: number) { const k = Math.max(0, Math.min(255, (((temp - 400) / 1800) * 255) | 0)) * 3; return [FIRE_LUT[k], FIRE_LUT[k + 1], FIRE_LUT[k + 2]] as const; }
 
 export const renderMethods = {
   color(this: Sim, i: number, t: number): [number, number, number] {
@@ -60,7 +60,7 @@ export const renderMethods = {
       if (t === ID.FIRE) {
         const fc = fireCol(this.temp[i]), o = gc * 3, f = Math.min(1, (this.temp[i] - 300) / 1200 + 0.15) * 0.3 * GLOW_GAIN;
         glowTmp[o] += fc[0] * f; glowTmp[o + 1] += fc[1] * f; glowTmp[o + 2] += fc[2] * f; glowAny = true;
-        gasTmp[o4] += fc[0] * 2; gasTmp[o4 + 1] += fc[1] * 2; gasTmp[o4 + 2] += fc[2] * 2; gasTmp[o4 + 3] += 2; continue;
+        gasTmp[o4] += fc[0] * 5; gasTmp[o4 + 1] += fc[1] * 5; gasTmp[o4 + 2] += fc[2] * 5; gasTmp[o4 + 3] += 5; continue; // dichte Flammen (Feuerball) decken voll
       }
       const c = this.color(i, t);
       gasTmp[o4] += c[0]; gasTmp[o4 + 1] += c[1]; gasTmp[o4 + 2] += c[2]; gasTmp[o4 + 3] += 1;

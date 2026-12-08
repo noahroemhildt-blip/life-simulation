@@ -169,13 +169,19 @@ export const reactMethods = {
     // Gasexpansion: Druckpuls ∝ freigesetzter Energie (1 Einheit ≈ 1 bar)
     this.blast(x, y, energy * CHEM_P);
     this.hv[c] += energy * 4;
-    // Feuerball: freie Nachbarzellen füllen sich mit heißem Reaktionsgas, das nach außen strömt
-    for (let k = 0; k < 6; k++) {
-      const j = this.randNeighbor(x, y);
-      if (j < 0 || (this.type[j] && STATE[this.type[j]] !== S_GAS)) continue;
+    // Feuerball (wie im Powder Toy ein dichter Ball aus Flammen): alle freien Zellen im Umkreis R ∝ √Energie füllen sich mit heißem Reaktionsgas (Flammen,
+    // hellgelb bei ~2200 °C), das nach außen strömt. Der Druckpuls ist aus (blastCfg), also trägt allein diese Dichte die Explosion
+    const R = Math.min(5, 1.5 + Math.sqrt(energy) * 0.9);
+    const Ri = Math.ceil(R);
+    for (let dy = -Ri; dy <= Ri; dy++) for (let dx = -Ri; dx <= Ri; dx++) {
+      const d = Math.hypot(dx, dy);
+      if (!d || d > R || rnd() > 0.85) continue;
+      const nx = x + dx, ny = y + dy;
+      if (nx < 0 || ny < 0 || nx >= this.w || ny >= this.h) continue;
+      const j = ny * this.w + nx, tj = this.type[j];
+      if (tj && STATE[tj] !== S_GAS) continue;
       this.place(j, ID.FIRE, Math.min(2500, 2000 + energy * 60 + rnd() * 200)); this.life[j] = 70 + ((rnd() * 90) | 0);
-      const jx = j % this.w - x, jy = ((j / this.w) | 0) - y;
-      this.pvx[j] = jx * energy * 0.5; this.pvy[j] = jy * energy * 0.5;
+      this.pvx[j] = (dx / d) * energy * 0.5; this.pvy[j] = (dy / d) * energy * 0.5;
     }
     for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) {
       if (!dx && !dy) continue;
