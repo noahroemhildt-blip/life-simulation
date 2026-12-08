@@ -45,7 +45,7 @@ export const renderMethods = {
       return sum;
     };
     if (this.glowLive) blur3(glow, glowTmp, GLOW_DECAY); else if (this.glowDirty) { glowTmp.fill(0); this.glowDirty = false; }
-    gasTmp.fill(0); this.fireN = 0;
+    gasTmp.fill(0);
     let glowAny = this.en > 0, gasAny = false;
     for (let y = 0, i = 0; y < h; y++) for (let x = 0; x < w; x++, i++) {
       const t = type[i];
@@ -56,14 +56,11 @@ export const renderMethods = {
       if (kind === 2) { const o = gc * 3, f = (life[i] > 0 ? 1 : 0.18) * GLOW_GAIN; glowTmp[o] += 60 * f; glowTmp[o + 1] += 12 * f; glowTmp[o + 2] += 8 * f; glowAny = true; continue; }
       if (kind === 3) { if (this.temp[i] > 900) { const o = gc * 3, bb = blackbody(this.temp[i]), f = Math.min(1, (this.temp[i] - 900) / 1200) * 0.05 * GLOW_GAIN; glowTmp[o] += bb[0] * f; glowTmp[o + 1] += bb[1] * f; glowTmp[o + 2] += bb[2] * f; glowAny = true; } continue; }
       // Gas: Schwaden; Flammen zusätzlich Glühen
-      const o4 = gc * 4;
-      if (t === ID.FIRE) this.fireN++;
-      if (t !== ID.FIRE || !this.gpuFlames) gasAny = true;
+      const o4 = gc * 4; gasAny = true;
       if (t === ID.FIRE) {
         const fc = fireCol(this.temp[i]), o = gc * 3, f = Math.min(1, (this.temp[i] - 300) / 1200 + 0.15) * 0.3 * GLOW_GAIN;
         glowTmp[o] += fc[0] * f; glowTmp[o + 1] += fc[1] * f; glowTmp[o + 2] += fc[2] * f; glowAny = true;
-        if (!this.gpuFlames) { gasTmp[o4] += fc[0] * 2; gasTmp[o4 + 1] += fc[1] * 2; gasTmp[o4 + 2] += fc[2] * 2; gasTmp[o4 + 3] += 2; } // mit GPU-Flammen zeichnet der Flammen-Durchgang die Flamme, kein Gasschleier
-        continue;
+        gasTmp[o4] += fc[0] * 2; gasTmp[o4 + 1] += fc[1] * 2; gasTmp[o4 + 2] += fc[2] * 2; gasTmp[o4 + 3] += 2; continue;
       }
       const c = this.color(i, t);
       gasTmp[o4] += c[0]; gasTmp[o4 + 1] += c[1]; gasTmp[o4 + 2] += c[2]; gasTmp[o4 + 3] += 1;
