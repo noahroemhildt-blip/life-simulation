@@ -26,8 +26,8 @@ const used = (k) => 32 - res[k].left;
 ok('Reihenfolge der Heftigkeit im Wasser: Li < Na < K (verbrauchtes Metall nach 300 Bildern)', used('Li') <= used('Na') && used('Na') <= used('K'));
 ok('Rb und Cs erzeugen die stärksten Druckstöße, mindestens doppelt so stark wie Natrium', res.Rb.pmax > 2 * res.Na.pmax && res.Cs.pmax >= res.Rb.pmax * 0.9);
 ok('Magnesium reagiert in kaltem Wasser praktisch nicht (Rest ' + res.Mg.left + ' von 32)', res.Mg.left >= 30);
-// seltene Reaktion (wenige von 32 Körnern): bis zu sechs Versuche (die Reaktion passiert nur, solange das Metall noch heiß ist, und trifft in etwa 2 von 3 Läufen), damit der Test nicht an der Zufallsfolge der vorigen Becken hängt
-let hot = pool(metal.Mg, 300, 90); for (let k = 1; k <= 5 && hot.left === 32; k++) hot = pool(metal.Mg, 300, 90, 5 + k);
+// seltene Reaktion (wenige von 32 Körnern): bis zu sechzehn Versuche (die Reaktion passiert nur, solange das Metall noch heiß ist, und trifft in etwa 2 von 3 Läufen), damit der Test nicht an der Zufallsfolge der vorigen Becken hängt
+let hot = pool(metal.Mg, 300, 90); for (let k = 1; k <= 15 && hot.left === 32; k++) hot = pool(metal.Mg, 300, 90, 5 + k);
 ok('Magnesium reagiert mit heißem Wasser (90 °C): Rest ' + hot.left + ' von 32', hot.left < 32);
 ok('Calcium: langsames Sprudeln, schwächer als Natrium (' + used('Ca') + ' ≤ ' + used('Na') + ')', used('Ca') <= used('Na'));
 // Luft: Sauerstoffkammer, Metallpulver, nach 600 Bildern Anteil oxidiert

@@ -2024,80 +2024,35 @@ export class Sim {
       // Lava/Schmelze: Viskosität fällt stark mit der Temperatur (zäh beim Erkalten, flüssiger wenn heiß)
       const visc = t === ID.LAVA || t === MELT ? Math.max(0.08, Math.min(2.5, (this.temp[i] - 1150) / 400)) : E[t].viscosity ?? 4;
       if (rnd() > 0.12 + visc * 0.22) return;
-      if (this.tryMove(i, x, y, 0, 1) >= 0) return; // Fallgeschwindigkeit wie im Original: eine Zelle je Bild
-      const d0 = rnd() < 0.5 ? -1 : 1;
-      if (this.tryMove(i, x, y, d0, 1) >= 0) return;
-      if (this.tryMove(i, x, y, -d0, 1) >= 0) return;
-      // Seitlich fließen (Pegelausgleich): jedes Pixel an der Oberfläche seiner Spalte gibt an die nächste deutlich tiefere Nachbarspalte ab
-      // (Pegeldifferenz ≥ 2) – so gleicht sich Wasser zügig zu einer flachen Fläche aus, Honig/Teer wegen der Viskosität langsam
+      // Flüssigkeit nach den Powder-Toy-Regeln (Simulation.cpp, Falldown 2): erst die Geschwindigkeitsbewegung (moveVel), dann hier – blockiert –:
+      // 1) schräg ausweichen (Richtung der Bewegung ± quer, zufällige Seite), 2) waagerecht bis zu rt Pixel weit suchen, wo die Zeile (unten oder gleiche Höhe)
+      // frei ist, solange man über Flüssigkeit derselben Art läuft; dort einsetzen und ein Pixel absinken. rt = 30, in ruhiger reiner Flüssigkeit 10
+      if (this.tryMove(i, x, y, 0, 1) >= 0) return;
+      const r = rnd() < 0.5 ? -1 : 1;
+      if (this.tryMove(i, x, y, r, 1) >= 0) return;
+      if (this.tryMove(i, x, y, -r, 1) >= 0) return;
       const w = this.w, h = this.h, type = this.type;
-      const reach = Math.max(1, Math.min(40, Math.round(100 / Math.max(visc, 0.5))));
-      const empty = (cx: number, cy: number) => { if (cx < 0 || cy < 0 || cx >= w || cy >= h) return false; const j = cy * w + cx, tj = type[j]; return (!tj || STATE[tj] === S_GAS) && !(this.ew[j] && !this.ewOpen[j]); };
-      // 1) Kantenpixel (freie Seite): läuft in der Zeile zur Seite, bis darunter Platz zum Fallen ist (z. B. Wasserfront einer Säule), bis zu 'moves' Zellen je Bild
-      {
-        const moves = Math.max(1, Math.min(24, Math.round(96 / Math.max(visc, 0.5)))), rch = Math.min(80, moves * 4);
-        let bd = 0, bk = 0;
-        for (const sd of [-1, 1]) {
-          if (!empty(x + sd, y)) continue;
-          for (let k = 1; k <= rch; k++) {
-            const cx = x + sd * k;
-            if (!empty(cx, y)) break;
-            if (empty(cx, y + 1)) { if (!bd || k < bk || (k === bk && rnd() < 0.5)) { bd = sd; bk = k; } break; }
+      const alone = x > 0 && x < w - 1 && y > 0 && y < h - 1 && type[i - 1] === t && type[i + 1] === t && type[i - w] === t && type[i + w] === t;
+      const rt = alone ? 10 : 30;
+      const free = (cx: number, cy: number) => cx >= 0 && cy >= 0 && cx < w && cy < h && type[cy * w + cx] !== t;
+      const fy = y + 1 < h ? y + 1 : y;
+      for (let sd = 0; sd < 2; sd++) {
+        const dir = sd ? -r : r;
+        for (let k = 1; k <= rt; k++) {
+          const cx = x + dir * k;
+          if (cx < 0 || cx >= w) break;
+          let target = -1, ty = fy;
+          if (free(cx, fy) && this.canMove(i, fy * w + cx, 0)) target = fy * w + cx;
+          else if (fy !== y && free(cx, y) && this.canMove(i, y * w + cx, 0)) { target = y * w + cx; ty = y; }
+          if (target >= 0) {
+            this.swap(i, target);
+            const below = (ty + 1) * w + cx;
+            if (ty + 1 < h && type[below] !== t && this.canMove(target, below, 0)) this.swap(target, below);
+            return;
           }
-        }
-        if (bd) {
-          let cur = i, cx = x, cy = y;
-          for (let m = 0; m < Math.min(bk, moves); m++) {
-            const j = cy * w + cx + bd;
-            if (!this.canMove(cur, j, 0)) break;
-            this.swap(cur, j); cur = j; cx += bd;
-          }
-          if (cx !== x) return;
-        } else {
-          // kein Gefälle in der Zeile: Druck der Wassersäule schiebt Randpixel nach außen, solange die eigene Spalte ≥ 2 höher steht als die Zielspalte
-          let ty = y; while (ty > 0 && ty > y - 64 && !empty(x, ty - 1) && type[(ty - 1) * w + x] === t) ty--;
-          const sd0 = rnd() < 0.5 ? -1 : 1;
-          for (let q = 0; q < 2; q++) {
-            const sd = q ? -sd0 : sd0;
-            if (!empty(x + sd, y)) continue;
-            let cur = i, cx = x, moved = 0;
-            for (let m = 0; m < Math.min(moves, 12); m++) {
-              const nx = cx + sd; if (!empty(nx, y)) break;
-              let cy = y; while (cy + 1 < h && empty(nx, cy + 1) && cy - y < 64) cy++;
-              if (cy !== y || (cy + 1) - ty < 2) break; // fällt (schon oben behandelt) oder kein Höhenunterschied
-              const j = y * w + nx;
-              if (!this.canMove(cur, j, 0)) break;
-              this.swap(cur, j); cur = j; cx = nx; moved++;
-            }
-            if (moved) return;
-          }
+          if (type[y * w + cx] !== t) break; // Wand oder anderer Stoff in der Zeile: Suche endet
         }
       }
-      // 2) oberstes Pixel seiner Spalte gibt an eine deutlich tiefere Nachbarspalte ab
-      if (empty(x, y - 1)) { // oberstes Pixel seiner Spalte; bei großem Gefälle geben bis zu 3 Pixel der Spalte je Bild ab (Fluss ∝ Pegeldifferenz)
-        const d0b = rnd() < 0.5 ? -1 : 1;
-        let from = i, fy = y, gave = 0;
-        for (let rep = 0; rep < 6; rep++) {
-          let done = false;
-          for (let q = 0; q < 2 && !done; q++) {
-            const sd = q ? -d0b : d0b;
-            let bk = 0, bdrop = 0, btj = -1;
-            for (let k = 1; k <= reach; k++) {
-              const cx = x + sd * k;
-              if (!empty(cx, fy)) { if (!empty(cx, fy - 1)) break; continue; } // höhere Nachbarspalte sperrt; gleich hohe lässt den Druck hindurch (Plateau)
-              let cy = fy; while (cy + 1 < h && empty(cx, cy + 1) && cy - fy < 64) cy++; // Ruheposition in der Nachbarspalte
-              if (cy - fy > bdrop) { bdrop = cy - fy; bk = k; btj = cy * w + cx; } // tiefste erreichbare Stelle (größter Pegelunterschied) → Wasser strömt weit
-            }
-            if (btj >= 0 && this.canMove(from, btj, 0)) { this.swap(from, btj); done = true; gave++; }
-          }
-          if (!done) break;
-          const nxt = (fy + 1) * w + x; // nächstes Pixel der Spalte rückt an die Oberfläche
-          if (fy + 1 >= h || type[nxt] !== t || this.moved[nxt] === this.frame) break;
-          from = nxt; fy++;
-        }
-        if (gave) return;
-      }
-      // ebene Fläche: Ruhe (kein Zufallsweg mehr – das war das ständige Rieseln); Restwelligkeit von ±1 Zelle bleibt stehen
     } else if (st === S_GAS) {
       // Auftrieb aus echtem Dichteunterschied zur Umgebungsluft + Brownsche Diffusion
       const air = this.airDens(i);

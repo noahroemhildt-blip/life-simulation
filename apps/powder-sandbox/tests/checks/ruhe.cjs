@@ -24,6 +24,9 @@ for (const key of ['WATR', 'SAND']) {
   for (let y = H - 4; y < H - 1; y++) for (let x = 20; x < 60; x++) q.place(y * W + x, ID.WATR, 22);
   for (let k = 0; k < 400; k++) q.step();
   const hs = () => { const a = []; for (let x = 1; x < W - 1; x++) { let t = 0; for (let y = 1; y < H - 1; y++) if (q.type[y * W + x] === ID.WATR) { t = H - 1 - y; break; } a.push(t); } return a.join(','); };
-  const a = hs(); for (let k = 0; k < 100; k++) q.step();
-  ok('Pfütze: Oberfläche steht still (kein Rieseln)', a === hs());
+  const a = hs().split(',').map(Number); for (let k = 0; k < 100; k++) q.step(); const b = hs().split(',').map(Number);
+// Powder-Toy-Flüssigkeit: die Oberfläche darf um eine Zelle wellen (einzelne Pixel laufen seitlich), aber die Pfütze bleibt flach und läuft nicht aus
+const maxd = Math.max(...a.map((v, k) => Math.abs(v - b[k]))), cnt = () => { let n = 0; for (let k = 0; k < q.type.length; k++) if (q.type[k] === ID.WATR) n++; return n; };
+console.log('Pfütze: größte Höhenänderung', maxd, 'Wasserpixel', cnt());
+ok('Pfütze: Oberfläche bleibt flach (Wellen ≤ 1 Zelle) und verliert kein Wasser', maxd <= 1 && cnt() === 120);
 }
