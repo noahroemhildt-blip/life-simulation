@@ -33,26 +33,8 @@ const TPT_FLAM: Record<string, number> = { WOOD: 20, PLNT: 20, DUST: 10, OIL: 20
 export const FLAM: number[] = E.map((e) => e.key in TPT_FLAM ? TPT_FLAM[e.key] : e.key === 'COAL' || !e.flammable ? 0 : e.flammable >= 0.8 ? Math.round(e.flammable * 600) : Math.round(10 + e.flammable * 40));
 /** Temperatur frisch entzündeter Flammen: R_TEMP + 400 K = 422 °C, dazu F/2 */
 export const FIRE_T0 = 422;
-/** Luft über dieser Temperatur (°C) glüht als Feuer: freie Pixel der Zelle füllen sich mit Flammen dieser Temperatur. Explosionen heizen die Luft weit darüber (Start 2200 °C+) – so breitet sich der Feuerball mit der heißen Luft vollständig aus */
-export const FIRE_AIR_T = 1500;
 
 export const fireMethods = {
-  /** Heiße Luft wird zu Feuer (siehe FIRE_AIR_T): je Zelle über der Schwelle füllen sich freie Pixel mit Flammen in der Lufttemperatur */
-  fireFromAir(this: Sim) {
-    const { cw, ch, hv, w, h, type } = this;
-    for (let cy = 0; cy < ch; cy++) for (let cx = 0; cx < cw; cx++) {
-      const c = cy * cw + cx, T = hv[c];
-      if (T < FIRE_AIR_T) continue;
-      const x1 = Math.min(w, (cx + 1) * CELL), y1 = Math.min(h, (cy + 1) * CELL);
-      for (let y = cy * CELL; y < y1; y++) for (let x = cx * CELL; x < x1; x++) {
-        const i = y * w + x;
-        if (type[i] || rnd() > 0.3) continue;
-        this.place(i, ID.FIRE, T); this.life[i] = 30 + ((rnd() * 50) | 0);
-      }
-      this.hv[c] = T - 150; // die Flammen zehren an der Hitze (Feuerball erlischt nach wenigen Schritten), sonst brennt die Luft ewig
-    }
-  },
-
   /** Eine Flamme je Schritt (FIRE.cpp, WATR.cpp, CO2.cpp, O2.cpp, H2.cpp). true = Flamme ist weg */
   fireStep(this: Sim, i: number, x: number, y: number): boolean {
     const { type, temp, w, h } = this;

@@ -288,7 +288,6 @@ export class Sim {
   declare fireStep: typeof fireMethods.fireStep;
   declare coalStep: typeof fireMethods.coalStep;
   declare fireMove: typeof fireMethods.fireMove;
-  declare fireFromAir: typeof fireMethods.fireFromAir;
   declare burnBlast: typeof reactMethods.burnBlast;
   declare electrolyse: typeof reactMethods.electrolyse;
   declare pipeStep: typeof pipeMethods.pipeStep;
@@ -951,7 +950,6 @@ export class Sim {
     this.solidCnt.fill(0);
     this.netStep();
     for (let k = 0; k < airCfg.substeps; k++) this.updateAir();
-    this.fireFromAir();
     this.gf.step(this);
     this.growStripes();
     this.statics();

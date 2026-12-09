@@ -1,6 +1,6 @@
 /** Reaktionen: Stoffpaare, Alkalimetalle in Wasser, Valenzmodell mit Pixeln und Feldgasen, Zünden, Explosionen, Elektrolyse. Methoden der Simulation (Sim), in engine.ts dem Prototyp zugewiesen. */
 import type { Sim } from './engine';
-import { ARX, CELL, CHEM_P, CLNE, FIELD_REACTIVE, FUEL_BY_ID, IRNP, MELT, NEUT, PIPE, PWDR, STATE, SYM_OF, S_GAS, S_SOLID, V_BAT, WRX, gasBurn, rnd, vreact } from './engine';
+import { ARX, CHEM_P, CLNE, FIELD_REACTIVE, FUEL_BY_ID, IRNP, MELT, NEUT, PIPE, PWDR, STATE, SYM_OF, S_GAS, S_SOLID, V_BAT, WRX, gasBurn, rnd, vreact } from './engine';
 import { ID, ELEMENTS as E } from './elements';
 import type { WaterRx } from './reactivity';
 import { GAS_OF } from './gasfield';
@@ -169,27 +169,6 @@ export const reactMethods = {
     // Gasexpansion: Druckpuls ∝ freigesetzter Energie (1 Einheit ≈ 1 bar)
     this.blast(x, y, energy * CHEM_P);
     this.hv[c] += energy * 4;
-    // Feuerball (wie im Powder Toy ein dichter Ball aus Flammen): alle freien Zellen im Umkreis R ∝ √Energie füllen sich mit heißem Reaktionsgas (Flammen,
-    // hellgelb bei ~2200 °C), das nach außen strömt. Der Druckpuls ist aus (blastCfg), also trägt allein diese Dichte die Explosion
-    const R = Math.min(5, 1.5 + Math.sqrt(energy) * 0.9);
-    // Start-Hitze der Explosion: die Luft im Umkreis wird auf Explosionstemperatur gebracht (Feuer entsteht ab FIRE_AIR_T und breitet sich mit der Luft aus)
-    const Tx = Math.min(3000, 2200 + energy * 60), cR = Math.ceil(R / CELL) + 1, ccx = (x / CELL) | 0, ccy = (y / CELL) | 0;
-    for (let dy = -cR; dy <= cR; dy++) for (let dx = -cR; dx <= cR; dx++) {
-      const cx = ccx + dx, cy = ccy + dy;
-      if (cx < 0 || cy < 0 || cx >= this.cw || cy >= this.ch) continue;
-      const c = cy * this.cw + cx; this.hv[c] = Math.max(this.hv[c], Tx);
-    }
-    const Ri = Math.ceil(R);
-    for (let dy = -Ri; dy <= Ri; dy++) for (let dx = -Ri; dx <= Ri; dx++) {
-      const d = Math.hypot(dx, dy);
-      if (!d || d > R || rnd() > 0.85) continue;
-      const nx = x + dx, ny = y + dy;
-      if (nx < 0 || ny < 0 || nx >= this.w || ny >= this.h) continue;
-      const j = ny * this.w + nx, tj = this.type[j];
-      if (tj && STATE[tj] !== S_GAS) continue;
-      this.place(j, ID.FIRE, Math.min(2500, 2000 + energy * 60 + rnd() * 200)); this.life[j] = 70 + ((rnd() * 90) | 0);
-      this.pvx[j] = (dx / d) * energy * 0.5; this.pvy[j] = (dy / d) * energy * 0.5;
-    }
     for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) {
       if (!dx && !dy) continue;
       const nx = x + dx, ny = y + dy;
