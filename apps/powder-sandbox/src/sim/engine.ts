@@ -241,7 +241,6 @@ export const STRIPE = [[190, 70, 70], [70, 170, 90], [80, 110, 210]];
 const STR_T = new Float32Array(E.length);
 E.forEach((e, k) => { STR_T[k] = e.breaks ? e.breaks.p * (e.explosive ? 1 : 2.5) : 12 + RHO[k * 3] / 500; }); // Schaden je Schritt bei r − 0,6 = 1
 const P_ATM = 1; // 1 Druckeinheit ≈ 1 atm Überdruck
-const EXPAND = 0.003; // Druckanstieg je Volumenfaktor eines verdampfenden Pixels
 const TB = new Float32Array(E.length).fill(373), HVAP = new Float32Array(E.length).fill(40);
 const TCRIT = new Float32Array(E.length).fill(647), VF = new Float32Array(E.length).fill(1), EXTRA = new Uint8Array(E.length);
 E.forEach((e, i) => {
@@ -1175,8 +1174,7 @@ export class Sim {
     if (n >= 0 && this.type[n] && this.type[n] !== ID.WALL && STATE[this.type[n]] !== S_GAS) this.temp[n] -= lat * 0.5;
     const Tg = Math.max(tb + 1, T - lat * 0.5);
     const target = this.finishPhase(i, sid, 2, Tg);
-    // Volumenzunahme → Druckanstieg (in geschlossenen Räumen bis zur Dampfexplosion)
-    this.pres[c] = Math.min(MAX_P, this.pres[c] + vf * EXPAND);
+    // Verdampfen erzeugt keinen Druck (das Verdrängen übernehmen die zusätzlichen Dampfteilchen bzw. das Gasfeld)
     if (target < 0) return true;
     // Gasfeld: das Flüssigkeitspixel wird zu viel Gasvolumen in der Zelle (Verdrängung über Druck und Ausdehnung des Felds)
     if (fg >= 0 && GAS_OF[this.type[i]] === fg) { this.type[i] = 0; this.gf.add(x, y, fg, volGas(sid), Tg); return true; }

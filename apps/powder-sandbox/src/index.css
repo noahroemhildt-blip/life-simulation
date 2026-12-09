@@ -5,6 +5,8 @@
 @tailwind utilities;
 
 @layer base {
+  html, body { overscroll-behavior: none; touch-action: manipulation; -webkit-tap-highlight-color: transparent; }
+
   :root {
     /* THEME SYSTEM VARIABLES - DO NOT REMOVE */
     --background: 220 14% 6%;

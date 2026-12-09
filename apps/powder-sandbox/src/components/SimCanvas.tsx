@@ -1,3 +1,4 @@
+import { soundSample, soundStart } from './sound';
 import { Rule } from '../sim/logic';
 import { useEffect, useRef, useState } from 'react';
 import { Sim, View } from '../sim/engine';
@@ -131,14 +132,14 @@ export default function SimCanvas({ controls, onStatus, onSize, onNotice, onFxAu
       stage.style.transform = zoom.z === 1 ? '' : `translate(${zoom.tx}px, ${zoom.ty}px) scale(${zoom.z})`;
     };
     /** Zoomt um Faktor f, sodass der Punkt unter dem Mauszeiger (clientX/Y) stehen bleibt */
-    const zoomAt = (clientX: number, clientY: number, f: number) => {
+    const zoomAt = (clientX: number, clientY: number, f: number, quiet = false) => {
       const r = canvas.getBoundingClientRect();
       const nz = Math.max(1, Math.min(ZOOM_MAX, zoom.z * f));
       if (nz === zoom.z) return;
       const ux = (clientX - r.left) / zoom.z, uy = (clientY - r.top) / zoom.z, bl = r.left - zoom.tx, bt = r.top - zoom.ty;
       zoom.z = nz; zoom.tx = clientX - bl - nz * ux; zoom.ty = clientY - bt - nz * uy;
       applyZoom();
-      onNotice(`Zoom ×${nz % 1 ? nz.toFixed(1) : nz}`);
+      if (!quiet) onNotice(`Zoom ×${nz % 1 ? nz.toFixed(1) : nz}`);
     };
     const resetZoom = () => { zoom.z = 1; zoom.tx = 0; zoom.ty = 0; applyZoom(); };
 
@@ -200,7 +201,19 @@ export default function SimCanvas({ controls, onStatus, onSize, onNotice, onFxAu
     };
     const shapeKey = () => (pointer.button === 2 ? 'ERAS' : controls.current.selected);
     let panLast = { x: 0, y: 0 };
+    // Touch: zwei Finger = Zoomen (Pinch) und Verschieben, unabhängig vom Werkzeug; ein Finger malt wie die Maus
+    const fingers = new Map<number, { x: number; y: number }>();
+    let pinch: { d: number; cx: number; cy: number } | null = null;
+    const pinchNow = () => {
+      const [a, b] = [...fingers.values()];
+      return { d: Math.max(1, Math.hypot(a.x - b.x, a.y - b.y)), cx: (a.x + b.x) / 2, cy: (a.y + b.y) / 2 };
+    };
     const onDown = (e: PointerEvent) => {
+      soundStart();
+      if (e.pointerType === 'touch') {
+        fingers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+        if (fingers.size >= 2) { pointer.down = false; pointer.x = -1; pinch = fingers.size === 2 ? pinchNow() : pinch; return; } // Strich/Form wird verworfen
+      }
       canvas.setPointerCapture(e.pointerId);
       [pointer.x, pointer.y] = toGrid(e);
       pointer.lx = pointer.x; pointer.ly = pointer.y; pointer.sx = pointer.x; pointer.sy = pointer.y;
@@ -209,6 +222,18 @@ export default function SimCanvas({ controls, onStatus, onSize, onNotice, onFxAu
       sim.resetPipe();
     };
     const onMove = (e: PointerEvent) => {
+      if (e.pointerType === 'touch' && fingers.has(e.pointerId)) {
+        fingers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+        if (fingers.size >= 2) {
+          if (fingers.size === 2 && pinch) {
+            const n = pinchNow();
+            zoomAt(n.cx, n.cy, n.d / pinch.d, true);
+            if (zoom.z > 1) { zoom.tx += n.cx - pinch.cx; zoom.ty += n.cy - pinch.cy; applyZoom(); }
+            pinch = n;
+          }
+          return;
+        }
+      }
       [pointer.x, pointer.y] = toGrid(e);
       pointer.shift = e.shiftKey;
       if (pointer.down && controls.current.tool === 'zoom') {
@@ -220,7 +245,11 @@ export default function SimCanvas({ controls, onStatus, onSize, onNotice, onFxAu
         }
       }
     };
+    const onCancel = (e: PointerEvent) => { // System bricht die Berührung ab (z. B. Wischgeste): nichts stempeln
+      fingers.delete(e.pointerId); pinch = null; pointer.down = false; pointer.x = -1;
+    };
     const onUp = (e: PointerEvent) => {
+      if (e.pointerType === 'touch') { fingers.delete(e.pointerId); if (fingers.size < 2) pinch = null; }
       if (!pointer.down) return;
       pointer.down = false;
       const tool = controls.current.tool;
@@ -238,6 +267,7 @@ export default function SimCanvas({ controls, onStatus, onSize, onNotice, onFxAu
     canvas.addEventListener('pointerdown', onDown);
     canvas.addEventListener('pointermove', onMove);
     canvas.addEventListener('pointerup', onUp);
+    canvas.addEventListener('pointercancel', onCancel);
     canvas.addEventListener('pointerleave', onLeave);
     canvas.addEventListener('wheel', onWheel, { passive: false });
     canvas.addEventListener('contextmenu', noMenu);
@@ -322,6 +352,7 @@ export default function SimCanvas({ controls, onStatus, onSize, onNotice, onFxAu
       } else if (ctx2d) ctx2d.putImageData(img, 0, 0);
       drawOverlay();
       frames++;
+      if (frames % 4 === 0) soundSample(sim, pointer.down ? (pointer.button === 2 ? 'ERAS' : controls.current.selected) : null);
       const now = performance.now();
       if (now - last > 400) {
         fps = Math.round((frames * 1000) / (now - last)); guardTick(fps); frames = 0; last = now;
@@ -346,6 +377,7 @@ export default function SimCanvas({ controls, onStatus, onSize, onNotice, onFxAu
       canvas.removeEventListener('pointerdown', onDown);
       canvas.removeEventListener('pointermove', onMove);
       canvas.removeEventListener('pointerup', onUp);
+      canvas.removeEventListener('pointercancel', onCancel);
       canvas.removeEventListener('pointerleave', onLeave);
       canvas.removeEventListener('wheel', onWheel);
       canvas.removeEventListener('contextmenu', noMenu);
