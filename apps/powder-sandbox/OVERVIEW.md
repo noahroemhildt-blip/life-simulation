@@ -123,3 +123,10 @@ Quelle: `FIRE.cpp`, `WATR.cpp`, `CO2.cpp`, `O2.cpp`, `H2.cpp`, `COAL.cpp`, `SMKE
 - Zahnrad → Reiter „Physics tuning“: 22 Regler für Feuer, Gas, Luft und Pulver. Jeder schreibt direkt in `fireCfg`, `airCfg`, `gasPixels` oder `gasBurn`, die in jedem Schritt neu gelesen werden; die Wirkung ist sofort sichtbar und kostet keine Rechenzeit.
 - Standardwerte kommen beim Laden aus den Objekten. Abweichungen werden in `localStorage` (`powder-tuning-v1`) gespeichert und von `loadTune()` in `App.tsx` vor dem ersten Schritt übernommen. „Reset all“ und je Regler ein Zurück-Knopf.
 - Neuen Regler: eine Zeile in `SPECS` (Gruppe, Objekt, Schlüssel, Name, min, max, Schritt, Hinweis). Test: `tests/checks/regler.cjs`.
+
+## Touch, Klang und Offline
+- **Touch:** ein Finger malt wie die Maus; zwei Finger zoomen (Pinch) und verschieben die Ansicht, egal welches Werkzeug aktiv ist; ein zweiter Finger verwirft den angefangenen Strich bzw. die Form. Werkzeugleiste mit großen Knöpfen (40 px).
+- **Verdampfen** erzeugt keinen Druck mehr (Verdrängung nur über Dampfteilchen/Gasfeld).
+- **Klang** (`components/sound.ts`): komplett im Browser erzeugt (Web Audio, gefiltertes Rauschen), keine Dateien, kein Netz – bleibt offline nutzbar. Ebenen: Feuerknistern, Rauchzischen, Knall bei Drucksprung, Rieseln/Plätschern beim Malen; Knopf zum Stummschalten (gemerkt im Browser).
+- **Offline:** die ganze Simulation läuft im Browser; nach dem ersten Laden braucht das Spiel kein Netz. Regel für neue Funktionen: keine Netz-Abhängigkeit zur Laufzeit.
+- **Plan Klang (nächste Schritte):** Lautstärkeregler, Klangebenen je Stoff (Lava brodelt, Säure zischt, Glas klirrt beim Bruch), räumlicher Klang (Stereo nach Position), optional Service Worker, damit auch der erste Start offline geht.
