@@ -1,6 +1,6 @@
 // Wärmeausdehnung der Luft: Erwärmung in einem geschlossenen Raum baut Druck auf (ideales Gas), Abkühlung saugt; offen gleicht sich aus
 let seed = 9; Math.random = () => { seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0; return seed / 4294967296; };
-const dir = process.argv[2]; const { Sim, airCfg } = require(dir + '/engine.js'); const { ID } = require(dir + '/elements.js');
+const dir = process.argv[2]; const { Sim, airCfg } = require(dir + '/engine.js');  const C = require(dir + "/engine.js").CELL; const { ID } = require(dir + '/elements.js');
 const ok = (n, c) => console.log((c ? 'OK  ' : 'FEHLER ') + n);
 function room(open) {
   const w = 160, h = 120, s = new Sim(w, h), x0 = 40, x1 = 120, y0 = 30, y1 = 90, th = 4;
@@ -9,8 +9,8 @@ function room(open) {
   for (let k = 0; k < 6; k++) s.step();
   return s;
 }
-const inner = (s) => { let sum = 0, n = 0; for (let cy = 0; cy < s.ch; cy++) for (let cx = 0; cx < s.cw; cx++) { const x = cx * 8 + 4, y = cy * 8 + 4; if (x > 46 && x < 114 && y > 36 && y < 84) { sum += s.pres[cy * s.cw + cx]; n++; } } return sum / n; };
-function heat(s, dT, frames) { for (let k = 0; k < frames; k++) { for (let cy = 0; cy < s.ch; cy++) for (let cx = 0; cx < s.cw; cx++) { const x = cx * 8 + 4, y = cy * 8 + 4; if (x > 46 && x < 114 && y > 36 && y < 84 && !s.block[cy * s.cw + cx]) s.hv[cy * s.cw + cx] += dT / frames; } s.step(); } }
+const inner = (s) => { let sum = 0, n = 0; for (let cy = 0; cy < s.ch; cy++) for (let cx = 0; cx < s.cw; cx++) { const x = cx * C + C / 2, y = cy * C + C / 2; if (x > 46 && x < 114 && y > 36 && y < 84) { sum += s.pres[cy * s.cw + cx]; n++; } } return sum / n; };
+function heat(s, dT, frames) { for (let k = 0; k < frames; k++) { for (let cy = 0; cy < s.ch; cy++) for (let cx = 0; cx < s.cw; cx++) { const x = cx * C + C / 2, y = cy * C + C / 2; if (x > 46 && x < 114 && y > 36 && y < 84 && !s.block[cy * s.cw + cx]) s.hv[cy * s.cw + cx] += dT / frames; } s.step(); } }
 // geschlossen: Erwärmung um 300 K bei konstantem Volumen → ideal ΔP = ΔT/T ≈ 1 atm; die Luft gibt Wärme an Wände ab (Relaxation), real bleibt etwa die Hälfte
 let s = room(false); heat(s, 300, 30); for (let k = 0; k < 60; k++) s.step();
 const pc = inner(s); ok('geschlossener Raum: Erwärmung um 300 K baut Überdruck auf (' + pc.toFixed(2) + ' atm, ideal ' + (airCfg.thermal * 300 / 295).toFixed(2) + ')', pc > 0.25 * airCfg.thermal * 300 / 295 && pc < 1.05 * airCfg.thermal * 300 / 295);

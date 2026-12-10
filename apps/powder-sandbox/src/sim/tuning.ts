@@ -18,7 +18,7 @@ const SPECS: Spec[] = [
   ['Gas', gasPixels, 'buoy', 'Gas buoyancy', 0, 2, 0.05, 'Rise speed of light gases in pixels per step'],
   ['Gas', gasBurn, 'p', 'Gas explosion force', 0, 0.5, 0.01, 'Pressure pulse per burnt gas pixel'],
   ['Air', airCfg, 'thermal', 'Heat expansion', 0, 2, 0.05, 'Pressure from heated air in closed rooms (1 = ideal gas)'],
-  ['Air', airCfg, 'substeps', 'Air substeps', 1, 3, 1, 'Air steps per simulation step (speed of pressure waves, costs time)'],
+  ['Air', airCfg, 'substeps', 'Air substeps', 2, 12, 1, 'Air steps per simulation step (speed of pressure waves, costs time)'],
   ['Air', airCfg, 'gain', 'Particle drag on air', 0, 3, 0.05, 'How strongly powder and liquid push the air'],
   ['Air', airCfg, 'gasGain', 'Gas drag on air', 0, 3, 0.05, 'How strongly gas pixels push the air'],
   ['Air', airCfg, 'swirl', 'Vortices', 0, 5, 0.1, 'Vorticity confinement: shear layers roll up into eddies'],
