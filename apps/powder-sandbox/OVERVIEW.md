@@ -125,7 +125,7 @@ Quelle: `FIRE.cpp`, `WATR.cpp`, `CO2.cpp`, `O2.cpp`, `H2.cpp`, `COAL.cpp`, `SMKE
 - Neuen Regler: eine Zeile in `SPECS` (Gruppe, Objekt, Schlüssel, Name, min, max, Schritt, Hinweis). Test: `tests/checks/regler.cjs`.
 
 ## Touch, Klang und Offline
-- **Touch:** ein Finger malt wie die Maus; zwei Finger zoomen (Pinch) und verschieben die Ansicht, egal welches Werkzeug aktiv ist; ein zweiter Finger verwirft den angefangenen Strich bzw. die Form. Werkzeugleiste mit großen Knöpfen (40 px).
+- **Touch:** ein Finger malt wie die Maus; zwei Finger zoomen (Pinch) und verschieben die Ansicht, egal welches Werkzeug aktiv ist; ein zweiter Finger verwirft den angefangenen Strich bzw. die Form. 
 - **Verdampfen** erzeugt keinen Druck mehr (Verdrängung nur über Dampfteilchen/Gasfeld).
 - **Klang** (`components/sound.ts`): komplett im Browser erzeugt (Web Audio, gefiltertes Rauschen), keine Dateien, kein Netz – bleibt offline nutzbar. Ebenen: Feuerknistern, Rauchzischen, Knall bei Drucksprung, Rieseln/Plätschern beim Malen; Knopf zum Stummschalten (gemerkt im Browser).
 - **Offline:** die ganze Simulation läuft im Browser; nach dem ersten Laden braucht das Spiel kein Netz. Regel für neue Funktionen: keine Netz-Abhängigkeit zur Laufzeit.
