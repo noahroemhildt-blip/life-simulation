@@ -8,6 +8,9 @@ import { createStepper } from '../sim/stepper';
 import { warmUp } from '../sim/warmup';
 import { ELEMENTS as E, ID } from '../sim/elements';
 import { Gfx } from './gfx';
+import type { GfxOptions } from './gfx';
+import { GpuGfx, initWebGPU } from './gfx-gpu';
+import type { GpuResources } from './gfx-gpu';
 
 // Fixed world size (same number of simulation pixels on every device, desktop or tablet, 16:10).
 // The canvas is scaled uniformly to fit the window, so a bigger or smaller window never changes the world.
@@ -67,6 +70,14 @@ export default function SimCanvas({ controls, onStatus, onSize, onNotice, onFxAu
   const stageRef = useRef<HTMLDivElement>(null);
   const [box, setBox] = useState<{ w: number; h: number } | null>(null);
   const simRef = useRef<Sim | null>(null);
+  // WebGPU wird einmalig vorbereitet (async); bis dahin (undefined) startet die Zeichenschleife nicht, weil ein Canvas nur einen Kontexttyp haben kann
+  const [gpu, setGpu] = useState<GpuResources | null | undefined>(undefined);
+  useEffect(() => {
+    let alive = true;
+    const t = window.setTimeout(() => { if (alive) setGpu((g) => (g === undefined ? null : g)); }, 4000);
+    initWebGPU().then((r) => { if (alive) setGpu(r); });
+    return () => { alive = false; clearTimeout(t); };
+  }, []);
 
   // Observe the container size (debounced)
   useEffect(() => {
@@ -83,7 +94,7 @@ export default function SimCanvas({ controls, onStatus, onSize, onNotice, onFxAu
   }, []);
 
   useEffect(() => {
-    if (!box) return;
+    if (!box || gpu === undefined) return;
     const canvas = canvasRef.current!, overlay = overlayRef.current!, stage = stageRef.current!;
 
     // Fixed grid: the world keeps its size when the window or format changes; only the view is scaled (letterboxed) to fit.
@@ -94,8 +105,11 @@ export default function SimCanvas({ controls, onStatus, onSize, onNotice, onFxAu
     if (import.meta.env.DEV) (window as unknown as { __sim: () => Sim }).__sim = () => sim; // nur Entwicklung: Zugriff für Tests
 
     // Grafikkarte (WebGL2) wenn möglich, sonst wie bisher Canvas 2D. Vorschau von Linie/Kreis und Pinsel liegt auf einer eigenen Ebene darüber.
-    let gfx: Gfx | null = null;
-    try { gfx = Gfx.create(canvas); } catch (err) { console.warn('Grafik-Effekte aus', err); gfx = null; }
+    // Reihenfolge: WebGPU → WebGL2 → Canvas 2D
+    let gfx: { render(sim: Sim, rgba: Uint8ClampedArray, opt: GfxOptions): void } | null = null;
+    if (gpu) { try { gfx = GpuGfx.create(canvas, gpu); } catch (err) { console.warn('WebGPU aus', err); gfx = null; } }
+    if (!gfx && !canvas.dataset.gfx?.startsWith('webgpu')) { try { gfx = Gfx.create(canvas); } catch (err) { console.warn('Grafik-Effekte aus', err); gfx = null; } }
+    canvas.dataset.gfx = gfx instanceof GpuGfx ? 'webgpu' : gfx ? 'webgl2' : '2d';
     const ctx2d = gfx ? null : canvas.getContext('2d');
     const octx = overlay.getContext('2d')!;
     let img = new ImageData(sim.w, sim.h);
@@ -383,7 +397,7 @@ export default function SimCanvas({ controls, onStatus, onSize, onNotice, onFxAu
       canvas.removeEventListener('contextmenu', noMenu);
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [box]);
+  }, [box, gpu]);
 
   return (
     <div ref={wrapRef} className="flex-1 min-h-0 min-w-0 flex items-center justify-center bg-black/40 overflow-hidden">
