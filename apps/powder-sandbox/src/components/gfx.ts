@@ -25,8 +25,8 @@ export interface GfxOptions {
 }
 
 // Stoffklassen für Texturen
-const MAT_NONE = 0, MAT_WOOD = 1, MAT_BRICK = 2, MAT_METAL = 3, MAT_GLASS = 4, MAT_STONE = 5;
-const MAT: Record<string, number> = {
+export const MAT_NONE = 0, MAT_WOOD = 1, MAT_BRICK = 2, MAT_METAL = 3, MAT_GLASS = 4, MAT_STONE = 5;
+export const MAT: Record<string, number> = {
   WOOD: MAT_WOOD, TBUD: MAT_WOOD,
   BRCK: MAT_BRICK,
   METL: MAT_METAL, STEL: MAT_METAL, WIRE: MAT_METAL, GOLD: MAT_METAL, TITN: MAT_METAL, BRNZ: MAT_METAL, TIN: MAT_METAL, CADM: MAT_METAL, SODM: MAT_METAL, EMAG: MAT_METAL,
@@ -34,7 +34,7 @@ const MAT: Record<string, number> = {
   STNE: MAT_STONE, GRNT: MAT_STONE, MARB: MAT_STONE, BASL: MAT_STONE, OBSD: MAT_STONE, CNCR: MAT_STONE, ASPH: MAT_STONE,
 };
 /** Eigenleuchten je Stoff (0–1); zusätzlich leuchtet alles, was heiß ist */
-const EMIT: Record<string, number> = {
+export const EMIT: Record<string, number> = {
   FIRE: 1, FLAM: 1, LAVA: 0.85, MELT: 0.55, SPRK: 0.7, NEON: 0.55, LAMP: 0.9, THRM: 0, PHOT: 0.9, NEUT: 0.6, PROT: 0.6, BOLT: 1, LIGH: 1, PLSM: 1,
 };
 

@@ -125,8 +125,13 @@ Quelle: `FIRE.cpp`, `WATR.cpp`, `CO2.cpp`, `O2.cpp`, `H2.cpp`, `COAL.cpp`, `SMKE
 - Neuen Regler: eine Zeile in `SPECS` (Gruppe, Objekt, Schlüssel, Name, min, max, Schritt, Hinweis). Test: `tests/checks/regler.cjs`.
 
 ## Touch, Klang und Offline
-- **Touch:** ein Finger malt wie die Maus; zwei Finger zoomen (Pinch) und verschieben die Ansicht, egal welches Werkzeug aktiv ist; ein zweiter Finger verwirft den angefangenen Strich bzw. die Form. Werkzeugleiste mit großen Knöpfen (40 px).
+- **Touch:** ein Finger malt wie die Maus; zwei Finger zoomen (Pinch) und verschieben die Ansicht, egal welches Werkzeug aktiv ist; ein zweiter Finger verwirft den angefangenen Strich bzw. die Form. 
 - **Verdampfen** erzeugt keinen Druck mehr (Verdrängung nur über Dampfteilchen/Gasfeld).
 - **Klang** (`components/sound.ts`): komplett im Browser erzeugt (Web Audio, gefiltertes Rauschen), keine Dateien, kein Netz – bleibt offline nutzbar. Ebenen: Feuerknistern, Rauchzischen, Knall bei Drucksprung, Rieseln/Plätschern beim Malen; Knopf zum Stummschalten (gemerkt im Browser).
 - **Offline:** die ganze Simulation läuft im Browser; nach dem ersten Laden braucht das Spiel kein Netz. Regel für neue Funktionen: keine Netz-Abhängigkeit zur Laufzeit.
 - **Plan Klang (nächste Schritte):** Lautstärkeregler, Klangebenen je Stoff (Lava brodelt, Säure zischt, Glas klirrt beim Bruch), räumlicher Klang (Stereo nach Position), optional Service Worker, damit auch der erste Start offline geht.
+
+## Grafik-Rückfallkette: WebGPU → WebGL2 → Canvas 2D
+- `components/gfx-gpu.ts`: alle Durchgänge von `gfx.ts` (Compose, Bloom, Licht, Szene, Final) als WGSL. `initWebGPU()` holt Adapter/Gerät und übersetzt alle Pipelines **bevor** ein Canvas-Kontext angelegt wird (ein Canvas kann nur einen Kontexttyp haben); schlägt etwas fehl, nimmt `SimCanvas` WebGL2, danach Canvas 2D. `canvas.dataset.gfx` zeigt den aktiven Weg (`webgpu`/`webgl2`/`2d`).
+- Geprüft per Bildvergleich WebGL2 ↔ WebGPU (Normal, Nacht, Strömung, Wärme): gleiche Bilder.
+- **Luft als Compute-Shader: bewusst nicht umgesetzt.** Das Luftgitter hat nur 48 × 30 Zellen; der Luftschritt kostet selbst bei einer Explosion ≈ 0,5 ms je Bild (von ≈ 3 ms), eine GPU-Auslagerung samt Rückleseverzögerung brächte keinen Gewinn, würde die Teilchen-Kopplung (Druck/Wärme-Quellen, Wandkarte) und die deterministischen Tests aufweichen. Sinnvoll erst bei feinerem Luftgitter oder GPU-eigenen Feldern (z. B. Pixel-Wärmeleitung).

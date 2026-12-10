@@ -1,6 +1,6 @@
 /** Luft: grobes Gitter (Druck, Strömung, Temperatur), Beschriftung geschlossener Räume, Wärmeausdehnung. Methoden der Simulation (Sim), in engine.ts dem Prototyp zugewiesen. */
 import type { Sim } from './engine';
-import { ADV_DIST, AIR_PLOSS, AIR_TSTEPP, AIR_TSTEPV, AIR_VADV, AIR_VLOSS, AMBIENT, CELL, KERNEL, MAX_P, MIN_P, SPARSE_Q, VORTICITY, airCfg } from './engine';
+import { ADV_DIST, AREA, SCALE, AIR_PLOSS, AIR_TSTEPP, AIR_TSTEPV, AIR_VADV, AIR_VLOSS, AMBIENT, CELL, KERNEL, MAX_P, MIN_P, SPARSE_Q, VORTICITY, airCfg } from './engine';
 
 export const airMethods = {
   vort(this: Sim, c: number) {
@@ -39,11 +39,14 @@ export const airMethods = {
     this.airBlk.set(block);
     // Wandzellen im 5×5-Umfeld jeder Zelle (für den Strahl: nur freier Raum bündelt) – ändert sich nur mit der Wandkarte
     if (this.airNb.length !== n) this.airNb = new Uint8Array(n);
+    // (Fenster = 5×5 frühere Zellen = ±2·SCALE feine Zellen; Summentabelle, Ergebnis in früheren Zellen gezählt)
     const nbA = this.airNb; nbA.fill(255);
-    for (let y = 3; y < ch - 3; y++) for (let x = 3; x < cw - 3; x++) {
-      let nb = 0; const c = y * cw + x;
-      for (let j = -2; j <= 2; j++) for (let i = -2; i <= 2; i++) nb += block[c + j * cw + i];
-      nbA[c] = nb;
+    const sat = new Int32Array((cw + 1) * (ch + 1)), sw = cw + 1;
+    for (let y = 0; y < ch; y++) { let row = 0; for (let x = 0; x < cw; x++) { row += block[y * cw + x]; sat[(y + 1) * sw + x + 1] = sat[y * sw + x + 1] + row; } }
+    const Rn = 2 * SCALE, M = 3 * SCALE;
+    for (let y = M; y < ch - M; y++) for (let x = M; x < cw - M; x++) {
+      const nb = sat[(y + Rn + 1) * sw + x + Rn + 1] - sat[(y - Rn) * sw + x + Rn + 1] - sat[(y + Rn + 1) * sw + x - Rn] + sat[(y - Rn) * sw + x - Rn];
+      nbA[y * cw + x] = Math.min(254, Math.round(nb / AREA));
     }
     this.airLabFrame = this.frame;
   },
@@ -123,6 +126,7 @@ export const airMethods = {
   airTmp(this: Sim, n: number) { if (this.airScratch.length < n) this.airScratch = new Float64Array(n); this.airScratch.fill(0, 0, n); return this.airScratch; },
 
   airStep(this: Sim) {
+    const NEGP = 0.9 ** (1 / SCALE); // (erst hier: SCALE kommt aus engine.ts, zyklischer Import)
     const { cw, ch, pres: pv, vx, vy, hv, block } = this;
     for (let y = 0; y < ch; y++) for (let x = 0; x < cw; x++) {
       if (x > 1 && x < cw - 2 && y > 1 && y < ch - 2) continue;
@@ -164,7 +168,7 @@ export const airMethods = {
       // Durchlässigkeit: Luft strömt in einem festen Verhältnis durch Pulver (stark gebremst) und Flüssigkeiten (nur leicht) – so überträgt sich der Druck
       // auf die Körner (Druckgradient → Kraft auf das Korn) und verdichtet bzw. schiebt sie
       const pf = this.powCnt[c], lf = this.liqCnt[c];
-      if (pf | lf) { const k = 1 - airCfg.porous * (pf / (CELL * CELL)) - airCfg.porousLiq * (lf / (CELL * CELL)); vx[c] *= k; vy[c] *= k; }
+      if (pf | lf) { const k = 1 - (airCfg.porous * (pf / (CELL * CELL)) + airCfg.porousLiq * (lf / (CELL * CELL))) / SCALE; vx[c] *= k; vy[c] *= k; }
       // Wandkontakt: in der Wand selbst keine Strömung; vor einer Wand prallt die Normalkomponente zurück (Einfallswinkel = Ausfallswinkel),
       // die Komponente entlang der Wand bleibt (schräge Stöße lenken ab, statt die Strömung zu stoppen)
       if (airCfg.wallRest <= 0) {
@@ -190,7 +194,7 @@ export const airMethods = {
         if (x === lo) x = Math.max(lo, hi + 1);
         if (x >= cw) break;
         const c = y * cw + x;
-        this.ovx[c] = vx[c] * AIR_VLOSS; this.ovy[c] = vy[c] * AIR_VLOSS; this.opv[c] = pv[c] * AIR_PLOSS; this.ohv[c] = hv[c] + (AMBIENT - hv[c]) * 0.0005;
+        this.ovx[c] = vx[c] * AIR_VLOSS; this.ovy[c] = vy[c] * AIR_VLOSS; this.opv[c] = pv[c] * AIR_PLOSS; this.ohv[c] = hv[c] + (AMBIENT - hv[c]) * (0.0005 / SCALE);
       }
       if (lo > hi) continue;
       for (let x = lo; x <= hi; x++) {
@@ -232,15 +236,15 @@ export const airMethods = {
         const dwy = (Math.abs(vortArr[c + cw]) - Math.abs(vortArr[c - cw])) * 0.5;
         const norm = Math.sqrt(dwx * dwx + dwy * dwy) + 0.001;
         const wv = vortArr[c];
-        dx += (VORTICITY / 5) * airCfg.swirl * (dwy / norm) * wv;
-        dy += (VORTICITY / 5) * airCfg.swirl * (-dwx / norm) * wv;
-        dy -= Math.min(0.01, (hv[c] - AMBIENT) / 10000); // Boussinesq-Konvektion
+        dx += (VORTICITY / 5 / SCALE) * airCfg.swirl * (dwy / norm) * wv;
+        dy += (VORTICITY / 5 / SCALE) * airCfg.swirl * (-dwx / norm) * wv;
+        dy -= Math.min(0.01, (hv[c] - AMBIENT) / 10000) / SCALE; // Boussinesq-Konvektion
       }
       if (block[c]) dh = hv[c];
       ovx[c] = Math.max(-MAX_P, Math.min(MAX_P, dx));
       ovy[c] = Math.max(-MAX_P, Math.min(MAX_P, dy));
-      opv[c] = Math.max(MIN_P, Math.min(MAX_P, dp < 0 ? dp * 0.9 : dp)); // Unterdruck schwächer, absolutes Vakuum = −1 bar
-      ohv[c] = dh + (AMBIENT - dh) * 0.0005;
+      opv[c] = Math.max(MIN_P, Math.min(MAX_P, dp < 0 ? dp * NEGP : dp)); // Unterdruck schwächer, absolutes Vakuum = −1 bar
+      ohv[c] = dh + (AMBIENT - dh) * (0.0005 / SCALE);
       }
     }
     this.vx = ovx; this.ovx = vx; this.vy = ovy; this.ovy = vy;

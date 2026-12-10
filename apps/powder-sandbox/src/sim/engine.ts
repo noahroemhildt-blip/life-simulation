@@ -15,14 +15,18 @@ import { renderMethods } from './render';
 
 // Luftsimulation nach dem Vorbild von The Powder Toy (src/simulation/Air.cpp):
 // grobes 4x4-Zellraster mit Druck (pv), Geschwindigkeit (vx/vy) und Lufttemperatur (hv).
-export const CELL = 8;
+export const CELL = 2;
+/** Luftzellen sind 16× kleiner als früher (CELL 8): punktförmige Quellen (je Pixel) werden mit der Zellfläche relativ zu früher verstärkt, damit gleiche Pixeldichte gleiche Luftwerte ergibt */
+export const AREA = (8 / CELL) * (8 / CELL);
+/** Zellen-Radius-Faktor gegenüber früher */
+export const SCALE = 8 / CELL;
 export const AMBIENT = 22;
 const AIR_RHO = 1.204; // kg/m³ bei 20 °C
 export const AIR_TSTEPP = 0.3;
 export const AIR_TSTEPV = 0.4;
 export const AIR_VADV = 0.3;
-export const AIR_VLOSS = 0.996;
-export const AIR_PLOSS = 0.985; // Druck gleicht sich schnell aus – kein langes Nachlaufen
+export const AIR_VLOSS = 0.996 ** (1 / SCALE); // je Teilschritt (SCALE-mal so viele Teilschritte je Bild wie bei CELL 8)
+export const AIR_PLOSS = 0.985 ** (1 / SCALE) * 0.98; // Faktor 0.98: Ersatz für die numerische Diffusion der groben Zellen (Versuch)
 export const MIN_P = -1;
 export const MAX_P = 4096; // hoch skaliert: Kernreaktionen ≫ Chemie ≫ bewegte Materie
 const CHUNK = 16;
@@ -169,7 +173,7 @@ const QUIET = 20; // Schritte ohne Veränderung, bevor ein Chunk einschläft (Hy
 
 /** Luftwiderstand (Stellschrauben): gain = Rückwirkung der Teilchen auf die Luft (Schleppkraft), pull = Untergrenze/Obergrenze der Mitnahme
  *  der Teilchen durch den Wind. Die Schleppkraft wirkt relativ zur Luft und je Teilchen nacheinander → bleibt für jede Dichte stabil. */
-export const airCfg = { /** Gas mit halber Bewegungsrate (siehe update) */ gasHalf: false, /** Wärmeausdehnung der Luft: Druckänderung = thermal · ΔT / T (ideales Gas, isochor; 1 = voll, 0 = aus). Erwärmte Luft in geschlossenen Räumen baut Druck auf, Abkühlung saugt */ thermal: 1, /** Luftschritte pro Simulationsschritt (2 = bisheriges Verhalten; 1 halbiert die Wellengeschwindigkeit, spart aber nur ~0,4 ms) */ substeps: 2, gain: 1, gasGain: 1, pullMin: 0.2, pullMax: 0.9, /** false = ursprüngliche Schleppkraft mit absoluter Geschwindigkeit (starkes Verwirbeln, Haufen können weggeblasen werden); true = relative Geschwindigkeit (stabile Haufen) */ relative: false,
+export const airCfg = { /** Gas mit halber Bewegungsrate (siehe update) */ gasHalf: false, /** Wärmeausdehnung der Luft: Druckänderung = thermal · ΔT / T (ideales Gas, isochor; 1 = voll, 0 = aus). Erwärmte Luft in geschlossenen Räumen baut Druck auf, Abkühlung saugt */ thermal: 1, /** Luftschritte pro Simulationsschritt (2 = bisheriges Verhalten; 1 halbiert die Wellengeschwindigkeit, spart aber nur ~0,4 ms) */ substeps: 8, gain: 1, gasGain: 1, pullMin: 0.2, pullMax: 0.9, /** false = ursprüngliche Schleppkraft mit absoluter Geschwindigkeit (starkes Verwirbeln, Haufen können weggeblasen werden); true = relative Geschwindigkeit (stabile Haufen) */ relative: false,
   /** Windschwelle für aufliegende Körner (Bagnold): darunter bleibt ein Haufen liegen; darüber werden Körner abgehoben (Saltation). entrain=false schaltet es ab */
   entrain: true, aboveWind: false, entrainThr: 0.2, lift: 0.15, stick: 0.6,
   /** Durchlässigkeit aufliegender Pulver/Flüssigkeiten für die Luftströmung (Bremsung je vollem Anteil) – schwebende Körner bremsen die Luft nicht */
@@ -536,12 +540,13 @@ export class Sim {
   }
 
   addPressure(x: number, y: number, amount: number) {
-    const cx = (x / CELL) | 0, cy = (y / CELL) | 0;
-    for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) {
+    // Ereignisdruck: wirkt über dasselbe Gebiet wie früher (3×3 alte Zellen: Mitte voll, Ring halb), unabhängig von der Zellgröße
+    const cx = (x / CELL) | 0, cy = (y / CELL) | 0, R = Math.ceil(1.5 * SCALE), H = SCALE / 2;
+    for (let dy = -R; dy <= R; dy++) for (let dx = -R; dx <= R; dx++) {
       const nx = cx + dx, ny = cy + dy;
       if (nx < 0 || ny < 0 || nx >= this.cw || ny >= this.ch) continue;
       const c = ny * this.cw + nx;
-      this.pres[c] = Math.min(MAX_P, this.pres[c] + amount * (dx || dy ? 0.5 : 1));
+      this.pres[c] = Math.min(MAX_P, this.pres[c] + amount * (Math.abs(dx) <= H && Math.abs(dy) <= H ? 1 : 0.5));
     }
   }
 
@@ -551,15 +556,15 @@ export class Sim {
   blast(x: number, y: number, p: number) {
     if (!blastCfg.on) return;
     const cx = (x / CELL) | 0, cy = (y / CELL) | 0;
-    const R = p > 60 ? 2 : 1;
+    const R = (p > 60 ? 2 : 1) * SCALE;
     for (let dy = -R; dy <= R; dy++) for (let dx = -R; dx <= R; dx++) {
       const nx = cx + dx, ny = cy + dy;
       if (nx < 1 || ny < 1 || nx >= this.cw - 1 || ny >= this.ch - 1) continue;
-      const c = ny * this.cw + nx, d = Math.hypot(dx, dy);
+      const c = ny * this.cw + nx, d = Math.hypot(dx, dy) / SCALE;
       if (this.block[c]) continue;
       const f = 1 / (1 + d * d);
       this.pres[c] = Math.min(MAX_P, this.pres[c] + p * f);
-      if (d > 0) { const v = Math.sqrt(p) * 0.25 * f; this.vx[c] += (dx / d) * v; this.vy[c] += (dy / d) * v; }
+      if (d > 0) { const v = Math.sqrt(p) * 0.25 * f; const dl = Math.hypot(dx, dy); this.vx[c] += (dx / dl) * v; this.vy[c] += (dy / dl) * v; }
     }
   }
 
@@ -588,7 +593,7 @@ export class Sim {
       if (y < this.h - 1 && !seen.has(j + this.w) && this.type[j + this.w] === t0 && this.sub(j + this.w) === sid0) { seen.add(j + this.w); stack.push(j + this.w); }
     }
     // eingeschlossene Luft in Poren entweicht → zusätzlicher Druck
-    if (S.porous) this.pres[c0] = Math.min(MAX_P, this.pres[c0] + Math.min(5, n * 0.01));
+    if (S.porous) this.pres[c0] = Math.min(MAX_P, this.pres[c0] + Math.min(5, n * 0.01) * AREA);
   }
 
 
@@ -1215,7 +1220,7 @@ export class Sim {
     const lat = HVAP[sid] * 0.4;
     for (let a = 0; a < k && free.length; a++) {
       const j = free.splice((rnd() * free.length) | 0, 1)[0];
-      this.hv[c] += lat * 0.2; // Kondensationswärme geht an die Luft – kein Unterdruck
+      this.hv[c] += lat * 0.2 * AREA; // Kondensationswärme geht an die Luft – kein Unterdruck
       this.setPhase(j, sid, S.melt !== undefined && T < S.melt - 1 ? 0 : 1, Math.min(tb - 0.5, T + lat * 0.5));
     }
     return dm;
@@ -1225,7 +1230,7 @@ export class Sim {
     if (rnd() > Math.min(1, (tb - T) / 10 + 0.02) * 0.5) return false;
     const lat = HVAP[sid] * 0.4, ext = EXTRA[sid];
     // Volumenabnahme → Unterdruck; Kondensationswärme geht an die Luft
-    this.hv[c] += lat * 0.2; // Kondensationswärme geht an die Luft; Gas erzeugt beim Kondensieren keinen Unterdruck
+    this.hv[c] += lat * 0.2 * AREA; // Kondensationswärme geht an die Luft; Gas erzeugt beim Kondensieren keinen Unterdruck
     if (rnd() < 1 / (1 + ext)) {
       const S = E[sid];
       this.finishPhase(i, sid, S.melt !== undefined && T < S.melt - 1 ? 0 : 1, Math.min(tb - 0.5, T + lat * 0.5));
@@ -1528,7 +1533,7 @@ export class Sim {
     if (rnd() < 0.5) this.emit(x, y, PHOT, 6); // prompte γ-Strahlung
     this.temp[j] += FISSION_T;
     for (let k = 0; k < 4; k++) { const m = this.randNeighbor(x, y); if (m >= 0 && this.type[m] && this.type[m] !== ID.WALL) this.temp[m] += FISSION_T * 0.3; }
-    this.hv[this.cell(x, y)] += 200;
+    this.hv[this.cell(x, y)] += 200 * AREA;
     this.blast(x, y, FISSION_P); // ≈ 64× chemische Wirkung je Pixel
     if (rnd() < 0.08) this.change(j, 'NWAS');
   }
@@ -1725,7 +1730,7 @@ export class Sim {
       if (this.ew[i] && !this.ewOpen[i]) return;
       if (t && STATE[t] !== S_GAS && STATE[t] !== S_ENERGY) { this.strike(i, x, y); return; }
       if (!t || STATE[t] === S_GAS) { this.place(i, ID.FIRE, 6000 + rnd() * 2000); this.life[i] = 4 + ((rnd() * 4) | 0); }
-      this.hv[this.cell(x, y)] += 40;
+      this.hv[this.cell(x, y)] += 40 * AREA;
       if (s % 10 === 0) this.addPressure(x, y, 1.5); // Donner
       if (depth < 3 && rnd() < 0.04) this.lightning(x, y, (len - s) * 0.4, depth + 1);
     }
