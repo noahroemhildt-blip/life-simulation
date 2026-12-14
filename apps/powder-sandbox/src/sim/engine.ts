@@ -178,6 +178,8 @@ export const airCfg = { /** Gas mit halber Bewegungsrate (siehe update) */ gasHa
   entrain: true, aboveWind: false, entrainThr: 0.2, lift: 0.15, stick: 0.6,
   /** Durchlässigkeit aufliegender Pulver/Flüssigkeiten für die Luftströmung (Bremsung je vollem Anteil) – schwebende Körner bremsen die Luft nicht */
   porous: 0.05, porousLiq: 0.03,
+  /** GPU-Luft (Euler): Reibung der Strömung je Bild und Zähigkeit (Zellen²/Zeit) – ohne sie hallen Druckwellen und Winde ewig nach */
+  airDrag: 0.04, airVisc: 0.12,
   /** Strahlbildung: Druckkräfte quer zur Strömungsrichtung werden bei schneller Strömung abgeschwächt (Impulserhaltung: ein Strahl behält seine Richtung,
    *  breitet sich nicht rund aus). jet = Stärke der Abschwächung (0 = aus), jetRef = Geschwindigkeit, ab der sie voll wirkt */
   jet: 0.9, jetRef: 0.8,

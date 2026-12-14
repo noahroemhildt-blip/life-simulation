@@ -26,7 +26,7 @@ const U_BYTES = 64;
 const VK = 0.3, VEL = TF * CELL * VK;
 
 const SHADER = /* wgsl */ `
-struct PP { w:u32, h:u32, dt:f32, mode:u32, tf:f32, cell:f32, kpor:f32, kliq:f32, grav:f32, kappa:f32, relax:f32, tmax:f32, vscale:f32 };
+struct PP { w:u32, h:u32, dt:f32, mode:u32, tf:f32, cell:f32, kpor:f32, kliq:f32, grav:f32, kappa:f32, relax:f32, tmax:f32, vscale:f32, drag:f32, nu:f32 };
 @group(0) @binding(0) var<uniform> P: PP;
 @group(0) @binding(1) var<storage,read> src: array<vec4f>;
 @group(0) @binding(2) var<storage,read_write> dst: array<vec4f>;
@@ -80,7 +80,14 @@ fn limit(q0:vec4f)->vec4f {
     let pk = porous[i]; let pf = f32(pk & 255u); let lf = f32((pk >> 8u) & 255u);
     let kd = (P.kpor * pf + P.kliq * lf) / (P.cell * P.cell);
     let damp = exp(-kd * P.dt / P.tf);
-    o.y *= damp; o.z *= damp;
+    // Zähigkeit + Reibung: Euler-Luft hat keine Dämpfung, ohne sie hallen Wellen ewig nach und Winde hören nie auf
+    var lu = vec2f(0.0); let u0 = vec2f(q.y, q.z) / max(q.x, 1e-2);
+    if (inDom(x + 1, y) && !isS(x + 1, y)) { let n = at(x + 1, y); lu += vec2f(n.y, n.z) / max(n.x, 1e-2) - u0; }
+    if (inDom(x - 1, y) && !isS(x - 1, y)) { let n = at(x - 1, y); lu += vec2f(n.y, n.z) / max(n.x, 1e-2) - u0; }
+    if (inDom(x, y + 1) && !isS(x, y + 1)) { let n = at(x, y + 1); lu += vec2f(n.y, n.z) / max(n.x, 1e-2) - u0; }
+    if (inDom(x, y - 1) && !isS(x, y - 1)) { let n = at(x, y - 1); lu += vec2f(n.y, n.z) / max(n.x, 1e-2) - u0; }
+    let fr = exp(-P.drag * P.dt / P.tf);
+    o.y = (o.y + q.x * P.nu * lu.x * P.dt) * damp * fr; o.z = (o.z + q.x * P.nu * lu.y * P.dt) * damp * fr;
     // Auftrieb nur gegenüber der Umgebung (Mittel der Luft im Abstand 3): ein gleichmäßig warmer Raum steigt nicht als Ganzes, nur Blasen/Schwaden
     var rs = 0.0; var rn = 0.0;
     for (var k = 0; k < 8; k++) {
@@ -185,7 +192,7 @@ export class GpuAir {
 
   private uni(k: number, dt: number, mode: number) {
     const b = new ArrayBuffer(U_BYTES), u = new Uint32Array(b), f = new Float32Array(b);
-    u[0] = this.cw; u[1] = this.ch; f[2] = dt; u[3] = mode; f[4] = TF; f[5] = CELL; f[6] = airCfg.porous; f[7] = airCfg.porousLiq; f[8] = 0.01; f[9] = 0.15; f[10] = 0.003 / TF; f[11] = TMAX; f[12] = VEL;
+    u[0] = this.cw; u[1] = this.ch; f[2] = dt; u[3] = mode; f[4] = TF; f[5] = CELL; f[6] = airCfg.porous; f[7] = airCfg.porousLiq; f[8] = 0.01; f[9] = 0.15; f[10] = 0.003 / TF; f[11] = TMAX; f[12] = VEL; f[13] = airCfg.airDrag; f[14] = airCfg.airVisc;
     this.q.writeBuffer(this.ub[k], 0, b);
   }
 
