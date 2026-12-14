@@ -273,6 +273,7 @@ export function loadSnapshot(snap: unknown): { sim: Sim; skipped: number } {
   const hv = decode(air.temperatureC, 'float32', cn, 'air.temperatureC');
   for (let i = 0; i < cn; i++) if (!Number.isFinite(hv[i])) hv[i] = 22;
   sim.hv.set(hv);
+  sim.gpuAir?.reset(sim);
   sim.pres.set(decode(air.pressure, 'float32', cn, 'air.pressure'));
   sim.vx.set(decode(air.velocityX, 'float32', cn, 'air.velocityX'));
   sim.vy.set(decode(air.velocityY, 'float32', cn, 'air.velocityY'));

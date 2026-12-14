@@ -10,6 +10,7 @@ import { ELEMENTS as E, ID } from '../sim/elements';
 import { Gfx } from './gfx';
 import type { GfxOptions } from './gfx';
 import { GpuGfx, initWebGPU } from './gfx-gpu';
+import { GpuAir } from './airgpu';
 import type { GpuResources } from './gfx-gpu';
 
 // Fixed world size (same number of simulation pixels on every device, desktop or tablet, 16:10).
@@ -102,6 +103,14 @@ export default function SimCanvas({ controls, onStatus, onSize, onNotice, onFxAu
     warmUp(); // einmalig: gängige Code-Pfade der Simulation vorab heißlaufen lassen (kein Ruckeln beim ersten Malen)
     let sim = simRef.current ?? new Sim(WORLD_W, WORLD_H);
     simRef.current = sim;
+    // Luft als Strömungsmodell auf der GPU (nur mit WebGPU); ?air=cpu erzwingt die CPU-Luft
+    let airG: GpuAir | null = null;
+    const attachAir = (s: Sim) => {
+      airG?.destroy(); airG = null; s.gpuAir = null;
+      if (!gpu?.air || new URLSearchParams(location.search).get('air') === 'cpu') return;
+      try { airG = new GpuAir(gpu, gpu.air, s); s.gpuAir = airG; } catch (err) { console.warn('GPU-Luft aus', err); airG = null; }
+    };
+    attachAir(sim);
     if (import.meta.env.DEV) (window as unknown as { __sim: () => Sim }).__sim = () => sim; // nur Entwicklung: Zugriff für Tests
 
     // Grafikkarte (WebGL2) wenn möglich, sonst wie bisher Canvas 2D. Vorschau von Linie/Kreis und Pinsel liegt auf einer eigenen Ebene darüber.
@@ -171,7 +180,7 @@ export default function SimCanvas({ controls, onStatus, onSize, onNotice, onFxAu
 
     /** Replaces the running simulation (used by import) */
     const adopt = (ns: Sim) => {
-      sim = ns; simRef.current = ns;
+      sim = ns; simRef.current = ns; attachAir(ns);
       resetExportMemory();
       pointer.down = false; pointer.x = -1; pointer.lx = -1; pointer.ly = -1;
       layout();
@@ -342,6 +351,7 @@ export default function SimCanvas({ controls, onStatus, onSize, onNotice, onFxAu
       if (pointer.down && c.tool === 'brush') paintLine();
       const cur = c.tool === 'zoom' ? (zoom.z > 1 && pointer.down ? 'grabbing' : 'zoom-in') : 'crosshair';
       if (canvas.style.cursor !== cur) canvas.style.cursor = cur;
+      if (airG?.failed) { airG.destroy(); airG = null; sim.gpuAir = null; onNotice('GPU air failed – using CPU air'); }
       if (c.stepOnce) { sim.step(); c.stepOnce = false; }
       else {
         // Zeitbudget statt blindem Nachholen: wird ein Schritt teuer, läuft die Simulation lieber etwas langsamer,
@@ -387,6 +397,7 @@ export default function SimCanvas({ controls, onStatus, onSize, onNotice, onFxAu
     };
     raf = requestAnimationFrame(loop);
     return () => {
+      airG?.destroy(); sim.gpuAir = null;
       cancelAnimationFrame(raf);
       canvas.removeEventListener('pointerdown', onDown);
       canvas.removeEventListener('pointermove', onMove);

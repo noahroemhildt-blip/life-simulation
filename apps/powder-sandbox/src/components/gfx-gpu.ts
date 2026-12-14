@@ -11,6 +11,8 @@ import { STATE, S_ENERGY, S_NONE } from '../sim/engine';
 import type { Sim } from '../sim/engine';
 import type { GfxOptions } from './gfx';
 import { EMIT, MAT, MAT_NONE } from './gfx';
+import { buildAirPipes } from './airgpu';
+import type { AirPipes } from './airgpu';
 
 const U_SIZE = 80;
 
@@ -213,7 +215,7 @@ const FS_FINAL = HEAD + /* wgsl */ `
 const SRC: Record<string, string> = { compose: FS_COMPOSE, bright: FS_BRIGHT, blur: FS_BLUR, down: FS_DOWN, light: FS_LIGHT, scene: FS_SCENE, final: FS_FINAL };
 
 /** Gerät und fertig übersetzte Pipelines; wird einmal angelegt und von allen Canvas-Neuaufbauten geteilt */
-export interface GpuResources { device: any; format: string; pipes: Record<string, any>; prop: any; lost: boolean }
+export interface GpuResources { device: any; format: string; pipes: Record<string, any>; prop: any; lost: boolean; air: AirPipes | null }
 
 let probe: Promise<GpuResources | null> | null = null;
 
@@ -228,7 +230,7 @@ export function initWebGPU(): Promise<GpuResources | null> {
       if (!adapter) return null;
       const device = await adapter.requestDevice();
       const format = gpu.getPreferredCanvasFormat();
-      const res: GpuResources = { device, format, pipes: {}, prop: null, lost: false };
+      const res: GpuResources = { device, format, pipes: {}, prop: null, lost: false, air: null };
       device.lost.then(() => { res.lost = true; });
       device.pushErrorScope('validation');
       const mk = async (name: string, fmt: string) => {
@@ -245,6 +247,7 @@ export function initWebGPU(): Promise<GpuResources | null> {
       };
       await Promise.all([mk('compose', 'rgba8unorm'), mk('bright', 'rgba8unorm'), mk('blur', 'rgba8unorm'), mk('down', 'rgba8unorm'),
         mk('light', 'rgba16float'), mk('scene', 'rgba8unorm'), mk('final', format)]);
+      res.air = await buildAirPipes(device);
       const v = await device.popErrorScope();
       if (v) throw new Error(`WebGPU: ${v.message}`);
       // Stofftabelle: R = Zustand, G = Eigenleuchten, B = Texturklasse

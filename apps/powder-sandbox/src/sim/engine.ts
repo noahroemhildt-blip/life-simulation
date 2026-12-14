@@ -397,7 +397,7 @@ export class Sim {
   clearAll() {
     this.lat.fill(0); this.wet.fill(0);
     this.type.fill(0); this.life.fill(0); this.temp.fill(AMBIENT); this.pvx.fill(0); this.pvy.fill(0);
-    this.en = 0; this.pres.fill(0); this.vx.fill(0); this.vy.fill(0); this.hv.fill(AMBIENT); this.block.fill(0); this.glow.fill(0);
+    this.en = 0; this.gpuAir?.reset(this); this.pres.fill(0); this.vx.fill(0); this.vy.fill(0); this.hv.fill(AMBIENT); this.block.fill(0); this.glow.fill(0);
     this.dmg.fill(0); this.statQ = []; this.ptr.fill(0); this.pc.fill(0); this.pnext.fill(-1); this.pdist.fill(0); this.pvis.fill(0); this.pstamp.fill(0); this.pgrow = []; this.pprev.fill(0); this.ew.fill(0); this.ewOpen.fill(0); this.ewList = []; this.pwr.fill(0); this.drv.fill(0); this.lreg.fill(0); this.pwrList.length = 0;
     this.ccnt.fill(0); this.wakeAll(); this.gf.clear();
   }
@@ -945,6 +945,8 @@ export class Sim {
   /** Zeilenspannen der unruhigen Luftzellen, je Stufe des Luftschritts erweitert (Druck/Geschwindigkeit/Wirbel/Ausgabe) */
   spanBuf = (() => { const mk = () => ({ lo: new Int32Array(0), hi: new Int32Array(0) }); return { f: mk(), vort: mk(), vel: mk(), pres: mk(), rmin: new Int32Array(0), rmax: new Int32Array(0) }; })();
   airScratch: Float64Array = new Float64Array(0);
+  /** Luft auf der GPU (Euler-Strömungsmodell, siehe components/airgpu.ts); null = CPU-Luft */
+  gpuAir: { frame(sim: Sim): void; reset(sim: Sim): void } | null = null;
 
   step() {
     this.frame++;
@@ -953,7 +955,7 @@ export class Sim {
     const a = this.act; this.act = this.actNext; this.actNext = a; a.fill(0);
     this.solidCnt.fill(0);
     this.netStep();
-    for (let k = 0; k < airCfg.substeps; k++) this.updateAir();
+    if (this.gpuAir) this.gpuAir.frame(this); else for (let k = 0; k < airCfg.substeps; k++) this.updateAir();
     this.gf.step(this);
     this.growStripes();
     this.statics();
