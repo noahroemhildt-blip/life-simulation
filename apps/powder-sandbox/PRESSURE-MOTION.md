@@ -17,6 +17,6 @@ Echter Browser-/WebGPU-Lauf mit Softwareadapter: absichtlich 12 CPU-Schritte vor
 
 Wasser-Leistungsszene (384×240, GPU_HAZE=1, N=60, zwei abwechselnde Läufe): vorher 25,81–26,31 ms Simulation, nachher 14,46–14,50 ms. Szenen entwickeln sich unterschiedlich; kein allgemeines Leistungsversprechen.
 
-Bekannter Altbefund: Die Materialklassen-Erwartung in `br.cjs` schlägt auch im unveränderten main fehl (GLAS und WOOD brechen im kurzen Versuch beide nicht). Bruchregeln und diese Erwartung wurden nicht geändert. Feuer-/CO₂-Prüfung besteht mit unveränderter Gasbewegung.
+Bekannter Altbefund: Die Materialklassen-Erwartung in `br.cjs` schlägt auch im unveränderten main fehl (GLAS und WOOD brechen im kurzen Versuch beide nicht). Bruchregeln und diese Erwartung wurden nicht geändert. Feuer-/CO₂-Prüfung besteht mit unveränderter Gasbewegung. Die zufallsabhängige Rohrprüfung verwendet jetzt eine feste Zufallsfolge (4242); unveränderte und neue Version erfüllen dabei dieselben unveränderten Schwellen.
 
 Nicht Bestandteil: Feuerdarstellung, frühere Grafik-PRs, Bruch-Neuentwurf oder thermische Energiegrenzen.
