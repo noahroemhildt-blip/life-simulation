@@ -266,7 +266,14 @@ export class GpuAir {
       this.baseP[c] = gp; this.baseU[c] = gu; this.baseV[c] = gv; this.baseH[c] = gh;
     }
     this.inflight = false; this.ready = false;
+    // Sicherheitsventil: hoher Druck in einem großen Teil des Raums ist ein Ausreißer (keine Physik) → Luft auf Umgebung zurücksetzen
+    let open = 0, hi = 0; for (let c = 0; c < n; c++) if (!block[c]) { open++; if (pres[c] > 50) hi++; }
+    if (open > 0 && hi > open * 0.2) {
+      for (let c = 0; c < n; c++) if (!block[c]) { pres[c] = 0; vx[c] = 0; vy[c] = 0; hv[c] = AMBIENT; }
+      this.reset(sim); this.resets++;
+    }
   }
+  resets = 0;
 
   destroy() { for (const b of [this.A, this.B, this.solid, this.porous, this.delta, this.outp, this.stage, ...this.ub]) b?.destroy(); }
 }
