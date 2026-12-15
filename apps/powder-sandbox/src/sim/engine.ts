@@ -553,6 +553,8 @@ export class Sim {
     }
   }
   /** Energiezufuhr in eine Luftzelle, angegeben als der Druckanstieg (atm), den sie bei konstantem Volumen bewirkt */
+  /** Wärmeeintrag in die Luft, nach oben durch die Temperatur der Quelle begrenzt: Luft kann nie heißer werden als das, was sie heizt (kein Energieaufbau durch wiederholte Einträge) */
+  addAirHeat(c: number, dh: number, tsrc: number) { const h = this.hv[c]; if (h < tsrc) this.hv[c] = Math.min(tsrc, h + dh); }
   heatAir(c: number, atm: number) { this.hv[c] = Math.min(3500, this.hv[c] + atm * (AMBIENT + 273.15)); }
 
   /** Schockwelle: Energie wird schlagartig in Druck UND nach außen gerichtete Luftgeschwindigkeit umgesetzt.
@@ -1227,7 +1229,7 @@ export class Sim {
     const lat = HVAP[sid] * 0.4;
     for (let a = 0; a < k && free.length; a++) {
       const j = free.splice((rnd() * free.length) | 0, 1)[0];
-      this.hv[c] += lat * 0.2 * AREA; // Kondensationswärme geht an die Luft – kein Unterdruck
+      this.addAirHeat(c, lat * 0.2 * AREA, T); // Kondensationswärme geht an die Luft (höchstens bis zur Dampftemperatur) – kein Unterdruck
       this.setPhase(j, sid, S.melt !== undefined && T < S.melt - 1 ? 0 : 1, Math.min(tb - 0.5, T + lat * 0.5));
     }
     return dm;
@@ -1237,7 +1239,7 @@ export class Sim {
     if (rnd() > Math.min(1, (tb - T) / 10 + 0.02) * 0.5) return false;
     const lat = HVAP[sid] * 0.4, ext = EXTRA[sid];
     // Volumenabnahme → Unterdruck; Kondensationswärme geht an die Luft
-    this.hv[c] += lat * 0.2 * AREA; // Kondensationswärme geht an die Luft; Gas erzeugt beim Kondensieren keinen Unterdruck
+    this.addAirHeat(c, lat * 0.2 * AREA, T); // Kondensationswärme geht an die Luft (höchstens bis zur Dampftemperatur); kein Unterdruck
     if (rnd() < 1 / (1 + ext)) {
       const S = E[sid];
       this.finishPhase(i, sid, S.melt !== undefined && T < S.melt - 1 ? 0 : 1, Math.min(tb - 0.5, T + lat * 0.5));
@@ -1540,7 +1542,7 @@ export class Sim {
     if (rnd() < 0.5) this.emit(x, y, PHOT, 6); // prompte γ-Strahlung
     this.temp[j] += FISSION_T;
     for (let k = 0; k < 4; k++) { const m = this.randNeighbor(x, y); if (m >= 0 && this.type[m] && this.type[m] !== ID.WALL) this.temp[m] += FISSION_T * 0.3; }
-    this.hv[this.cell(x, y)] += 200 * AREA;
+    this.addAirHeat(this.cell(x, y), 200 * AREA, 3500);
     this.blast(x, y, FISSION_P); // ≈ 64× chemische Wirkung je Pixel
     if (rnd() < 0.08) this.change(j, 'NWAS');
   }
@@ -1737,7 +1739,7 @@ export class Sim {
       if (this.ew[i] && !this.ewOpen[i]) return;
       if (t && STATE[t] !== S_GAS && STATE[t] !== S_ENERGY) { this.strike(i, x, y); return; }
       if (!t || STATE[t] === S_GAS) { this.place(i, ID.FIRE, 6000 + rnd() * 2000); this.life[i] = 4 + ((rnd() * 4) | 0); }
-      this.hv[this.cell(x, y)] += 40 * AREA;
+      this.addAirHeat(this.cell(x, y), 40 * AREA, 8000);
       if (s % 10 === 0) this.addPressure(x, y, 1.5); // Donner
       if (depth < 3 && rnd() < 0.04) this.lightning(x, y, (len - s) * 0.4, depth + 1);
     }
