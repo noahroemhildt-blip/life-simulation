@@ -8,6 +8,7 @@ import { KNOWN_PRODUCT, compoundKey } from './compounds';
 import { AIR_RX, AirRx, WATER_RX, WaterRx } from './reactivity';
 import { COHESION, CV_REF, FUEL, GAS_CV_FLOOR, cpOf, fusionK, reposeOf, toppleParams } from './thermo';
 import { airMethods } from './air';
+import { pressureAcceleration, contactImpulse } from './pressure-motion';
 import { reactMethods } from './reactions';
 import { fireMethods } from './fire';
 import { pipeMethods } from './pipes';
@@ -173,7 +174,7 @@ const QUIET = 20; // Schritte ohne Veränderung, bevor ein Chunk einschläft (Hy
 
 /** Luftwiderstand (Stellschrauben): gain = Rückwirkung der Teilchen auf die Luft (Schleppkraft), pull = Untergrenze/Obergrenze der Mitnahme
  *  der Teilchen durch den Wind. Die Schleppkraft wirkt relativ zur Luft und je Teilchen nacheinander → bleibt für jede Dichte stabil. */
-export const airCfg = { /** Gas mit halber Bewegungsrate (siehe update) */ gasHalf: false, /** Wärmeausdehnung der Luft: Druckänderung = thermal · ΔT / T (ideales Gas, isochor; 1 = voll, 0 = aus). Erwärmte Luft in geschlossenen Räumen baut Druck auf, Abkühlung saugt */ thermal: 1, /** Luftschritte pro Simulationsschritt (2 = bisheriges Verhalten; 1 halbiert die Wellengeschwindigkeit, spart aber nur ~0,4 ms) */ substeps: 8, gain: 1, gasGain: 1, pullMin: 0.2, pullMax: 0.9, /** false = ursprüngliche Schleppkraft mit absoluter Geschwindigkeit (starkes Verwirbeln, Haufen können weggeblasen werden); true = relative Geschwindigkeit (stabile Haufen) */ relative: false,
+export const airCfg = { /** Gas mit halber Bewegungsrate (siehe update) */ gasHalf: false, /** Wärmeausdehnung der Luft: Druckänderung = thermal · ΔT / T (ideales Gas, isochor; 1 = voll, 0 = aus). Erwärmte Luft in geschlossenen Räumen baut Druck auf, Abkühlung saugt */ thermal: 1, /** Luftschritte pro Simulationsschritt (2 = bisheriges Verhalten; 1 halbiert die Wellengeschwindigkeit, spart aber nur ~0,4 ms) */ substeps: 8, gain: 1, gasGain: 1, pullMin: 0.2, pullMax: 0.9, /** true = begrenzte Kopplung relativ zur Luft (Standard, stabile Haufen); false = alte absolute Schleppkraft */ relative: true,
   /** Windschwelle für aufliegende Körner (Bagnold): darunter bleibt ein Haufen liegen; darüber werden Körner abgehoben (Saltation). entrain=false schaltet es ab */
   entrain: true, aboveWind: false, entrainThr: 0.2, lift: 0.15, stick: 0.6,
   /** Durchlässigkeit aufliegender Pulver/Flüssigkeiten für die Luftströmung (Bremsung je vollem Anteil) – schwebende Körner bremsen die Luft nicht */
@@ -425,6 +426,23 @@ export class Sim {
     const a = iy * this.cw + ix;
     const b = ix + 1 < this.cw ? a + 1 : a, d = iy + 1 < this.ch ? a + this.cw : a, e = d + (b - a);
     return (f[a] * (1 - tx) + f[b] * tx) * (1 - ty) + (f[d] * (1 - tx) + f[e] * tx) * ty;
+  }
+
+  /** Local pressure stencil: impermeable neighbours reflect the current pressure, never sample through walls. */
+  pgx = 0; pgy = 0;
+  pressureGradient(c: number) {
+    const { cw, ch, pres, block } = this, x = c % cw, y = (c / cw) | 0, p = pres[c];
+    if (block[c]) { this.pgx = this.pgy = 0; return; }
+    const l = x > 0 && !block[c - 1] ? pres[c - 1] : p;
+    const r = x + 1 < cw && !block[c + 1] ? pres[c + 1] : p;
+    const u = y > 0 && !block[c - cw] ? pres[c - cw] : p;
+    const d = y + 1 < ch && !block[c + cw] ? pres[c + cw] : p;
+    this.pgx = l - r; this.pgy = u - d;
+  }
+
+  pressureActive(c: number) {
+    this.pressureGradient(c);
+    return Math.abs(this.vx[c]) > 0.02 || Math.abs(this.vy[c]) > 0.02 || Math.abs(this.pgx) > 0.02 || Math.abs(this.pgy) > 0.02;
   }
 
   cell(x: number, y: number) { return ((y / CELL) | 0) * this.cw + ((x / CELL) | 0); }
@@ -1009,7 +1027,7 @@ export class Sim {
         // Schnellpfad: ruhender Stoff (Pulver, Flüssigkeit, Feststoff, Gas) im Inneren eines gleichartigen Bereichs (rundum derselbe Stoff, kein Gefälle,
         // keine Bewegung) hat nichts zu tun – es wird nur jeden 8. Schritt vollständig gerechnet (Wärmeleitung, Phasenwechsel)
         if (((this.frame + i) & 7) !== 0 && STATE[t] !== S_ENERGY && (ALIVE[t] !== 1 || (STATE[t] === S_GAS && t !== ID.FIRE && !E[t].decay)) && !life[i] && !wet[i] && !lat[i] && !this.dmg[i]
-          && x > 0 && x < w - 1 && y > 0 && y < h - 1) {
+          && x > 0 && x < w - 1 && y > 0 && y < h - 1 && !this.pressureActive(ci)) {
           const a = type[i - 1], b = type[i + 1], u = type[i - w], d = type[i + w];
           if ((a === t || a === ID.WALL) && (b === t || b === ID.WALL) && (u === t || u === ID.WALL) && (d === t || d === ID.WALL)) {
             const dT = temp[i] - temp[i - w], dB = temp[i] - temp[i + w];
@@ -1372,8 +1390,10 @@ export class Sim {
     const wy = supported && airCfg.aboveWind ? y - CELL : y;
     this.sample2(this.vx, this.vy, x, wy);
     const ax = this.sax, ay = this.say;
+    this.pressureGradient(c);
+    const pgx = this.pgx, pgy = this.pgy;
     // Schnellpfad: aufliegendes Korn in ruhiger Luft ohne Druck – keine Mitnahme, kein Druckschub, keine Rückwirkung auf die Luft
-    if (supported && ax * ax + ay * ay < 1e-5 && this.pres[c] < 0.02 && this.pres[c] > -0.02) {
+    if (supported && ax * ax + ay * ay < 1e-5 && Math.abs(pgx) < 0.02 && Math.abs(pgy) < 0.02) {
       const cs = Math.max(airCfg.pullMin, Math.min(airCfg.pullMax, (ph.adv * 60 / Math.sqrt(this.dens(i))) * AD[t])) * airCfg.stick;
       this.pvx[i] = this.pvx[i] * ph.loss - this.pvx[i] * cs; this.pvy[i] = Math.min(9, this.pvy[i] * ph.loss - this.pvy[i] * cs + ph.grav);
       if (this.moveVel(i, x, y)) return;
@@ -1390,14 +1410,12 @@ export class Sim {
       if (wsp < thr) cpl = couple * airCfg.stick;
       else { const ex = Math.min(1, (wsp - thr) / thr); cpl = couple * (airCfg.stick + (1 - airCfg.stick) * Math.min(1, ex * 1.5)); lift = airCfg.lift * ex * rnd(); }
     }
-    let pvx = this.pvx[i] * ph.loss + (ax * 3 - this.pvx[i]) * cpl;
-    let pvy = this.pvy[i] * ph.loss + (ay * 3 - this.pvy[i]) * cpl + ph.grav - lift;
+    const oldx = this.pvx[i], oldy = this.pvy[i];
+    let pvx = oldx * ph.loss + (ax * 3 - (st === S_GAS ? oldx : oldx * ph.loss)) * cpl;
+    let pvy = oldy * ph.loss + (ay * 3 - (st === S_GAS ? oldy : oldy * ph.loss)) * cpl + ph.grav - lift;
     if (st === S_POWDER || st === S_LIQUID) {
       // Druckgefälle schiebt Materie (F = −∇p / ρ): leichter Druck bewegt sanft, starker reißt mit
-      const gx = this.sample(this.pres, x - CELL, y) - this.sample(this.pres, x + CELL, y);
-      const gy = this.sample(this.pres, x, y - CELL) - this.sample(this.pres, x, y + CELL);
-      const k = 900 / dn;
-      pvx += gx * k; pvy += gy * k;
+      pvx += pressureAcceleration(pgx, dn); pvy += pressureAcceleration(pgy, dn);
     }
     // Höchstgeschwindigkeit (Endgeschwindigkeit) je Zustand
     const vmax = st === S_GAS ? 6 : 9, vm = Math.sqrt(pvx * pvx + pvy * pvy); // sqrt statt Math.hypot: in V8 deutlich schneller
@@ -1409,14 +1427,17 @@ export class Sim {
     const rel = airCfg.relative && st !== S_GAS;
     const below = st !== S_GAS && i + this.w < type.length ? type[i + this.w] : 0;
     const rest = below !== 0 && STATE[below] !== S_GAS && STATE[below] !== S_ENERGY;
-    // Schleppkraft auf die Luft hängt von der RELATIVEN Geschwindigkeit ab (Korn gegen Wind): ein Korn, das mit dem Wind
-    // treibt, schiebt ihn nicht weiter an. Mit der absoluten Geschwindigkeit (früher) addierten bis zu 16 Körner pro
-    // Luftzelle mehr, als der Wind abbaut → Rückkopplung, aus Rauschen wird ein Sturm. Gase bleiben wie bisher.
-    const relx = rel ? pvx - ax * 3 : pvx;
-    const rely = (rest ? Math.min(pvy, 0) : pvy) - (rel ? ay * 3 : 0);
-    const dg = ph.drag * (st === S_GAS ? airCfg.gasGain : airCfg.gain);
-    this.vx[c] = this.vx[c] * ph.airLoss + dg * relx;
-    this.vy[c] = this.vy[c] * ph.airLoss + dg * rely;
+    // Relativer Austausch in Luft-Einheiten ist eine begrenzte Annäherung an die Teilchengeschwindigkeit.
+    // Gleichlaufende Teilchen verstärken den Wind nicht; ruhende Körner geben keine Fallbeschleunigung ab. Gase bleiben unverändert.
+    const dg = Math.max(0, Math.min(1, ph.drag * (st === S_GAS ? airCfg.gasGain : airCfg.gain)));
+    if (rel) {
+      // Bounded relaxation in AIR units; co-moving particles cannot amplify a wind.
+      this.vx[c] += dg * (pvx / 3 - this.vx[c]);
+      this.vy[c] += dg * ((rest ? Math.min(pvy, 0) : pvy) / 3 - this.vy[c]);
+    } else {
+      this.vx[c] = this.vx[c] * ph.airLoss + dg * pvx;
+      this.vy[c] = this.vy[c] * ph.airLoss + dg * (rest ? Math.min(pvy, 0) : pvy);
+    }
 
     if (this.moveVel(i, x, y)) return;
     this.move(i, x, y, st, t);
@@ -1471,9 +1492,11 @@ export class Sim {
         const tj = this.type[j], sj = STATE[tj], sc = STATE[this.type[cur]];
         if (sc !== S_GAS && tj && (sj === S_POWDER || sj === S_LIQUID)) {
           // Impulserhaltung: Stoß überträgt Impuls (massengewichtet) auf das getroffene Teilchen → Haufen rutscht gemeinsam
-          const ma = this.dens(cur), mb = this.dens(j), f = ma / (ma + mb);
-          this.pvx[j] += this.pvx[cur] * f; this.pvy[j] += this.pvy[cur] * f;
-          this.pvx[cur] *= 1 - f; this.pvy[cur] *= 1 - f;
+          const ma = Math.max(0.01, this.dens(cur)), mb = Math.max(0.01, this.dens(j));
+          const dx = nx - cx, dy = ny - cy, length = Math.hypot(dx, dy), ux = dx / length, uy = dy / length;
+          const impulse = contactImpulse(this.pvx[cur], this.pvy[cur], this.pvx[j], this.pvy[j], ma, mb, ux, uy);
+          this.pvx[cur] -= impulse * ux / ma; this.pvy[cur] -= impulse * uy / ma;
+          this.pvx[j] += impulse * ux / mb; this.pvy[j] += impulse * uy / mb;
         } else if (sc !== S_GAS && sj === S_SOLID && tj !== ID.WALL) {
           // Aufprall: Staudruck ρ·v² gegen Materialfestigkeit
           // Nur echte Geschosse (deutlich schneller als Fallgeschwindigkeit) können Feststoffe brechen
@@ -2038,7 +2061,7 @@ export class Sim {
       // 1) schräg ausweichen (Richtung der Bewegung ± quer, zufällige Seite), 2) waagerecht bis zu rt Pixel weit suchen, wo die Zeile (unten oder gleiche Höhe)
       // frei ist, solange man über Flüssigkeit derselben Art läuft; dort einsetzen und ein Pixel absinken. rt = 30, in ruhiger reiner Flüssigkeit 10
       if (this.tryMove(i, x, y, 0, 1) >= 0) return;
-      const r = rnd() < 0.5 ? -1 : 1;
+      const r = Math.abs(this.pvx[i]) > 0.1 ? Math.sign(this.pvx[i]) : rnd() < 0.5 ? -1 : 1;
       if (this.tryMove(i, x, y, r, 1) >= 0) return;
       if (this.tryMove(i, x, y, -r, 1) >= 0) return;
       const w = this.w, h = this.h, type = this.type;
