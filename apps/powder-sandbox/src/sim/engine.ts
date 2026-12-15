@@ -178,6 +178,8 @@ export const airCfg = { /** Gas mit halber Bewegungsrate (siehe update) */ gasHa
   entrain: true, aboveWind: false, entrainThr: 0.2, lift: 0.15, stick: 0.6,
   /** Durchlässigkeit aufliegender Pulver/Flüssigkeiten für die Luftströmung (Bremsung je vollem Anteil) – schwebende Körner bremsen die Luft nicht */
   porous: 0.05, porousLiq: 0.03,
+  /** GPU-Luft (Euler): Reibung der Strömung je Bild und Zähigkeit (Zellen²/Zeit) – ohne sie hallen Druckwellen und Winde ewig nach */
+  airDrag: 0.04, airVisc: 0.12,
   /** Strahlbildung: Druckkräfte quer zur Strömungsrichtung werden bei schneller Strömung abgeschwächt (Impulserhaltung: ein Strahl behält seine Richtung,
    *  breitet sich nicht rund aus). jet = Stärke der Abschwächung (0 = aus), jetRef = Geschwindigkeit, ab der sie voll wirkt */
   jet: 0.9, jetRef: 0.8,
@@ -539,16 +541,19 @@ export class Sim {
     }
   }
 
+  /** Druck entsteht nie „aus dem Nichts“: Eine plötzliche Druckquelle (Blitz, Kernreaktion, Explosionsknall, aufplatzende Poren) ist Energie, die in die Luft gelangt.
+   *  `amount` ist der Druckanstieg in atm, den diese Energie bei gleichem Volumen erzeugt (ideales Gas: ΔP/P = ΔT/T → ΔT = amount · T0); der Druck folgt dann
+   *  allein aus der Zustandsgleichung (CPU-Luft: thermalPressure, GPU-Luft: Euler-Energie). Wirkt über dasselbe Gebiet wie früher (3×3 alte Zellen: Mitte voll, Ring halb). */
   addPressure(x: number, y: number, amount: number) {
-    // Ereignisdruck: wirkt über dasselbe Gebiet wie früher (3×3 alte Zellen: Mitte voll, Ring halb), unabhängig von der Zellgröße
     const cx = (x / CELL) | 0, cy = (y / CELL) | 0, R = Math.ceil(1.5 * SCALE), H = SCALE / 2;
     for (let dy = -R; dy <= R; dy++) for (let dx = -R; dx <= R; dx++) {
       const nx = cx + dx, ny = cy + dy;
       if (nx < 0 || ny < 0 || nx >= this.cw || ny >= this.ch) continue;
-      const c = ny * this.cw + nx;
-      this.pres[c] = Math.min(MAX_P, this.pres[c] + amount * (Math.abs(dx) <= H && Math.abs(dy) <= H ? 1 : 0.5));
+      this.heatAir(ny * this.cw + nx, amount * (Math.abs(dx) <= H && Math.abs(dy) <= H ? 1 : 0.5));
     }
   }
+  /** Energiezufuhr in eine Luftzelle, angegeben als der Druckanstieg (atm), den sie bei konstantem Volumen bewirkt */
+  heatAir(c: number, atm: number) { this.hv[c] = Math.min(3500, this.hv[c] + atm * (AMBIENT + 273.15)); }
 
   /** Schockwelle: Energie wird schlagartig in Druck UND nach außen gerichtete Luftgeschwindigkeit umgesetzt.
    *  Die Welle verteilt sich danach auf immer größeres Volumen → Druck fällt schnell ab. */
@@ -593,7 +598,7 @@ export class Sim {
       if (y < this.h - 1 && !seen.has(j + this.w) && this.type[j + this.w] === t0 && this.sub(j + this.w) === sid0) { seen.add(j + this.w); stack.push(j + this.w); }
     }
     // eingeschlossene Luft in Poren entweicht → zusätzlicher Druck
-    if (S.porous) this.pres[c0] = Math.min(MAX_P, this.pres[c0] + Math.min(5, n * 0.01) * AREA);
+    if (S.porous) this.heatAir(c0, Math.min(5, n * 0.01) * AREA);
   }
 
 

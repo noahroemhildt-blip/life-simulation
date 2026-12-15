@@ -91,7 +91,6 @@ export const reactMethods = {
     if (r.cat) this.ctype[n] = r.cat;
     this.moved[n] = this.frame;
     this.moved[i] = this.frame;
-    if (STATE[r.prod] === S_GAS) this.addPressure(x, y, Math.min(2, r.dT / 600));
     return true;
   },
 
@@ -118,7 +117,6 @@ export const reactMethods = {
       this.place(i, r.prod, T + dT);
       if (r.cat) this.ctype[i] = r.cat;
       this.moved[i] = this.frame;
-      if (STATE[r.prod] === S_GAS) this.addPressure(x, y, Math.min(2, dT / 600));
       return true;
     }
     return false;
@@ -155,7 +153,7 @@ export const reactMethods = {
     if (t === ID.NAPM) { this.life[i] = 320; this.temp[i] = 1250; }
     if (t === ID.FUSE) { this.life[i] = 25; this.temp[i] = 700; }
     if (E[this.sub(i)].key === 'MGNS') { this.life[i] = 150; this.temp[i] = 3000; }
-    if (t === ID.DUST) this.pres[this.cell(x, y)] += 0.3 * AREA;
+    if (t === ID.DUST) this.heatAir(this.cell(x, y), 0.3 * AREA);
   },
 
   /** Detonation eines einzelnen Pixels: gespeicherte chemische Energie (MJ/kg) → Wärme + Impuls.

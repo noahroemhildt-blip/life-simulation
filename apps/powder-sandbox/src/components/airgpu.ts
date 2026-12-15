@@ -22,9 +22,13 @@ const TF = C0F / Math.sqrt(GAMMA);          // dimensionslose Zeit je Bild
 const CFL = 0.3, MAX_SUB = 72;
 const TMAX = (3500 + 273.15) / T0;          // Temperaturgrenze (dimensionslos)
 const U_BYTES = 64;
+/** Pixel je Bild je dimensionsloser Geschwindigkeit (Schallgeschwindigkeit = C0F Zellen je Bild). Die Luft liefert den Teilchen ihre Geschwindigkeit unverändert;
+ *  umgekehrt wirken Geschwindigkeitsänderungen der Teilchen (Schleppkraft fallender Körner, Wind-Pinsel, Flammen) nur mit dem Faktor INK auf die Luft:
+ *  Körner fallen mit bis zu 9 px/Bild, das wäre bei Schallgeschwindigkeit 8 px/Bild Überschall – echte Körner treiben die Luft nur bei Mach ≪ 1 an. */
+const VEL = TF * CELL, INK = 0.25;
 
 const SHADER = /* wgsl */ `
-struct PP { w:u32, h:u32, dt:f32, mode:u32, tf:f32, cell:f32, kpor:f32, kliq:f32, grav:f32, kappa:f32, relax:f32, tmax:f32 };
+struct PP { w:u32, h:u32, dt:f32, mode:u32, tf:f32, cell:f32, kpor:f32, kliq:f32, grav:f32, kappa:f32, relax:f32, tmax:f32, vscale:f32, drag:f32, nu:f32 };
 @group(0) @binding(0) var<uniform> P: PP;
 @group(0) @binding(1) var<storage,read> src: array<vec4f>;
 @group(0) @binding(2) var<storage,read_write> dst: array<vec4f>;
@@ -78,8 +82,24 @@ fn limit(q0:vec4f)->vec4f {
     let pk = porous[i]; let pf = f32(pk & 255u); let lf = f32((pk >> 8u) & 255u);
     let kd = (P.kpor * pf + P.kliq * lf) / (P.cell * P.cell);
     let damp = exp(-kd * P.dt / P.tf);
-    o.y *= damp; o.z *= damp;
-    o.z += (q.x - 1.0) * P.grav * P.dt;
+    // Zähigkeit + Reibung: Euler-Luft hat keine Dämpfung, ohne sie hallen Wellen ewig nach und Winde hören nie auf
+    var lu = vec2f(0.0); let u0 = vec2f(q.y, q.z) / max(q.x, 1e-2);
+    if (inDom(x + 1, y) && !isS(x + 1, y)) { let n = at(x + 1, y); lu += vec2f(n.y, n.z) / max(n.x, 1e-2) - u0; }
+    if (inDom(x - 1, y) && !isS(x - 1, y)) { let n = at(x - 1, y); lu += vec2f(n.y, n.z) / max(n.x, 1e-2) - u0; }
+    if (inDom(x, y + 1) && !isS(x, y + 1)) { let n = at(x, y + 1); lu += vec2f(n.y, n.z) / max(n.x, 1e-2) - u0; }
+    if (inDom(x, y - 1) && !isS(x, y - 1)) { let n = at(x, y - 1); lu += vec2f(n.y, n.z) / max(n.x, 1e-2) - u0; }
+    let fr = exp(-P.drag * P.dt / P.tf);
+    o.y = (o.y + q.x * P.nu * lu.x * P.dt) * damp * fr; o.z = (o.z + q.x * P.nu * lu.y * P.dt) * damp * fr;
+    // Auftrieb nur gegenüber der Umgebung (Mittel der Luft im Abstand 3): ein gleichmäßig warmer Raum steigt nicht als Ganzes, nur Blasen/Schwaden
+    var rs = 0.0; var rn = 0.0;
+    for (var k = 0; k < 8; k++) {
+      var o8 = vec2i(0, 0);
+      switch (k) { case 0: { o8 = vec2i(3, 0); } case 1: { o8 = vec2i(-3, 0); } case 2: { o8 = vec2i(0, 3); } case 3: { o8 = vec2i(0, -3); }
+        case 4: { o8 = vec2i(2, 2); } case 5: { o8 = vec2i(-2, 2); } case 6: { o8 = vec2i(2, -2); } default: { o8 = vec2i(-2, -2); } }
+      let nx = x + o8.x; let ny = y + o8.y;
+      if (inDom(nx, ny) && !isS(nx, ny)) { rs += at(nx, ny).x; rn += 1.0; }
+    }
+    if (rn > 0.0) { o.z += (q.x - rs / rn) * P.grav * P.dt; }
     var lap = 0.0; let t0 = temp(q);
     if (inDom(x + 1, y) && !isS(x + 1, y)) { lap += temp(at(x + 1, y)) - t0; }
     if (inDom(x - 1, y) && !isS(x - 1, y)) { lap += temp(at(x - 1, y)) - t0; }
@@ -99,7 +119,8 @@ fn limit(q0:vec4f)->vec4f {
   if (solid[i] == 2u) { q = vec4f(1.0, 0.0, 0.0, 1.0 / (G - 1.0)); }
   let d = delta[i];
   var r = max(q.x, 1e-2); var u = q.y / r; var v = q.z / r; let p = pr(q); var t = p / r;
-  let p2 = clamp(p + d.x, 0.02, 120.0); r = r * p2 / p; t = clamp(t + d.y, 0.1, P.tmax); u += d.z; v += d.w;
+  // Druckänderung der CPU = Energie bei gleicher Dichte (Masse entsteht nie aus dem Nichts → kein Aufschaukeln bis zum Höchstdruck)
+  t = clamp(t + d.y + d.x / r, 0.1, P.tmax); u += d.z; v += d.w;
   let pp = r * t;
   q = vec4f(r, r * u, r * v, pp / (G - 1.0) + 0.5 * r * (u*u + v*v));
   dst[i] = limit(q);
@@ -108,7 +129,7 @@ fn limit(q0:vec4f)->vec4f {
   if (g.x >= P.w || g.y >= P.h) { return; }
   let i = g.y * P.w + g.x;
   let q = dst[i]; let r = max(q.x, 1e-2);
-  outp[i] = vec4f(pr(q) - 1.0, q.y / r * P.tf * P.cell, q.z / r * P.tf * P.cell, temp(q) * ${T0.toFixed(4)} - 273.15);
+  outp[i] = vec4f(pr(q) - 1.0, q.y / r * P.vscale, q.z / r * P.vscale, temp(q) * ${T0.toFixed(4)} - 273.15);
 }
 `;
 
@@ -174,7 +195,7 @@ export class GpuAir {
 
   private uni(k: number, dt: number, mode: number) {
     const b = new ArrayBuffer(U_BYTES), u = new Uint32Array(b), f = new Float32Array(b);
-    u[0] = this.cw; u[1] = this.ch; f[2] = dt; u[3] = mode; f[4] = TF; f[5] = CELL; f[6] = airCfg.porous; f[7] = airCfg.porousLiq; f[8] = 0.01; f[9] = 0.15; f[10] = 0.003 / TF; f[11] = TMAX;
+    u[0] = this.cw; u[1] = this.ch; f[2] = dt; u[3] = mode; f[4] = TF; f[5] = CELL; f[6] = airCfg.porous; f[7] = airCfg.porousLiq; f[8] = 0.01; f[9] = 0.15; f[10] = 0.003 / TF; f[11] = TMAX; f[12] = VEL; f[13] = airCfg.airDrag; f[14] = airCfg.airVisc;
     this.q.writeBuffer(this.ub[k], 0, b);
   }
 
@@ -205,7 +226,7 @@ export class GpuAir {
       this.sentP[c] = pres[c]; this.sentU[c] = vx[c]; this.sentV[c] = vy[c]; this.sentH[c] = hv[c];
       const a = (c << 2);
       if (this.mask[c]) { dd[a] = dd[a + 1] = dd[a + 2] = dd[a + 3] = 0; this.porData[c] = 0; continue; }
-      const dP = pres[c] - this.baseP[c], dT = (hv[c] - this.baseH[c]) / T0, dU = (vx[c] - this.baseU[c]) / (TF * CELL), dV = (vy[c] - this.baseV[c]) / (TF * CELL);
+      const dP = pres[c] - this.baseP[c], dT = (hv[c] - this.baseH[c]) / T0, dU = (vx[c] - this.baseU[c]) * INK / VEL, dV = (vy[c] - this.baseV[c]) * INK / VEL;
       dd[a] = dP; dd[a + 1] = dT; dd[a + 2] = dU; dd[a + 3] = dV;
       if (dP !== 0 || dT !== 0 || dU !== 0 || dV !== 0) anyDelta = true;
       if (hv[c] > maxT) maxT = hv[c];
@@ -217,7 +238,7 @@ export class GpuAir {
     if (!anyDelta && !maskChanged && this.idle && maxT - AMBIENT < 0.2 && maxV < 0.01 && maxP < 0.004) { this.frames = 0; return; }
     this.q.writeBuffer(this.delta, 0, dd); this.q.writeBuffer(this.porous, 0, this.porData);
     // Teilschritte aus der größten Wellengeschwindigkeit
-    const cmax = Math.sqrt(GAMMA * Math.min(TMAX, Math.max(1, (maxT + 273.15) / T0) * (1 + maxP))), umax = maxV / (TF * CELL);
+    const cmax = Math.sqrt(GAMMA * Math.min(TMAX, Math.max(1, (maxT + 273.15) / T0) * (1 + maxP))), umax = maxV / VEL;
     const total = TF * this.frames, N = Math.max(2, Math.min(MAX_SUB, Math.ceil((total * (cmax + umax)) / CFL))), dt = total / N;
     this.lastSub = N; this.frames = 0;
     this.uni(0, dt, 0); this.uni(1, dt, 1);
