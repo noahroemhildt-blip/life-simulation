@@ -272,5 +272,5 @@ export class GpuAir {
     this.inflight = false; this.ready = false;
   }
 
-  destroy() { for (const b of [this.A, this.B, this.solid, this.porous, this.delta, this.outp, this.stage, ...this.ub]) b?.destroy(); }
+  destroy() { for (const b of [this.A, this.B, this.solid, this.porous, this.delta, this.outp, this.stage, ...this.ub]) { try { b?.destroy(); } catch { /* Gerät schon verloren */ } } }
 }

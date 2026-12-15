@@ -231,7 +231,7 @@ export function initWebGPU(): Promise<GpuResources | null> {
       const device = await adapter.requestDevice();
       const format = gpu.getPreferredCanvasFormat();
       const res: GpuResources = { device, format, pipes: {}, prop: null, lost: false, air: null };
-      device.lost.then(() => { res.lost = true; });
+      device.lost.then(() => { res.lost = true; probe = null; }); // Gerät verloren (Fenster zu/Ruhezustand/Treiberreset): nächster initWebGPU() baut ein neues
       device.pushErrorScope('validation');
       const mk = async (name: string, fmt: string) => {
         const mod = device.createShaderModule({ code: SRC[name] });
