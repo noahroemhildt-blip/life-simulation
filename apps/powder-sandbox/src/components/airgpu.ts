@@ -22,8 +22,10 @@ const TF = C0F / Math.sqrt(GAMMA);          // dimensionslose Zeit je Bild
 const CFL = 0.3, MAX_SUB = 72;
 const TMAX = (3500 + 273.15) / T0;          // Temperaturgrenze (dimensionslos)
 const U_BYTES = 64;
-/** Umrechnung dimensionslose Geschwindigkeit → Pixel je Bild für die Teilchen; <1 dämpft die Windwirkung auf Pulver (echte Machzahlen hinter Stoßwellen wären für Körner viel zu stark) */
-const VK = 0.3, VEL = TF * CELL * VK;
+/** Pixel je Bild je dimensionsloser Geschwindigkeit (Schallgeschwindigkeit = C0F Zellen je Bild). Die Luft liefert den Teilchen ihre Geschwindigkeit unverändert;
+ *  umgekehrt wirken Geschwindigkeitsänderungen der Teilchen (Schleppkraft fallender Körner, Wind-Pinsel, Flammen) nur mit dem Faktor INK auf die Luft:
+ *  Körner fallen mit bis zu 9 px/Bild, das wäre bei Schallgeschwindigkeit 8 px/Bild Überschall – echte Körner treiben die Luft nur bei Mach ≪ 1 an. */
+const VEL = TF * CELL, INK = 0.25;
 
 const SHADER = /* wgsl */ `
 struct PP { w:u32, h:u32, dt:f32, mode:u32, tf:f32, cell:f32, kpor:f32, kliq:f32, grav:f32, kappa:f32, relax:f32, tmax:f32, vscale:f32, drag:f32, nu:f32 };
@@ -117,7 +119,8 @@ fn limit(q0:vec4f)->vec4f {
   if (solid[i] == 2u) { q = vec4f(1.0, 0.0, 0.0, 1.0 / (G - 1.0)); }
   let d = delta[i];
   var r = max(q.x, 1e-2); var u = q.y / r; var v = q.z / r; let p = pr(q); var t = p / r;
-  let p2 = clamp(p + d.x, 0.02, 120.0); r = r * p2 / p; t = clamp(t + d.y, 0.1, P.tmax); u += d.z; v += d.w;
+  // Druckänderung der CPU = Energie bei gleicher Dichte (Masse entsteht nie aus dem Nichts → kein Aufschaukeln bis zum Höchstdruck)
+  t = clamp(t + d.y + d.x / r, 0.1, P.tmax); u += d.z; v += d.w;
   let pp = r * t;
   q = vec4f(r, r * u, r * v, pp / (G - 1.0) + 0.5 * r * (u*u + v*v));
   dst[i] = limit(q);
@@ -223,7 +226,7 @@ export class GpuAir {
       this.sentP[c] = pres[c]; this.sentU[c] = vx[c]; this.sentV[c] = vy[c]; this.sentH[c] = hv[c];
       const a = (c << 2);
       if (this.mask[c]) { dd[a] = dd[a + 1] = dd[a + 2] = dd[a + 3] = 0; this.porData[c] = 0; continue; }
-      const dP = pres[c] - this.baseP[c], dT = (hv[c] - this.baseH[c]) / T0, dU = (vx[c] - this.baseU[c]) / VEL, dV = (vy[c] - this.baseV[c]) / VEL;
+      const dP = pres[c] - this.baseP[c], dT = (hv[c] - this.baseH[c]) / T0, dU = (vx[c] - this.baseU[c]) * INK / VEL, dV = (vy[c] - this.baseV[c]) * INK / VEL;
       dd[a] = dP; dd[a + 1] = dT; dd[a + 2] = dU; dd[a + 3] = dV;
       if (dP !== 0 || dT !== 0 || dU !== 0 || dV !== 0) anyDelta = true;
       if (hv[c] > maxT) maxT = hv[c];

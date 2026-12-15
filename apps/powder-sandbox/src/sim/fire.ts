@@ -112,7 +112,7 @@ export const fireMethods = {
     // – sonst ist die Rückkopplung Luft → Flamme → Luft größer als 1 und die Strömung schaukelt sich auf
     this.vx[c] = this.vx[c] * 0.97 + 0.04 * CFDS * CFDS * this.pvx[i] / AIRV;
     this.vy[c] = this.vy[c] * 0.97 + 0.04 * CFDS * CFDS * this.pvy[i] / AIRV;
-    this.pres[c] += 4 * 0.001 * CFDS * CFDS; // je Zelle gleich viel Druck wie im Powder Toy: unsere Zelle fasst (8/4)² = 4× so viele Pixel
+    // (kein direkter Druck: die Flamme ist heißes Gas und heizt die Luft über den Wärmeaustausch – den Druck liefert die Zustandsgleichung)
     this.pvx[i] = this.pvx[i] * 0.2 + 0.9 * AIRV * this.vx[c];
     this.pvy[i] = this.pvy[i] * 0.2 + 0.9 * AIRV * this.vy[c] - 0.1;
     // Unterpixel-Bewegung: Teilchen haben keine Gleitkommaposition, also rücken sie mit der Wahrscheinlichkeit des Bruchteils ein Pixel weiter
