@@ -65,9 +65,10 @@ fn face(x:i32, y:i32, dx:i32, dy:i32, q:vec4f)->vec4f {
 fn temp(q:vec4f)->f32 { return pr(q) / max(q.x, 1e-3); }
 fn limit(q0:vec4f)->vec4f {
   var q = q0; q.x = clamp(q.x, 1e-2, 40.0);
-  var u = q.y / q.x; var v = q.z / q.x; let s = length(vec2f(u, v)); let sm = 6.0; if (s > sm) { u *= sm / s; v *= sm / s; q.y = q.x * u; q.z = q.x * v; }
-  let ke = 0.5 * q.x * (u*u + v*v); let e = clamp(q.w - ke, q.x * 0.05 / (G - 1.0), q.x * P.tmax / (G - 1.0));
-  q.w = e + ke; return q;
+  var u = q.y / q.x; var v = q.z / q.x; let s = length(vec2f(u, v)); let sm = 6.0;
+  let ke0 = 0.5 * q.x * (u*u + v*v); let e = clamp(q.w - ke0, q.x * 0.05 / (G - 1.0), q.x * P.tmax / (G - 1.0)); // innere Energie vor der Geschwindigkeitsbegrenzung
+  if (s > sm) { u *= sm / s; v *= sm / s; q.y = q.x * u; q.z = q.x * v; }
+  q.w = e + 0.5 * q.x * (u*u + v*v); return q; // begrenzte Bewegungsenergie wird nicht zu Wärme
 }
 @compute @workgroup_size(8,8) fn step(@builtin(global_invocation_id) g:vec3u) {
   if (g.x >= P.w || g.y >= P.h) { return; }
@@ -89,6 +90,7 @@ fn limit(q0:vec4f)->vec4f {
     if (inDom(x, y + 1) && !isS(x, y + 1)) { let n = at(x, y + 1); lu += vec2f(n.y, n.z) / max(n.x, 1e-2) - u0; }
     if (inDom(x, y - 1) && !isS(x, y - 1)) { let n = at(x, y - 1); lu += vec2f(n.y, n.z) / max(n.x, 1e-2) - u0; }
     let fr = exp(-P.drag * P.dt / P.tf);
+    let ke0 = 0.5 * (o.y * o.y + o.z * o.z) / max(o.x, 1e-2);
     o.y = (o.y + q.x * P.nu * lu.x * P.dt) * damp * fr; o.z = (o.z + q.x * P.nu * lu.y * P.dt) * damp * fr;
     // Auftrieb nur gegenüber der Umgebung (Mittel der Luft im Abstand 3): ein gleichmäßig warmer Raum steigt nicht als Ganzes, nur Blasen/Schwaden
     var rs = 0.0; var rn = 0.0;
@@ -100,6 +102,8 @@ fn limit(q0:vec4f)->vec4f {
       if (inDom(nx, ny) && !isS(nx, ny)) { rs += at(nx, ny).x; rn += 1.0; }
     }
     if (rn > 0.0) { o.z += (q.x - rs / rn) * P.grav * P.dt; }
+    // Reibung, Zähigkeit und Auftrieb sind rein mechanisch: sie ändern die Bewegungsenergie, nie die innere Energie (Wärme) → kein Aufheizen durch Reibung, keine Energie aus dem Nichts
+    o.w += 0.5 * (o.y * o.y + o.z * o.z) / max(o.x, 1e-2) - ke0;
     var lap = 0.0; let t0 = temp(q);
     if (inDom(x + 1, y) && !isS(x + 1, y)) { lap += temp(at(x + 1, y)) - t0; }
     if (inDom(x - 1, y) && !isS(x - 1, y)) { lap += temp(at(x - 1, y)) - t0; }
