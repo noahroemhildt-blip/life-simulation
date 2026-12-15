@@ -69,7 +69,7 @@ export const reactMethods = {
     this.moved[i] = this.frame;
     const h2 = rnd() < 0.5;
     if (h2) { this.place(n, ID.HYDR, temp[n] + wr.dT); this.moved[n] = this.frame; } else temp[n] += wr.dT;
-    this.hv[this.cell(x, y)] += wr.dT * 0.05 * AREA;
+    this.addAirHeat(this.cell(x, y), wr.dT * 0.05 * AREA, Math.max(temp[i], temp[n]) + wr.dT);
     this.addPressure(x, y, 0.15 + wr.blast * 0.3);
     if (h2 && rnd() < wr.ignite) this.ignite(n, nx, ny);
     if (wr.blast >= 1 && rnd() < wr.blast / 12) { this.blast(x, y, wr.blast * 1.5); this.place(n, ID.FIRE, 1500); }
@@ -131,7 +131,7 @@ export const reactMethods = {
       // Brennendes Gas: Flamme + heißes Reaktionsgas (CO₂ bzw. Wasserdampf); die Expansion erzeugt einen Druckpuls und erwärmt die Luft
       const old = this.temp[i];
       this.blast(x, y, (S.explosive || 1) * CHEM_P * gasBurn.p);
-      this.hv[this.cell(x, y)] += (S.explosive || 1) * 3 * AREA;
+      this.addAirHeat(this.cell(x, y), (S.explosive || 1) * 3 * AREA, 2400);
       this.place(i, ID.FIRE, S.key === 'HYDR' ? 2200 : thermal ? Math.max(old, FIRE_T0) : FIRE_T0 + FLAM[this.sub(i)] / 2); // wie im Powder Toy: die Gaswolke wird selbst zur Flamme
       this.life[i] = thermal ? 120 + ((rnd() * 50) | 0) : 180 + ((rnd() * 80) | 0);
       this.ctype[i] = 0;
@@ -166,7 +166,7 @@ export const reactMethods = {
     const c = this.cell(x, y);
     // Gasexpansion: Druckpuls ∝ freigesetzter Energie (1 Einheit ≈ 1 bar)
     this.blast(x, y, energy * CHEM_P);
-    this.hv[c] += energy * 4 * AREA;
+    this.addAirHeat(c, energy * 4 * AREA, 2600);
     for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) {
       if (!dx && !dy) continue;
       const nx = x + dx, ny = y + dy;
@@ -187,7 +187,7 @@ export const reactMethods = {
   /** Verbrennung von Feldgas: verbrannte Menge `mass` (Pixel-Einheiten) mit Sprengwert `ex` → Druckpuls und Lufterwärmung */
   burnBlast(this: Sim, x: number, y: number, mass: number, ex: number) {
     this.blast(x, y, mass * (ex || 1) * CHEM_P * gasBurn.p);
-    this.hv[this.cell(x, y)] += mass * (ex || 1) * 3 * AREA;
+    this.addAirHeat(this.cell(x, y), mass * (ex || 1) * 3 * AREA, 2400);
   },
 
   /** Elektrolyse: Strom zersetzt Wasser in H₂ + O₂ (2:1), Salzwasser in H₂ + Cl₂ */
