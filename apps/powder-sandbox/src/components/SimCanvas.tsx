@@ -73,6 +73,9 @@ export default function SimCanvas({ controls, onStatus, onSize, onNotice, onFxAu
   const simRef = useRef<Sim | null>(null);
   // WebGPU wird einmalig vorbereitet (async); bis dahin (undefined) startet die Zeichenschleife nicht, weil ein Canvas nur einen Kontexttyp haben kann
   const [gpu, setGpu] = useState<GpuResources | null | undefined>(undefined);
+  // Neuer Canvas (React-Key): ein Canvas behält seinen Kontexttyp (webgpu/webgl2/2d) für immer – nach Kontextverlust oder Wechsel des Grafikwegs braucht es einen frischen
+  const [canvasKey, setCanvasKey] = useState(0);
+  const recoverRef = useRef<{ times: number[] }>({ times: [] });
   useEffect(() => {
     let alive = true;
     const t = window.setTimeout(() => { if (alive) setGpu((g) => (g === undefined ? null : g)); }, 4000);
@@ -106,11 +109,31 @@ export default function SimCanvas({ controls, onStatus, onSize, onNotice, onFxAu
     // Luft als Strömungsmodell auf der GPU (nur mit WebGPU); ?air=cpu erzwingt die CPU-Luft
     let airG: GpuAir | null = null;
     const attachAir = (s: Sim) => {
-      airG?.destroy(); airG = null; s.gpuAir = null;
-      if (!gpu?.air || new URLSearchParams(location.search).get('air') === 'cpu') return;
+      try { airG?.destroy(); } catch { /* ignore */ } airG = null; s.gpuAir = null;
+      if (!gpu?.air || gpu.lost || new URLSearchParams(location.search).get('air') === 'cpu') return;
       try { airG = new GpuAir(gpu, gpu.air, s); s.gpuAir = airG; } catch (err) { console.warn('GPU-Luft aus', err); airG = null; }
     };
     attachAir(sim);
+    // Rückfall-Wiederherstellung: Ausfall der GPU-Luft ist meist vorübergehend (Fenster im Hintergrund, Treiberreset) → mehrfach neu versuchen, bevor es bei der CPU-Luft bleibt.
+    // Der Zustand geht nicht verloren: der CPU-Spiegel enthält die Luft und wird beim Neustart als Abweichung zur Umgebung in die neue GPU-Luft geschrieben.
+    const airRetry = { n: 0, at: 0, since: performance.now() };
+    const cpuAirForced = new URLSearchParams(location.search).get('air') === 'cpu';
+    // Grafikgerät verloren (Fenster geschlossen/Ruhezustand/Treiberreset) → neues Gerät holen, Effekt startet mit frischen Ressourcen neu; nach mehreren Fehlschlägen WebGL2/2D
+    let recovering = false;
+    const recoverGpu = () => {
+      if (recovering) return; recovering = true;
+      const now = performance.now(), R = recoverRef.current;
+      R.times = R.times.filter((t) => now - t < 120000); R.times.push(now);
+      if (R.times.length > 4) { onNotice('GPU keeps failing – switching to WebGL/CPU graphics'); setCanvasKey((k) => k + 1); setGpu(null); return; }
+      onNotice('GPU was reset – restarting graphics');
+      initWebGPU().then((r) => { if (r) setGpu(r); else { setCanvasKey((k) => k + 1); setGpu(null); } });
+    };
+    // WebGL2-Rückfall: Kontextverlust abfangen und nach der Wiederherstellung neu aufbauen (sonst bleibt das Bild schwarz)
+    const onGlLost = (e: Event) => { e.preventDefault(); };
+    const onGlRestored = () => { onNotice('Graphics context restored'); setCanvasKey((k) => k + 1); };
+    canvas.addEventListener('webglcontextlost', onGlLost); canvas.addEventListener('webglcontextrestored', onGlRestored);
+    const onVis = () => { if (document.visibilityState === 'visible' && gpu?.lost) recoverGpu(); };
+    document.addEventListener('visibilitychange', onVis);
     if (import.meta.env.DEV) (window as unknown as { __sim: () => Sim }).__sim = () => sim; // nur Entwicklung: Zugriff für Tests
 
     // Grafikkarte (WebGL2) wenn möglich, sonst wie bisher Canvas 2D. Vorschau von Linie/Kreis und Pinsel liegt auf einer eigenen Ebene darüber.
@@ -351,7 +374,13 @@ export default function SimCanvas({ controls, onStatus, onSize, onNotice, onFxAu
       if (pointer.down && c.tool === 'brush') paintLine();
       const cur = c.tool === 'zoom' ? (zoom.z > 1 && pointer.down ? 'grabbing' : 'zoom-in') : 'crosshair';
       if (canvas.style.cursor !== cur) canvas.style.cursor = cur;
-      if (airG?.failed) { airG.destroy(); airG = null; sim.gpuAir = null; onNotice('GPU air failed – using CPU air'); }
+      if (gpu?.lost) recoverGpu();
+      if (airG?.failed) {
+        try { airG.destroy(); } catch { /* ignore */ } airG = null; sim.gpuAir = null;
+        airRetry.n++; airRetry.at = performance.now() + 1500 * 3 ** (airRetry.n - 1);
+        onNotice(airRetry.n <= 3 ? 'GPU air interrupted – retrying' : 'GPU air failed – using CPU air');
+      } else if (!airG && !cpuAirForced && gpu?.air && !gpu.lost && airRetry.n > 0 && airRetry.n <= 3 && performance.now() > airRetry.at) { attachAir(sim); airRetry.since = performance.now(); }
+      else if (airG && airRetry.n && performance.now() - airRetry.since > 60000) airRetry.n = 0;
       if (c.stepOnce) { sim.step(); c.stepOnce = false; }
       else {
         // Zeitbudget statt blindem Nachholen: wird ein Schritt teuer, läuft die Simulation lieber etwas langsamer,
@@ -365,7 +394,8 @@ export default function SimCanvas({ controls, onStatus, onSize, onNotice, onFxAu
       const simView: View = c.view === 'flow' ? 'normal' : c.view;
       sim.gpuHaze = !!gfx; // Gasschwaden und Glühen mischt dann die Grafikkarte (spart das Abtasten je Pixel auf der CPU)
       sim.render(img.data, simView);
-      if (gfx) {
+      if (gfx && gpu?.lost && gfx instanceof GpuGfx) { /* Gerät weg: Erholung läuft, Bild bleibt kurz stehen */ }
+      else if (gfx) {
         try { gfx.render(sim, img.data, { ...c.gfx, fx: c.gfx.fx && !gfxFails && !guard.forceOff, view: c.view, zoom: zoom.z }); }
         catch (err) {
           // erster Fehler: Effekte aus, nur noch Skalierung; zweiter: Grafikkarten-Weg ganz aus (Neuladen nötig)
@@ -399,6 +429,7 @@ export default function SimCanvas({ controls, onStatus, onSize, onNotice, onFxAu
     return () => {
       airG?.destroy(); sim.gpuAir = null;
       cancelAnimationFrame(raf);
+      canvas.removeEventListener('webglcontextlost', onGlLost); canvas.removeEventListener('webglcontextrestored', onGlRestored); document.removeEventListener('visibilitychange', onVis);
       canvas.removeEventListener('pointerdown', onDown);
       canvas.removeEventListener('pointermove', onMove);
       canvas.removeEventListener('pointerup', onUp);
@@ -408,12 +439,13 @@ export default function SimCanvas({ controls, onStatus, onSize, onNotice, onFxAu
       canvas.removeEventListener('contextmenu', noMenu);
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [box, gpu]);
+  }, [box, gpu, canvasKey]);
 
   return (
     <div ref={wrapRef} className="flex-1 min-h-0 min-w-0 flex items-center justify-center bg-black/40 overflow-hidden">
       <div ref={stageRef} className="relative shrink-0">
         <canvas
+          key={canvasKey}
           ref={canvasRef}
           className="block cursor-crosshair touch-none"
           style={{ imageRendering: 'pixelated' }}

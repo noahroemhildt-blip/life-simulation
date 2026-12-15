@@ -28,11 +28,20 @@ import { ELEMENTS as E, ID } from './elements';
 
 /** Umrechnung Luftgeschwindigkeit → Pixel je Schritt (wie in den übrigen Gasen, siehe engine.ts) */
 const AIRV = 3;
+/** Obergrenze der Luftgeschwindigkeit (Zellen-Einheiten), die Flammen antreiben können */
+const FLAME_VMAX = 1.5;
 /** Flammbarkeit aus dem Powder Toy (Flammable, Tausendstel je Schritt und Flamme); eigene Stoffe ohne Entsprechung werden aus unserer Zahl abgeleitet */
 const TPT_FLAM: Record<string, number> = { WOOD: 20, PLNT: 20, DUST: 10, OIL: 20, GAS: 600, GUNP: 600, NITR: 1000, WAX: 5, INSL: 7, C4: 1000 };
 export const FLAM: number[] = E.map((e) => e.key in TPT_FLAM ? TPT_FLAM[e.key] : e.key === 'COAL' || !e.flammable ? 0 : e.flammable >= 0.8 ? Math.round(e.flammable * 600) : Math.round(10 + e.flammable * 40));
 /** Temperatur frisch entzündeter Flammen: R_TEMP + 400 K = 422 °C, dazu F/2 */
 export const FIRE_T0 = 422;
+/** Flammentemperatur je Brennstoff in °C (reale Größenordnungen: Holz/Pflanzen ≈ 1000, Kohlenwasserstoffe ≈ 1200–1950, Wasserstoff ≈ 2050, Schwarzpulver ≈ 2000 …).
+ *  Stoffe ohne Eintrag: 700 °C + Entzündlichkeit · 500. Die Flamme startet damit und kühlt über Wärmeabgabe an Umgebung ab. */
+const FLAME_T: Record<string, number> = {
+  WOOD: 1000, PLNT: 850, TREE: 1000, DPLT: 800, ALGA: 700, DUST: 900, COAL: 1250, OIL: 1200, HOIL: 1150, TAR: 1100, BENZ: 1400, ETHA: 1900, ACET: 1900, GLYC: 1300, HONY: 900,
+  GAS: 1950, PROP: 1980, BUTN: 1970, HYDR: 2050, WAX: 1000, INSL: 800, PLST: 900, FUSE: 900, GUNP: 2000, NITR: 2500, C4: 3000, NAPM: 1400, SULF: 1300, PHOS: 1500, IRNP: 1800, MGNS: 3000,
+};
+export const flameT = (sid: number) => { const e = E[sid]; return FLAME_T[e.key] ?? Math.round(700 + (e.flammable ?? 0.3) * 500); };
 
 export const fireMethods = {
   /** Eine Flamme je Schritt (FIRE.cpp, WATR.cpp, CO2.cpp, O2.cpp, H2.cpp). true = Flamme ist weg */
@@ -100,8 +109,8 @@ export const fireMethods = {
     if (l <= 0 || l >= 100) return false;
     this.life[i] = l - 1; this.chg[this.chk(i)] = 1; // brennende Kohle hält ihren Bereich wach
     const nx = x + (((rnd() * 3) | 0) - 1), ny = y + (((rnd() * 3) | 0) - 1);
-    if (nx >= 0 && ny >= 0 && nx < this.w && ny < this.h && !this.type[ny * this.w + nx]) this.place(ny * this.w + nx, ID.FIRE, FIRE_T0);
-    if (this.life[i] <= 0) { this.place(i, ID.FIRE, FIRE_T0); return true; }
+    if (nx >= 0 && ny >= 0 && nx < this.w && ny < this.h && !this.type[ny * this.w + nx]) this.place(ny * this.w + nx, ID.FIRE, FLAME_T.COAL);
+    if (this.life[i] <= 0) { this.place(i, ID.FIRE, FLAME_T.COAL); return true; }
     return false;
   },
 
@@ -112,6 +121,9 @@ export const fireMethods = {
     // – sonst ist die Rückkopplung Luft → Flamme → Luft größer als 1 und die Strömung schaukelt sich auf
     this.vx[c] = this.vx[c] * 0.97 + 0.04 * CFDS * CFDS * this.pvx[i] / AIRV;
     this.vy[c] = this.vy[c] * 0.97 + 0.04 * CFDS * CFDS * this.pvy[i] / AIRV;
+    // Dichte Flammenfelder (4 Flammen je Zelle) bringen die Rückkopplung über 1 – die Strömung schaukelt sich bis zu Hunderten Pixeln je Bild auf (Ölbrand): Obergrenze für die Luftgeschwindigkeit, die Flammen darin erzeugen
+    if (this.vx[c] > FLAME_VMAX) this.vx[c] = FLAME_VMAX; else if (this.vx[c] < -FLAME_VMAX) this.vx[c] = -FLAME_VMAX;
+    if (this.vy[c] > FLAME_VMAX) this.vy[c] = FLAME_VMAX; else if (this.vy[c] < -FLAME_VMAX) this.vy[c] = -FLAME_VMAX;
     // (kein direkter Druck: die Flamme ist heißes Gas und heizt die Luft über den Wärmeaustausch – den Druck liefert die Zustandsgleichung)
     this.pvx[i] = this.pvx[i] * 0.2 + 0.9 * AIRV * this.vx[c];
     this.pvy[i] = this.pvy[i] * 0.2 + 0.9 * AIRV * this.vy[c] - 0.1;

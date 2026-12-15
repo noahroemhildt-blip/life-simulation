@@ -4,7 +4,7 @@ import { AREA, ARX, CHEM_P, CLNE, FIELD_REACTIVE, FUEL_BY_ID, IRNP, MELT, NEUT, 
 import { ID, ELEMENTS as E } from './elements';
 import type { WaterRx } from './reactivity';
 import { GAS_OF } from './gasfield';
-import { FIRE_T0, FLAM } from './fire';
+import { FIRE_T0, FLAM, flameT } from './fire';
 
 export const reactMethods = {
   react(this: Sim, i: number, x: number, y: number, t: number, n: number): boolean {
@@ -132,7 +132,7 @@ export const reactMethods = {
       const old = this.temp[i];
       this.blast(x, y, (S.explosive || 1) * CHEM_P * gasBurn.p);
       this.addAirHeat(this.cell(x, y), (S.explosive || 1) * 3 * AREA, 2400);
-      this.place(i, ID.FIRE, S.key === 'HYDR' ? 2200 : thermal ? Math.max(old, FIRE_T0) : FIRE_T0 + FLAM[this.sub(i)] / 2); // wie im Powder Toy: die Gaswolke wird selbst zur Flamme
+      this.place(i, ID.FIRE, S.key === 'HYDR' ? 2200 : thermal ? Math.max(old, FIRE_T0) : flameT(this.sub(i))); // Flamme mit der Brenntemperatur des Stoffs: die Gaswolke wird selbst zur Flamme
       this.life[i] = thermal ? 120 + ((rnd() * 50) | 0) : 180 + ((rnd() * 80) | 0);
       this.ctype[i] = 0;
       // Kettenreaktion: brennbare Gas-Nachbarn im Umkreis 2 werden sofort über ihre Zündtemperatur gehoben → Flammenfront rast durch die Wolke
@@ -148,7 +148,7 @@ export const reactMethods = {
     if (S.key === 'HYDR') { this.setPhase(i, ID.WATR, 2, 1200); this.addPressure(x, y, 0.6); return; }
     const old = this.temp[i], f = FLAM[this.sub(i)];
     // Powder Toy: der Brennstoff selbst wird zur Flamme (kein Glutkörper, keine Asche, keine Holzkohle)
-    this.place(i, ID.FIRE, thermal ? Math.max(old, FIRE_T0) : FIRE_T0 + f / 2);
+    this.place(i, ID.FIRE, thermal ? Math.max(old, FIRE_T0) : flameT(this.sub(i)));
     this.life[i] = thermal ? 120 + ((rnd() * 50) | 0) : 180 + ((rnd() * 80) | 0);
     if (t === ID.NAPM) { this.life[i] = 320; this.temp[i] = 1250; }
     if (t === ID.FUSE) { this.life[i] = 25; this.temp[i] = 700; }
