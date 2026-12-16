@@ -12,6 +12,7 @@
  * Zeitschritt: aus der größten Wellengeschwindigkeit (heißeste Zelle, schnellste Strömung) wird die Zahl der Teilschritte so gewählt, dass die CFL-Zahl ≤ 0,3 bleibt.
  */
 import { AMBIENT, CELL, MAX_P, MIN_P, airCfg } from '../sim/engine';
+import { airTimeStep } from '../sim/pressure-motion';
 import type { Sim } from '../sim/engine';
 import type { GpuResources } from './gfx-gpu';
 
@@ -243,7 +244,9 @@ export class GpuAir {
     this.q.writeBuffer(this.delta, 0, dd); this.q.writeBuffer(this.porous, 0, this.porData);
     // Teilschritte aus der größten Wellengeschwindigkeit
     const cmax = Math.sqrt(GAMMA * Math.min(TMAX, Math.max(1, (maxT + 273.15) / T0) * (1 + maxP))), umax = maxV / VEL;
-    const total = TF * this.frames, N = Math.max(2, Math.min(MAX_SUB, Math.ceil((total * (cmax + umax)) / CFL))), dt = total / N;
+    // Rusanov flux in 2D needs the sum of both directional wave speeds, with headroom for evolution.
+    const speed = 1.1 * (2 * cmax + umax);
+    const { steps: N, dt } = airTimeStep(TF * this.frames, speed, MAX_SUB, CFL);
     this.lastSub = N; this.frames = 0;
     this.uni(0, dt, 0); this.uni(1, dt, 1);
     const enc = this.d.createCommandEncoder(), wx = Math.ceil(this.cw / 8), wy = Math.ceil(this.ch / 8);
