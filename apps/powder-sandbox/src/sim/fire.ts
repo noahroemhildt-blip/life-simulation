@@ -41,6 +41,13 @@ const FLAME_T: Record<string, number> = {
   WOOD: 1000, PLNT: 850, TREE: 1000, DPLT: 800, ALGA: 700, DUST: 900, COAL: 1250, OIL: 1200, HOIL: 1150, TAR: 1100, BENZ: 1400, ETHA: 1900, ACET: 1900, GLYC: 1300, HONY: 900,
   GAS: 1950, PROP: 1980, BUTN: 1970, HYDR: 2050, WAX: 1000, INSL: 800, PLST: 900, FUSE: 900, GUNP: 2000, NITR: 2500, C4: 3000, NAPM: 1400, SULF: 1300, PHOS: 1500, IRNP: 1800, MGNS: 3000,
 };
+/** Brenndauer einer Flamme in Schritten je Brennstoff: Gase und leichte Flüssigkeiten flackern kurz auf, Holz, Wachs und Teer brennen lange (Richtwerte nach Abbrandrate, je ±25 % gestreut).
+ *  Stoffe ohne Eintrag: 140 + (1 − Entzündlichkeit) · 240 – leicht entzündliches brennt schneller ab. */
+const BURN_T: Record<string, number> = {
+  GAS: 80, PROP: 90, BUTN: 90, HYDR: 120, ETHA: 130, ACET: 90, BENZ: 100, OIL: 260, HOIL: 340, TAR: 420, GLYC: 300, HONY: 200, WAX: 520,
+  WOOD: 420, TREE: 380, TBUD: 420, PLNT: 200, DPLT: 160, ALGA: 150, INSL: 220, PLST: 300, ASPH: 380, DUST: 40, PHOS: 160, SULF: 200, GRPH: 600, SILA: 180,
+};
+export const burnFrames = (sid: number, rnd: number) => { const e = E[sid]; return Math.round((BURN_T[e.key] ?? 140 + (1 - Math.min(1, e.flammable ?? 0.3)) * 240) * (0.75 + rnd * 0.5)); };
 export const flameT = (sid: number) => { const e = E[sid]; return FLAME_T[e.key] ?? Math.round(700 + (e.flammable ?? 0.3) * 500); };
 
 export const fireMethods = {

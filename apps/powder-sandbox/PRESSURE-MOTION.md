@@ -20,3 +20,11 @@ Wasser-Leistungsszene (384×240, GPU_HAZE=1, N=60, zwei abwechselnde Läufe): vo
 Bekannter Altbefund: Die Materialklassen-Erwartung in `br.cjs` schlägt auch im unveränderten main fehl (GLAS und WOOD brechen im kurzen Versuch beide nicht). Bruchregeln und diese Erwartung wurden nicht geändert. Feuer-/CO₂-Prüfung besteht mit unveränderter Gasbewegung. Die zufallsabhängige Rohrprüfung verwendet jetzt eine feste Zufallsfolge (4242); unveränderte und neue Version erfüllen dabei dieselben unveränderten Schwellen.
 
 Nicht Bestandteil: Feuerdarstellung, frühere Grafik-PRs, Bruch-Neuentwurf oder thermische Energiegrenzen.
+
+## Ursache des Karomusters / Kollapses bei Sprengungen (Rückstau)
+
+Bei langsamer GPU stauen sich Bilder auf (`frames > 1`). Die alte Schrittwahl teilte die aufgestaute Zeit auf höchstens 72 Teilschritte; war das Budget zu klein, wurde der Zeitschritt größer als die CFL-Grenze → Rusanov/MUSCL schwingt schachbrettartig auf, Druck springt auf ±Grenze, Temperatur kippt überall auf Mindest-/Höchstwert. Messung (Harness, 80×28 Pixel C4 im geschlossenen Kasten, Rückstau 3 Bilder je Schritt): alt Karo-Maß 1,93, 12 000 Extremzellen, Mitteltemperatur −214 °C; neu Karo-Maß ≤ 0,01, keine Extremzellen. Neue Schrittwahl: `airTimeStep` mit 2D-Wellengeschwindigkeit (2c + u), dt nie über der Sicherheitsgrenze, überzählige Zeit wird verworfen.
+
+## Brenntemperatur und Brenndauer je Stoff
+
+`flameT(sid)` (Flammentemperatur) und `burnFrames(sid, r)` (Brenndauer in Schritten, ±25 % gestreut) in `sim/fire.ts`: Gase und leichte Flüssigkeiten flackern kurz (≈ 80–130), Öl ≈ 260, Holz ≈ 420, Wachs ≈ 520; Stoffe ohne Eintrag: 140 + (1 − Entzündlichkeit) · 240. Test: `tests/checks/brenndauer.cjs`.
