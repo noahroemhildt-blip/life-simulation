@@ -195,8 +195,12 @@ export class GpuAir {
     const n = this.n, q0 = new Float32Array(n * 4); for (let i = 0; i < n; i++) { q0[i * 4] = 1; q0[i * 4 + 3] = 1 / (GAMMA - 1); }
     this.q.writeBuffer(this.A, 0, q0);
     this.baseP.fill(0); this.baseU.fill(0); this.baseV.fill(0); this.baseH.fill(AMBIENT); this.sentMask.fill(0);
-    this.ready = false; this.inflight = false; void sim;
+    // Läuft noch eine Rückleseanfrage (mapAsync), darf der Puffer nicht neu belegt werden (sonst "buffer already mapping" → Ausfall):
+    // Ergebnis wird in frame() verworfen, erst danach geht es mit einem frischen Schritt weiter
+    if (this.inflight) this.dropResult = true; else this.ready = false;
+    void sim;
   }
+  private dropResult = false;
 
   private uni(k: number, dt: number, mode: number) {
     const b = new ArrayBuffer(U_BYTES), u = new Uint32Array(b), f = new Float32Array(b);
@@ -208,7 +212,11 @@ export class GpuAir {
   frame(sim: Sim) {
     if (this.failed) return;
     this.frames++;
-    if (this.inflight) { if (!this.ready) return; this.merge(sim); }
+    if (this.inflight) {
+      if (!this.ready) return;
+      if (this.dropResult) { try { this.stage.unmap(); } catch { /* ignore */ } this.dropResult = false; this.inflight = false; this.ready = false; this.frames = 1; }
+      else this.merge(sim);
+    }
     this.submit(sim);
   }
 

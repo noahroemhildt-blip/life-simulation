@@ -51,7 +51,7 @@ const count = (q, id) => { let n = 0; for (let i = 0; i < q.type.length; i++) if
   for (let f = 0; f < 2500; f++) q.step();
   const n = { PLNK: count(q, ID.PLNK), HWAL: count(q, ID.HWAL), HDOR: count(q, ID.HDOR), HROF: count(q, ID.HROF), HBED: count(q, ID.HBED) };
   console.log(JSON.stringify(n));
-  ok('Haus mit Plattform, Wänden, Türen, Dach und Bett gebaut', n.PLNK >= 9 && n.HWAL >= 4 && n.HDOR >= 6 && n.HROF >= 21 && n.HBED >= 2);
+  ok('Haus mit Plattform, Rampen, Wänden, Türen, Dach und Bett gebaut', n.PLNK >= 11 && n.HWAL >= 4 && n.HDOR >= 6 && n.HROF >= 21 && n.HBED >= 2);
   ok('Dorfbewohner leben nach dem Bau noch', q.villagers.length >= 1);
 }
 // Schlafen: Dorfbewohner neben einem leeren Bett legen sich gelegentlich hin (20–60 s) und stehen wieder auf
