@@ -189,10 +189,13 @@ export function collapseIfUnsupported(sim: Sim, start: number) {
       else if (dy === 1 && dx === 0 && tj && STATE[tj] !== S_GAS && STATE[tj] !== S_LIQUID && tj !== ID.GRAS) return; // steht auf Boden/Bauwerk
     }
   }
-  for (const c of seen) { sim.place(c, ID.DPLT, sim.temp[c]); sim.moved[c] = sim.frame; }
+  for (const c of seen) { if (type[c] === ID.LEAF) { type[c] = 0; sim.chg[sim.chk(c)] = 1; } else { sim.place(c, ID.DUST, sim.temp[c]); sim.moved[c] = sim.frame; } } // kein Biogas-Pfad: Laub verschwindet, Holz fällt als Staub
 }
 
 // ───────────────────────────── Gras, Weizen, Laub ─────────────────────────────
+/** Abgestorbenes Leben verschwindet einfach (verrottet nicht über die Biogas-Kette) */
+function vanish(sim: Sim, i: number) { sim.type[i] = 0; sim.chg[sim.chk(i)] = 1; }
+
 export function lifeStep2(sim: Sim, i: number, x: number, y: number, t: number) {
   const { w, h, type } = sim;
   if (t === ID.TREE) {
@@ -202,14 +205,14 @@ export function lifeStep2(sim: Sim, i: number, x: number, y: number, t: number) 
   if (t === ID.LEAF) {
     if (rnd() > 0.01) return;
     for (let dy = -8; dy <= 8; dy += 2) for (let dx = -8; dx <= 8; dx += 2) { const xx = x + dx, yy = y + dy; if (xx >= 0 && yy >= 0 && xx < w && yy < h && WOODY(type[yy * w + xx])) return; }
-    if (rnd() < 0.3) sim.change(i, 'DPLT');
+    if (rnd() < 0.3) vanish(sim, i);
     return;
   }
   if (t === ID.GRAS) {
     if (rnd() > 0.012) return;
     const below = y + 1 < h ? type[i + w] : 0;
-    if (!(isGroundType(below) || below === ID.GRAS)) { if (rnd() < 0.2) sim.change(i, 'DPLT'); return; }
-    if (!(moistNear(sim, x, y, 4) || rootsReach(sim, x, y))) { if (rnd() < 0.08) sim.change(i, 'DPLT'); return; }
+    if (!(isGroundType(below) || below === ID.GRAS)) { if (rnd() < 0.2) vanish(sim, i); return; }
+    if (!(moistNear(sim, x, y, 4) || rootsReach(sim, x, y))) { if (rnd() < 0.08) vanish(sim, i); return; }
     const dx = ((rnd() * 3) | 0) - 1, dy = rnd() < 0.3 ? -1 : 0, nx = x + dx, ny = y + dy;
     if ((!dx && !dy) || nx < 1 || ny < 1 || nx >= w - 1 || ny + 1 >= h) return;
     const j = ny * w + nx;
@@ -221,23 +224,23 @@ export function lifeStep2(sim: Sim, i: number, x: number, y: number, t: number) 
     return;
   }
   if (t === ID.WSED) {
-    if (rnd() > 0.02) return;
+    if (rnd() > 0.004) return;
     if (y + 1 >= h || !isGroundType(type[i + w]) || !(sim.wet[i + w] > 20 || moistNear(sim, x, y, 2))) return;
     sim.place(i, ID.WHET, sim.temp[i]); sim.ctype[i] = 3 + ((rnd() * 5) | 0); sim.moved[i] = sim.frame;
     return;
   }
   if (t === ID.WHET) {
-    if (rnd() > 0.03) return;
-    if (!(rootsReach(sim, x, y) || moistNear(sim, x, y, 3))) { if (rnd() < 0.08) sim.change(i, 'DPLT'); return; }
+    if (rnd() > 0.006) return;
+    if (!(rootsReach(sim, x, y) || moistNear(sim, x, y, 3))) { if (rnd() < 0.08) vanish(sim, i); return; }
     const up = y > 0 ? type[i - w] : 1;
     if (sim.ctype[i] > 0 && up === 0) { const j = i - w; sim.place(j, ID.WHET, sim.temp[i]); sim.ctype[j] = sim.ctype[i] - 1; sim.ctype[i] = 0; sim.moved[j] = sim.frame; return; }
     if (up === ID.WRIP) { sim.change(i, 'WRIP'); return; }
-    if (sim.ctype[i] === 0 && up !== ID.WHET && rnd() < 0.12) sim.change(i, 'WRIP');
+    if (sim.ctype[i] === 0 && up !== ID.WHET && rnd() < 0.03) sim.change(i, 'WRIP');
     return;
   }
   if (t === ID.WRIP) {
     if (rnd() > 0.02) return;
-    if (y + 1 < h) { const b = type[i + w]; if (!(isGroundType(b) || b === ID.WHET || b === ID.WRIP || b === ID.GRAS)) sim.change(i, 'DPLT'); }
+    if (y + 1 < h) { const b = type[i + w]; if (!(isGroundType(b) || b === ID.WHET || b === ID.WRIP || b === ID.GRAS)) vanish(sim, i); }
   }
 }
 
@@ -257,7 +260,7 @@ export function spawnVillager(sim: Sim, i: number) {
 }
 /** Nach dem Laden: aus den gespeicherten VILG-Pixeln (Fußpixel ctype 0) wieder Agenten machen, Pixel löschen (werden neu gezeichnet) */
 export function rebuildVillagers(sim: Sim) {
-  sim.villagers = []; sim.trees = [];
+  sim.villagers = []; sim.trees = []; sim.vstack = [];
   const { type, ctype } = sim;
   for (let i = 0; i < type.length; i++) if (type[i] === ID.VILG) { if (ctype[i] === 0) spawnVillager(sim, i); type[i] = 0; }
 }
@@ -271,7 +274,8 @@ export function villagerStep(sim: Sim) {
   if (!vs.length || sim.frame % VTICK) return;
   const { w, h, type } = sim;
   // 1) eigene Pixel löschen
-  for (const v of vs) { for (const c of v.drawn) if (type[c] === ID.VILG) { type[c] = 0; sim.chg[sim.chk(c)] = 1; } v.drawn.length = 0; }
+  const stack = sim.vstack;
+  while (stack.length) { const e = stack.pop()!; if (type[e.c] !== ID.VILG) continue; type[e.c] = e.t; sim.ctype[e.c] = e.ct; sim.life[e.c] = e.l; sim.shade[e.c] = e.s; sim.wet[e.c] = e.wt; sim.temp[e.c] = e.tp; sim.chg[sim.chk(e.c)] = 1; }
   const at = (x: number, y: number) => (x < 0 || y < 0 || x >= w || y >= h ? ID.WALL : type[y * w + x]);
   const free = (x: number, y: number) => passable(at(x, y));
   const canStand = (x: number, y: number) => free(x, y) && free(x, y - 1) && free(x, y - 2);
@@ -308,8 +312,9 @@ export function villagerStep(sim: Sim) {
       }
       return best;
     };
+    const ownCol = (c: number) => c % w === v.x && ((c / w) | 0) >= v.y - 2 && ((c / w) | 0) <= v.y; // eigene Zellen nie bebauen
     if (v.water) {
-      const c = reachScan((t, c) => t === ID.SAND && sim.wet[c] <= 5 && c - w >= 0 && type[c - w] === 0);
+      const c = reachScan((t, c) => t === ID.SAND && sim.wet[c] <= 5 && c - w >= 0 && type[c - w] === 0 && !ownCol(c - w));
       if (c >= 0 && rnd() < 0.6) { sim.place(c - w, ID.WATR, 22); sim.moved[c - w] = sim.frame; v.water = false; acted = true; }
     }
     if (!acted && !v.plan) {
@@ -322,13 +327,18 @@ export function villagerStep(sim: Sim) {
       }
     }
     if (!acted && !v.plan && v.inv < 120) {
-      const wd = reachScan((t) => t === ID.WOOD || t === ID.BWOD);
-      if (wd >= 0 && rnd() < 0.5) { type[wd] = 0; sim.chg[sim.chk(wd)] = 1; v.inv += WOOD_BLOCKS; collapseIfUnsupported(sim, wd - w); for (const o of [wd - 1, wd + 1]) collapseIfUnsupported(sim, o); acted = true; }
+      const wd = reachScan((t) => t === ID.WOOD || t === ID.BWOD || t === ID.LEAF);
+      if (wd >= 0 && rnd() < 0.5) {
+        const leaf = type[wd] === ID.LEAF; type[wd] = 0; sim.chg[sim.chk(wd)] = 1;
+        if (leaf) v.inv += 1; // Laub gibt 1 Block, Holz 6
+        else { v.inv += WOOD_BLOCKS; collapseIfUnsupported(sim, wd - w); for (const o of [wd - 1, wd + 1]) collapseIfUnsupported(sim, o); }
+        acted = true;
+      }
     }
     if (!acted && !v.plan && rnd() < 0.15) { // Weizen säen auf nassem Pulver
       const crowd = reachScan((t) => t === ID.WSED || t === ID.WHET || t === ID.WRIP, -3, 3, -4, 0);
       if (crowd < 0) {
-        const g = reachScan((t, c) => isGroundType(t) && STATE[t] === S_POWDER && sim.wet[c] > 20 && c - w >= 0 && type[c - w] === 0, -4, 4, -1, 2);
+        const g = reachScan((t, c) => isGroundType(t) && STATE[t] === S_POWDER && sim.wet[c] > 20 && c - w >= 0 && type[c - w] === 0 && !ownCol(c - w), -4, 4, -1, 2);
         if (g >= 0) { sim.place(g - w, ID.WSED, 22); sim.moved[g - w] = sim.frame; acted = true; }
       }
     }
@@ -371,12 +381,13 @@ export function villagerStep(sim: Sim) {
     if (rnd() < 0.15) continue; // kurz stehenbleiben
     walk(v, v.dir, canStand, supported, at, false);
   }
-  // Zeichnen (nur auf leere Zellen)
+  // Zeichnen: immer sichtbar, auch über Wasser, Weizen, Türen, Betten
   for (const v of vs) {
     const cells: number[][] = v.sleep > 0 && v.bed >= 0 ? [[v.x, v.y - 1, 0], [v.x + 1, v.y - 1, 2]] : [[v.x, v.y, 0], [v.x, v.y - 1, 1], [v.x, v.y - 2, 2]];
     for (const [x, y, part] of cells) {
       if (x < 0 || y < 0 || x >= w || y >= h) continue;
-      const c = y * w + x; if (type[c] !== 0) continue;
+      const c = y * w + x; if (!passable(type[c])) continue;
+      stack.push({ c, t: type[c], ct: sim.ctype[c], l: sim.life[c], s: sim.shade[c], wt: sim.wet[c], tp: sim.temp[c] }); // darunterliegendes merken, beim Löschen wiederherstellen
       sim.vdraw = true; sim.place(c, ID.VILG, 36); sim.vdraw = false; sim.ctype[c] = part; sim.shade[c] = part === 2 ? 250 : part === 1 ? 130 : 60; sim.moved[c] = sim.frame;
       v.drawn.push(c);
     }
