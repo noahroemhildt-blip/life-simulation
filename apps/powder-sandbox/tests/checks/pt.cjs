@@ -1,3 +1,5 @@
+// Reproducible movement: compare revisions with the same random sequence.
+let seed = 4242; Math.random = () => { seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0; return seed / 4294967296; };
 const dir=process.argv[2]; const { Sim } = require(dir+'/engine.js'); const { ID } = require(dir+'/elements.js');
 const ok=(n,c)=>console.log((c?'OK  ':'FEHLER ')+n); const w=120,h=60;
 const box=(s)=>{for(let x=0;x<w;x++){s.paint(x,0,0,'WALL');s.paint(x,h-1,0,'WALL');}for(let y=0;y<h;y++){s.paint(0,y,0,'WALL');s.paint(w-1,y,0,'WALL');}};
