@@ -362,7 +362,7 @@ export function villagerStep(sim: Sim) {
     // Neues Haus planen
     if (v.inv >= houseCost() && rnd() < 0.08) { const p = planHouse(sim, v); if (p) { v.plan = p; continue; } }
     // Richtung: manchmal zu Holz in 16 Pixeln Umkreis, sonst Zufall
-    if (rnd() < 0.08) v.dir = -v.dir;
+    if (rnd() < 0.012) v.dir = -v.dir; // lange Strecken in eine Richtung (~80 Schritte)
     else if (rnd() < 0.1 && v.inv < 120) {
       let wx = 0;
       for (let dy = -6; dy <= 1 && !wx; dy++) for (let dx = -16; dx <= 16; dx++) { const t = at(v.x + dx, v.y + dy); if (t === ID.WOOD || t === ID.BWOD) { wx = dx || 0; break; } }
@@ -417,7 +417,10 @@ function planHouse(sim: Sim, v: Villager): Villager['plan'] {
     for (const o of sim.villagers) { if (o !== v && o.plan && Math.abs(o.plan.cx - cx) < 16) { ok = false; break; } if (o !== v && Math.abs(o.x - cx) < 7 && o.y > y0 - 10 && o.y < y0 + 3) { ok = false; break; } }
     if (!ok) continue;
     const [PL, WA, RO, BE, DO] = HOUSE_ID(), x0 = cx - 4, bl: { c: number; id: number }[] = [], put = (x: number, y: number, id: number) => bl.push({ c: y * w + x, id });
-    for (let x = x0; x <= x0 + 8; x++) put(x, y0, PL);
+    // Boden unter der Plattform und Rampen auf beiden Seiten (Stufen von höchstens 1 Pixel, bis zum Gelände hinunter)
+    const fillDown = (x: number, y: number) => { put(x, y, PL); for (let yy = y + 1; yy <= y + 4; yy++) { const t = type[yy * w + x]; if (t === 0 || STATE[t] === S_GAS) put(x, yy, PL); else break; } };
+    for (let x = x0; x <= x0 + 8; x++) fillDown(x, y0);
+    for (const sgn of [-1, 1]) { const xe = sgn < 0 ? x0 : x0 + 8; fillDown(xe + sgn, y0); const t1 = type[(y0 + 1) * w + xe + 2 * sgn]; if (t1 === 0 || STATE[t1] === S_GAS) fillDown(xe + 2 * sgn, y0 + 1); }
     for (let r = 1; r <= 5; r++) for (const x of [x0, x0 + 8]) put(x, y0 - r, r <= 3 ? DO : WA);
     for (let x = x0 - 1; x <= x0 + 9; x++) put(x, y0 - 6, RO);
     for (let x = x0 + 1; x <= x0 + 7; x++) put(x, y0 - 7, RO);
