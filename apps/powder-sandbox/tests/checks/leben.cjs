@@ -67,3 +67,24 @@ const count = (q, id) => { let n = 0; for (let i = 0; i < q.type.length; i++) if
   ok('Dorfbewohner schläft im Bett, höchstens 60 s am Stück', slept > 0 && maxSleep <= 60 * 60 / 4);
   ok('Dorfbewohner schläft mindestens 20 s', maxSleep >= 20 * 60 / 4 - 1);
 }
+// Sichtbarkeit und Verrotten
+{
+  const q = world(true);
+  for (let y = 117; y < 120; y++) for (let x = 140; x < 160; x++) q.place(y * w + x, ID.WATR, 22);
+  for (let y = 116; y < 120; y++) q.place(y * w + 130, ID.WHET, 22);
+  q.place(116 * w + 145, ID.VILG, 22);
+  let hidden = 0, n = 0;
+  for (let f = 0; f < 2500; f++) { q.step(); if (f > 8 && f % 4 === 1 && q.villagers[0]) { n++; const v = q.villagers[0]; let c = 0; for (let k = 0; k < 3; k++) if (q.type[(v.y - k) * w + v.x] === ID.VILG) c++; if (c < 3 && !(v.sleep > 0)) hidden++; } }
+  ok('Dorfbewohner sind immer voll sichtbar (' + hidden + '/' + n + ' unvollständig)', hidden === 0);
+  const q2 = world(); q2.place(119 * w + 150, ID.GRAS, 22); for (let i = 0; i < 20; i++) q2.place(100 * w + 140 + i, ID.LEAF, 22);
+  for (let f = 0; f < 1500; f++) q2.step();
+  const bio = ['DPLT', 'SILA', 'SLRY', 'HYDL', 'ACDS', 'FERM', 'DIGE'].reduce((s, k) => s + count(q2, ID[k]), 0);
+  ok('Abgestorbenes Leben verrottet nicht über die Biogas-Kette', bio === 0);
+  ok('Nichts im Lebenssystem stirbt von selbst (Gras ' + count(q2, ID.GRAS) + ', Laub ' + count(q2, ID.LEAF) + ')', count(q2, ID.GRAS) >= 1 && count(q2, ID.LEAF) === 20);
+  // Weizen: gelbe Vorstufe ca. 30 s
+  const q3 = world(true); for (let y = 100; y < 120; y++) q3.place(y * w + 100, ID.WHET, 22);
+  q3.place(99 * w + 100, ID.WYEL, 22); q3.ctype[99 * w + 100] = 1800;
+  for (let f = 0; f < 1700; f++) q3.step(); const early = count(q3, ID.WRIP);
+  for (let f = 0; f < 400; f++) q3.step();
+  ok('Weizen bleibt rund 30 s gelb, dann erntbar (nach 28 s ' + early + ' reif, danach ' + count(q3, ID.WRIP) + ')', early === 0 && count(q3, ID.WRIP) > 0);
+}
