@@ -1,3 +1,4 @@
+import { rebuildVillagers } from './life';
 import { Rule, sanitizeRule } from './logic';
 import { ELEMENTS, ID } from './elements';
 import { GAS_SPECIES, gasPixels } from './gasfield';
@@ -269,6 +270,7 @@ export function loadSnapshot(snap: unknown): { sim: Sim; skipped: number } {
   if (px.latent) { const l = decode(px.latent, 'float32', n, 'pixels.latent'); for (let i = 0; i < n; i++) if (!Number.isFinite(l[i]) || l[i] < 0) l[i] = 0; sim.lat.set(l); }
   if (px.wet) sim.wet.set(decode(px.wet, 'uint8', n, 'pixels.wet'));
   if (px.dmg) sim.dmg.set(decode(px.dmg, 'uint8', n, 'pixels.dmg'));
+  rebuildVillagers(sim); // Bewohner sind Agenten: aus den gespeicherten VILG-Pixeln neu aufbauen
 
   const hv = decode(air.temperatureC, 'float32', cn, 'air.temperatureC');
   for (let i = 0; i < cn; i++) if (!Number.isFinite(hv[i])) hv[i] = 22;
