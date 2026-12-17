@@ -1,7 +1,8 @@
 import { useEffect, useRef, useState } from 'react';
-import { Brush, Circle, Minus, Mountain, Settings, Trash2 } from 'lucide-react';
+import { BoxSelect, Brush, Circle, ClipboardPaste, Copy, FolderOpen, Minus, Mountain, Redo2, Scissors, Settings, Trash2, Undo2 } from 'lucide-react';
 import { cn } from '@project/components/lib/utils';
-import { GfxSettings, Tool } from './SimCanvas';
+import { Controls, GfxSettings, Status, Tool } from './SimCanvas';
+import Library from './Library';
 import Mini from './Mini';
 import TuningPanel from './TuningPanel';
 import { CUSTOM, FORMATS, MAX_PIXELS, MAX_SIDE, MIN_SIDE, RESOLUTIONS, Size, clampSize, describeSize, sizeFor } from '../sim/worldformat';
@@ -16,16 +17,39 @@ interface Props {
   applyWorld: (w: number, h: number) => void;
   /** Grafik-Einstellungen (Effekte, Nacht, Bildwackeln) */
   gfx: GfxSettings; setGfx: (g: Partial<GfxSettings>) => void;
+  /** Bearbeitung: Rückgängig/Wiederholen, Auswahl, Zwischenablage, Bibliothek */
+  status: Status;
+  act: (a: NonNullable<Controls['selAct']>) => void;
+  undo: () => void; redo: () => void;
+  controls: React.MutableRefObject<Controls>;
+  loadSlot: (id: number) => Promise<void>;
+  exportSave: () => void; importSave: () => void;
+  notice: (msg: string) => void;
 }
 
 /** Rechte Leiste im Stil der unteren: Zeichenwerkzeuge, Löschen, Seed, Welt-Einstellungen (Zahnrad) */
 export default function SideBar(p: Props) {
   const [open, setOpen] = useState(false);
+  const [lib, setLib] = useState(false);
+  const st = p.status;
   return (
     <div data-sidebar className="relative flex w-16 shrink-0 select-none flex-col items-center gap-1 bg-card px-1 py-1.5">
       <Mini title="Normal (B): free brush" onClick={() => p.setTool('brush')} active={p.tool === 'brush'}><Brush className="h-3.5 w-3.5" /></Mini>
       <Mini title="Line (L): drag from start to end · right button erases" onClick={() => p.setTool('line')} active={p.tool === 'line'}><Minus className="h-3.5 w-3.5 -rotate-45" /></Mini>
       <Mini title="Circle (O): drag from centre to edge · Shift = filled · right button erases" onClick={() => p.setTool('circle')} active={p.tool === 'circle'}><Circle className="h-3.5 w-3.5" /></Mini>
+      <Mini title="Select (S): drag a rectangle · Ctrl+C copy · Ctrl+X cut · Delete erases · Ctrl+V paste" onClick={() => p.setTool('select')} active={p.tool === 'select'}><BoxSelect className="h-3.5 w-3.5" /></Mini>
+      <div className="my-0.5 h-px w-6 bg-border" />
+      <div className="flex flex-wrap justify-center gap-1">
+        <Mini title={`Undo (Ctrl+Z) · ${st.undo ?? 0} step(s) left`} onClick={p.undo}><Undo2 className={cn('h-3.5 w-3.5', !st.undo && 'opacity-40')} /></Mini>
+        <Mini title={`Redo (Ctrl+Y / Ctrl+Shift+Z) · ${st.redo ?? 0} step(s)`} onClick={p.redo}><Redo2 className={cn('h-3.5 w-3.5', !st.redo && 'opacity-40')} /></Mini>
+        <Mini title="Copy selection (Ctrl+C)" onClick={() => p.act('copy')}><Copy className={cn('h-3.5 w-3.5', !st.sel && 'opacity-40')} /></Mini>
+        <Mini title="Cut selection (Ctrl+X)" onClick={() => p.act('cut')}><Scissors className={cn('h-3.5 w-3.5', !st.sel && 'opacity-40')} /></Mini>
+        <Mini title="Paste (Ctrl+V): click to place, Shift+click replaces the whole rectangle, Esc ends" onClick={() => p.act('paste')} active={!!st.pasting}><ClipboardPaste className={cn('h-3.5 w-3.5', !st.clip && 'opacity-40')} /></Mini>
+        <Mini title="Rotate the copied area 90° (R)" onClick={() => p.act('rotate')}><span className="text-sm leading-none">↻</span></Mini>
+        <Mini title="Mirror left–right (M)" onClick={() => p.act('flipH')}><span className="text-sm leading-none">⇋</span></Mini>
+        <Mini title="Flip top–bottom (Shift+M)" onClick={() => p.act('flipV')}><span className="text-sm leading-none">⇅</span></Mini>
+      </div>
+      <Mini title="Library: saves in this browser, file export/import, templates" onClick={() => setLib((o) => !o)} active={lib}><FolderOpen className="h-3.5 w-3.5" /></Mini>
       <div className="my-0.5 h-px w-6 bg-border" />
       <Mini title="Clear (C)" onClick={p.clear}><Trash2 className="h-3.5 w-3.5" /></Mini>
       <div className="my-0.5 h-px w-6 bg-border" />
@@ -34,6 +58,7 @@ export default function SideBar(p: Props) {
       <Mini title="Generate world from seed (G): caves, earth layers, surface, water – replaces everything" onClick={p.generate}><Mountain className="h-3.5 w-3.5" /></Mini>
       <div className="mt-auto" />
       <Mini title="Settings: graphics, world format, resolution and physics tuning" onClick={() => setOpen((o) => !o)} active={open}><Settings className="h-3.5 w-3.5" /></Mini>
+      {lib && <Library controls={p.controls} onClose={() => setLib(false)} loadSlot={p.loadSlot} exportSave={p.exportSave} importSave={p.importSave} notice={p.notice} hasSel={!!st.sel} hasClip={!!st.clip} />}
       {open && <WorldSettings world={p.world} gfx={p.gfx} setGfx={p.setGfx} onClose={() => setOpen(false)} onApply={(w, h) => { p.applyWorld(w, h); setOpen(false); }} />}
     </div>
   );

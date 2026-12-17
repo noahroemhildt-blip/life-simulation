@@ -2,7 +2,11 @@ import { soundSample, soundStart } from './sound';
 import { Rule } from '../sim/logic';
 import { useEffect, useRef, useState } from 'react';
 import { Sim, View } from '../sim/engine';
-import { downloadSnapshot, resetExportMemory } from '../sim/exportState';
+import { buildSnapshot, downloadSnapshot, resetExportMemory, snapshotBytes } from '../sim/exportState';
+import { History } from '../sim/history';
+import { Clip, copyRect, eraseRect, flipH, flipV, packClip, rotate, stamp } from '../sim/clipboard';
+import { MAX_SLOTS, gzip as gzipBuf0, listSlots, putSlot, putTemplate } from '../sim/store';
+const gzipBuf = (b: ArrayBuffer) => gzipBuf0(new Uint8Array(b));
 import { generateWorld } from '../sim/worldgen';
 import { createStepper } from '../sim/stepper';
 import { warmUp } from '../sim/warmup';
@@ -20,7 +24,7 @@ export const WORLD_W = 384, WORLD_H = 240;
 const STEP_BUDGET_MS = 13;
 
 /** Zeichenwerkzeug: freier Pinsel, gerade Linie, Kreis (Umfang; mit Shift gefüllt) oder Lupe (Klick zoomt hinein, Rechtsklick hinaus, Ziehen verschiebt) */
-export type Tool = 'brush' | 'line' | 'circle' | 'zoom';
+export type Tool = 'brush' | 'line' | 'circle' | 'zoom' | 'select';
 /** Ansicht: die drei Ansichten der Simulation plus Strömung (nur Grafik, die Simulation zeichnet dafür die Normalansicht) */
 export type ViewMode = View | 'flow';
 /** Grafik-Einstellungen (Effekte laufen auf der Grafikkarte, siehe gfx.ts) */
@@ -47,6 +51,22 @@ export interface Controls {
   generate: number | null;
   /** Neue, leere Welt dieser Größe (Format/Auflösung ändern); ersetzt die laufende Simulation */
   resize?: { w: number; h: number } | null;
+  /** Rückgängig / Wiederholen */
+  undoReq?: boolean; redoReq?: boolean;
+  /** Aktion auf Auswahl/Zwischenablage */
+  selAct?: 'copy' | 'cut' | 'delete' | 'paste' | 'rotate' | 'flipH' | 'flipV' | 'cancel' | 'selectAll' | null;
+  /** Vorlage zum Einfügen (Einfügemodus mit Vorschau) */
+  pasteClip?: Clip | null;
+  /** Zugriff der Oberfläche auf die laufende Welt (Speicherplätze, Vorlagen); wird von der Zeichenfläche gesetzt */
+  api?: CanvasApi | null;
+}
+
+/** Asynchrone Funktionen, die die laufende Welt brauchen */
+export interface CanvasApi {
+  /** Aktuelle Welt im Browser speichern (id = vorhandenen Platz überschreiben) */
+  saveSlot(name: string, id?: number): Promise<void>;
+  /** Zwischenablage oder Auswahl als Vorlage speichern; false = nichts zu speichern */
+  saveTemplate(name: string): Promise<boolean>;
 }
 
 export interface Status {
@@ -54,7 +74,35 @@ export interface Status {
   /** Simulationsschritte pro Sekunde (fest, unabhängig von der Bildrate) */
   count: number;
   probe: { key: string; temp: number; pressure: number; density: number; info: string } | null;
+  /** Rückgängig-/Wiederholen-Schritte, Auswahl vorhanden, Zwischenablage gefüllt, Einfügemodus */
+  undo?: number; redo?: number; sel?: boolean; clip?: boolean; pasting?: boolean;
 }
+
+/** Kleines Vorschaubild (PNG als Data-URL) aus RGBA-Pixeln */
+function thumbOf(rgba: Uint8ClampedArray, w: number, h: number, max = 96): string {
+  try {
+    const a = document.createElement('canvas'); a.width = w; a.height = h;
+    a.getContext('2d')!.putImageData(new ImageData(new Uint8ClampedArray(rgba), w, h), 0, 0);
+    const k = Math.min(1, max / Math.max(w, h)), b = document.createElement('canvas');
+    b.width = Math.max(1, Math.round(w * k)); b.height = Math.max(1, Math.round(h * k));
+    const bc = b.getContext('2d')!; bc.imageSmoothingEnabled = false; bc.drawImage(a, 0, 0, b.width, b.height);
+    return b.toDataURL('image/png');
+  } catch { return ''; }
+}
+/** Zeichnet einen Ausschnitt in Stofffarben (Vorlagen-Vorschau und Einfüge-Vorschau) */
+function clipRgba(c: Clip) {
+  const o = new Uint8ClampedArray(c.w * c.h * 4);
+  for (let i = 0; i < c.w * c.h; i++) {
+    const t = c.type[i]; if (!t) { if (c.ew[i]) { o[i * 4] = 120; o[i * 4 + 1] = 120; o[i * 4 + 2] = 130; o[i * 4 + 3] = 255; } continue; }
+    const col = E[t]?.color ?? [255, 0, 255], sh = (c.shade[i] - 128) / 128 * 14;
+    o[i * 4] = col[0] + sh; o[i * 4 + 1] = col[1] + sh; o[i * 4 + 2] = col[2] + sh; o[i * 4 + 3] = 255;
+  }
+  return o;
+}
+export { clipRgba, thumbOf };
+type Rect = { x0: number; y0: number; x1: number; y1: number };
+/** Zustand der Bearbeitungswerkzeuge; überlebt das Neuaufbauen der Zeichenfläche */
+interface Tools { hist: History; clip: Clip | null; sel: Rect | null; paste: Clip | null }
 
 
 export default function SimCanvas({ controls, onStatus, onSize, onNotice, onFxAutoOff }: {
@@ -71,6 +119,7 @@ export default function SimCanvas({ controls, onStatus, onSize, onNotice, onFxAu
   const stageRef = useRef<HTMLDivElement>(null);
   const [box, setBox] = useState<{ w: number; h: number } | null>(null);
   const simRef = useRef<Sim | null>(null);
+  const toolsRef = useRef<Tools>({ hist: new History(), clip: null, sel: null, paste: null });
   // WebGPU wird einmalig vorbereitet (async); bis dahin (undefined) startet die Zeichenschleife nicht, weil ein Canvas nur einen Kontexttyp haben kann
   const [gpu, setGpu] = useState<GpuResources | null | undefined>(undefined);
   // Neuer Canvas (React-Key): ein Canvas behält seinen Kontexttyp (webgpu/webgl2/2d) für immer – nach Kontextverlust oder Wechsel des Grafikwegs braucht es einen frischen
@@ -106,6 +155,8 @@ export default function SimCanvas({ controls, onStatus, onSize, onNotice, onFxAu
     warmUp(); // einmalig: gängige Code-Pfade der Simulation vorab heißlaufen lassen (kein Ruckeln beim ersten Malen)
     let sim = simRef.current ?? new Sim(WORLD_W, WORLD_H);
     simRef.current = sim;
+    const T = toolsRef.current;
+    let pasteCv: HTMLCanvasElement | null = null, pasteSrc: Clip | null = null;
     // Luft als Strömungsmodell auf der GPU (nur mit WebGPU); ?air=cpu erzwingt die CPU-Luft
     let airG: GpuAir | null = null;
     const attachAir = (s: Sim) => {
@@ -204,6 +255,7 @@ export default function SimCanvas({ controls, onStatus, onSize, onNotice, onFxAu
     /** Replaces the running simulation (used by import) */
     const adopt = (ns: Sim) => {
       sim = ns; simRef.current = ns; attachAir(ns);
+      T.hist.clear(); T.sel = null; T.paste = null; cursorKey = ''; emitStatus();
       resetExportMemory();
       pointer.down = false; pointer.x = -1; pointer.lx = -1; pointer.ly = -1;
       layout();
@@ -262,10 +314,18 @@ export default function SimCanvas({ controls, onStatus, onSize, onNotice, onFxAu
       }
       canvas.setPointerCapture(e.pointerId);
       [pointer.x, pointer.y] = toGrid(e);
+      if (T.paste) { // Einfügemodus: links = einfügen (Shift = Rechteck ersetzen), rechts = beenden
+        if (e.button === 2) { T.paste = null; cursorKey = ''; emitStatus(); return; }
+        T.hist.push(sim);
+        stamp(sim, T.paste, pointer.x - (T.paste.w >> 1), pointer.y - (T.paste.h >> 1), e.shiftKey);
+        emitStatus(); return;
+      }
       pointer.lx = pointer.x; pointer.ly = pointer.y; pointer.sx = pointer.x; pointer.sy = pointer.y;
       pointer.down = true; pointer.button = e.button; pointer.moved = false; pointer.shift = e.shiftKey;
       panLast = { x: e.clientX, y: e.clientY };
       sim.resetPipe();
+      const tl = controls.current.tool;
+      if (tl === 'brush' || tl === 'line' || tl === 'circle') { T.hist.push(sim); emitStatus(); } // Schnappschuss vor dem Strich
     };
     const onMove = (e: PointerEvent) => {
       if (e.pointerType === 'touch' && fingers.has(e.pointerId)) {
@@ -299,7 +359,14 @@ export default function SimCanvas({ controls, onStatus, onSize, onNotice, onFxAu
       if (!pointer.down) return;
       pointer.down = false;
       const tool = controls.current.tool;
-      if (tool === 'line') stampLine(pointer.sx, pointer.sy, pointer.x, pointer.y, shapeKey());
+      if (tool === 'select') {
+        if (pointer.x !== pointer.sx || pointer.y !== pointer.sy) {
+          const cl = (v: number, m: number) => Math.max(0, Math.min(m - 1, v));
+          T.sel = { x0: cl(pointer.sx, sim.w), y0: cl(pointer.sy, sim.h), x1: cl(pointer.x, sim.w), y1: cl(pointer.y, sim.h) };
+        } else T.sel = null;
+        cursorKey = ''; emitStatus();
+      }
+      else if (tool === 'line') stampLine(pointer.sx, pointer.sy, pointer.x, pointer.y, shapeKey());
       else if (tool === 'circle') stampCircle(pointer.sx, pointer.sy, Math.round(Math.hypot(pointer.x - pointer.sx, pointer.y - pointer.sy)), shapeKey(), e.shiftKey || pointer.shift);
       else if (tool === 'zoom' && !pointer.moved) zoomAt(e.clientX, e.clientY, pointer.button === 2 ? 0.5 : 2);
     };
@@ -321,12 +388,29 @@ export default function SimCanvas({ controls, onStatus, onSize, onNotice, onFxAu
     // Pinsel-Umriss unter dem Mauszeiger in der Farbe des Stoffs (nur neu zeichnen, wenn sich etwas ändert)
     const drawOverlay = () => {
       const c = controls.current;
-      const shape = pointer.down && (c.tool === 'line' || c.tool === 'circle');
-      const showBrush = !shape && pointer.x >= 0 && c.tool !== 'zoom';
-      const key = shape ? `s${pointer.sx},${pointer.sy},${pointer.x},${pointer.y},${pointer.button},${c.tool},${zoom.z}` : showBrush ? `b${pointer.x},${pointer.y},${c.size},${c.selected},${pointer.button}` : '';
+      const shape = pointer.down && (c.tool === 'line' || c.tool === 'circle' || c.tool === 'select');
+      const showBrush = !shape && !T.paste && pointer.x >= 0 && c.tool !== 'zoom' && c.tool !== 'select';
+      const sk = T.sel ? `${T.sel.x0},${T.sel.y0},${T.sel.x1},${T.sel.y1}` : '';
+      const key = T.paste ? `p${pointer.x},${pointer.y},${sk},${pasteSrc === T.paste ? 1 : 0},${T.paste.w}x${T.paste.h}` : shape && c.tool === 'select' ? `r${pointer.sx},${pointer.sy},${pointer.x},${pointer.y},${sk}` : shape ? `s${pointer.sx},${pointer.sy},${pointer.x},${pointer.y},${pointer.button},${c.tool},${zoom.z},${sk}` : showBrush ? `b${pointer.x},${pointer.y},${c.size},${c.selected},${pointer.button},${sk}` : `n${sk}`;
       if (key === cursorKey) return;
       cursorKey = key;
       octx.clearRect(0, 0, overlay.width, overlay.height);
+      const outline = (x0: number, y0: number, x1: number, y1: number, col: string) => {
+        const lw = Math.max(0.6, 1 / Math.max(1, zoom.z));
+        octx.save(); octx.lineWidth = lw; octx.setLineDash([3, 2]); octx.strokeStyle = 'rgba(0,0,0,0.85)'; octx.strokeRect(x0, y0, x1 - x0, y1 - y0);
+        octx.lineDashOffset = 2.5; octx.strokeStyle = col; octx.strokeRect(x0, y0, x1 - x0, y1 - y0); octx.restore();
+      };
+      if (T.sel && !(shape && c.tool === 'select')) outline(Math.min(T.sel.x0, T.sel.x1), Math.min(T.sel.y0, T.sel.y1), Math.max(T.sel.x0, T.sel.x1) + 1, Math.max(T.sel.y0, T.sel.y1) + 1, 'rgba(120,200,255,0.95)');
+      if (T.paste) { // Vorschau der Vorlage unter dem Mauszeiger
+        if (pasteSrc !== T.paste) { pasteSrc = T.paste; pasteCv = document.createElement('canvas'); pasteCv.width = T.paste.w; pasteCv.height = T.paste.h; pasteCv.getContext('2d')!.putImageData(new ImageData(clipRgba(T.paste), T.paste.w, T.paste.h), 0, 0); }
+        if (pointer.x >= 0 && pasteCv) {
+          const x0 = pointer.x - (T.paste.w >> 1), y0 = pointer.y - (T.paste.h >> 1);
+          octx.save(); octx.globalAlpha = 0.72; octx.imageSmoothingEnabled = false; octx.drawImage(pasteCv, x0, y0); octx.restore();
+          outline(x0, y0, x0 + T.paste.w, y0 + T.paste.h, 'rgba(255,255,255,0.95)');
+        }
+        return;
+      }
+      if (shape && c.tool === 'select') { outline(Math.min(pointer.sx, pointer.x), Math.min(pointer.sy, pointer.y), Math.max(pointer.sx, pointer.x) + 1, Math.max(pointer.sy, pointer.y) + 1, 'rgba(255,255,255,0.95)'); return; }
       if (shape) { // Vorschau der Form
         octx.save(); octx.strokeStyle = pointer.button === 2 ? 'rgba(255,90,90,0.9)' : 'rgba(255,255,255,0.9)'; octx.lineWidth = Math.max(0.6, 1 / Math.max(1, zoom.z)); octx.setLineDash([3, 2]);
         octx.beginPath();
@@ -346,6 +430,23 @@ export default function SimCanvas({ controls, onStatus, onSize, onNotice, onFxAu
     };
 
     let raf = 0, frames = 0, last = performance.now(), fps = 0;
+    const emitStatus = () => onStatus({ fps, count: sim.count, probe: pointer.x >= 0 ? sim.probe(pointer.x, pointer.y) : null, undo: T.hist.undos, redo: T.hist.redos, sel: !!T.sel, clip: !!T.clip, pasting: !!T.paste });
+    // Zugriff der Oberfläche auf die laufende Welt
+    controls.current.api = {
+      saveSlot: async (name, id) => {
+        if (id === undefined && (await listSlots()).length >= MAX_SLOTS) throw new Error(`Maximum ${MAX_SLOTS} slots – delete one first`);
+        const { data, gz } = await snapshotBytes(sim);
+        const buf = new Uint8ClampedArray(sim.w * sim.h * 4); sim.render(buf, 'normal');
+        await putSlot({ id, name: name.slice(0, 40) || 'World', date: Date.now(), w: sim.w, h: sim.h, thumb: thumbOf(buf, sim.w, sim.h), bytes: data.byteLength, data, gz });
+      },
+      saveTemplate: async (name) => {
+        const clip = T.paste ?? T.clip ?? (T.sel ? copyRect(sim, T.sel.x0, T.sel.y0, T.sel.x1, T.sel.y1) : null);
+        if (!clip) return false;
+        const p = packClip(clip), { data, gz } = await gzipBuf(p.data);
+        await putTemplate({ name: name.slice(0, 40) || 'Template', date: Date.now(), w: p.w, h: p.h, thumb: thumbOf(clipRgba(clip), clip.w, clip.h), keys: p.keys, data, gz });
+        return true;
+      },
+    };
     // Feste Simulationsrate (60 Hz): auf 144-Hz-Monitoren läuft die Simulation nicht schneller, auf langsamen Rechnern holt sie bis zu 2 Schritte pro Bild nach
     const stepper = createStepper();
     const frame = () => {
@@ -354,8 +455,34 @@ export default function SimCanvas({ controls, onStatus, onSize, onNotice, onFxAu
       const dueSteps = stepper.advance(nowT, !c.paused);
       if (c.importSim) { adopt(c.importSim); c.importSim = null; }
       if (c.resize) { const r = c.resize; c.resize = null; adopt(new Sim(r.w, r.h)); }
-      if (c.clear) { sim.clearAll(); c.clear = false; }
+      if (c.undoReq) { c.undoReq = false; onNotice(T.hist.undo(sim) ? 'Undo' : 'Nothing to undo'); emitStatus(); }
+      if (c.redoReq) { c.redoReq = false; onNotice(T.hist.redo(sim) ? 'Redo' : 'Nothing to redo'); emitStatus(); }
+      if (c.pasteClip) { T.clip = c.pasteClip; T.paste = c.pasteClip; c.pasteClip = null; cursorKey = ''; onNotice('Paste: click to place · R rotate · M mirror · Shift+M flip · Shift+click replaces · Esc/right click ends'); emitStatus(); }
+      if (c.selAct) {
+        const a = c.selAct; c.selAct = null; cursorKey = '';
+        const S = T.sel;
+        if (a === 'selectAll') { T.sel = { x0: 0, y0: 0, x1: sim.w - 1, y1: sim.h - 1 }; }
+        else if (a === 'cancel') { if (T.paste) T.paste = null; else T.sel = null; }
+        else if (a === 'copy' || a === 'cut') {
+          if (!S) onNotice('Select an area first (S tool, drag a rectangle)');
+          else {
+            const cl = copyRect(sim, S.x0, S.y0, S.x1, S.y1);
+            if (!cl) onNotice('Selection is empty or too large');
+            else { T.clip = cl; if (a === 'cut') { T.hist.push(sim); eraseRect(sim, S.x0, S.y0, S.x1, S.y1); } onNotice(`${a === 'cut' ? 'Cut' : 'Copied'} ${cl.w}×${cl.h} · V pastes`); }
+          }
+        }
+        else if (a === 'delete') { if (S) { T.hist.push(sim); eraseRect(sim, S.x0, S.y0, S.x1, S.y1); } }
+        else if (a === 'paste') { if (T.clip) { T.paste = T.clip; onNotice('Paste: click to place · R rotate · M mirror · Shift+M flip · Esc ends'); } else onNotice('Nothing copied yet'); }
+        else if (a === 'rotate' || a === 'flipH' || a === 'flipV') {
+          const src = T.paste ?? T.clip;
+          if (!src) onNotice('Copy an area first');
+          else { const n = a === 'rotate' ? rotate(src) : a === 'flipH' ? flipH(src) : flipV(src); T.clip = n; if (T.paste) T.paste = n; }
+        }
+        emitStatus();
+      }
+      if (c.clear) { T.hist.push(sim); sim.clearAll(); c.clear = false; emitStatus(); }
       if (c.generate !== null) {
+        T.hist.push(sim); emitStatus();
         const seed = generateWorld(sim, c.generate > 0 ? c.generate : undefined);
         c.generate = null;
         onNotice(`World generated · seed ${seed}`);
@@ -372,7 +499,7 @@ export default function SimCanvas({ controls, onStatus, onSize, onNotice, onFxAu
       }
       if (c.zoomReset) { resetZoom(); c.zoomReset = false; }
       if (pointer.down && c.tool === 'brush') paintLine();
-      const cur = c.tool === 'zoom' ? (zoom.z > 1 && pointer.down ? 'grabbing' : 'zoom-in') : 'crosshair';
+      const cur = T.paste ? 'copy' : c.tool === 'zoom' ? (zoom.z > 1 && pointer.down ? 'grabbing' : 'zoom-in') : 'crosshair';
       if (canvas.style.cursor !== cur) canvas.style.cursor = cur;
       if (gpu?.lost) recoverGpu();
       if (airG?.failed) {
@@ -410,7 +537,7 @@ export default function SimCanvas({ controls, onStatus, onSize, onNotice, onFxAu
       const now = performance.now();
       if (now - last > 400) {
         fps = Math.round((frames * 1000) / (now - last)); guardTick(fps); frames = 0; last = now;
-        onStatus({ fps, count: sim.count, probe: pointer.x >= 0 ? sim.probe(pointer.x, pointer.y) : null });
+        emitStatus();
       }
     };
     // Ein Fehler in einem Bild darf die Schleife nie beenden (sonst friert das Bild für immer ein): abfangen, melden, weiterlaufen.
@@ -427,7 +554,7 @@ export default function SimCanvas({ controls, onStatus, onSize, onNotice, onFxAu
     };
     raf = requestAnimationFrame(loop);
     return () => {
-      airG?.destroy(); sim.gpuAir = null;
+      airG?.destroy(); sim.gpuAir = null; controls.current.api = null;
       cancelAnimationFrame(raf);
       canvas.removeEventListener('webglcontextlost', onGlLost); canvas.removeEventListener('webglcontextrestored', onGlRestored); document.removeEventListener('visibilitychange', onVis);
       canvas.removeEventListener('pointerdown', onDown);
