@@ -176,7 +176,7 @@ const QUIET = 20; // Schritte ohne Veränderung, bevor ein Chunk einschläft (Hy
 
 /** Luftwiderstand (Stellschrauben): gain = Rückwirkung der Teilchen auf die Luft (Schleppkraft), pull = Untergrenze/Obergrenze der Mitnahme
  *  der Teilchen durch den Wind. Die Schleppkraft wirkt relativ zur Luft und je Teilchen nacheinander → bleibt für jede Dichte stabil. */
-export const airCfg = { /** Gas mit halber Bewegungsrate (siehe update) */ gasHalf: false, /** Wärmeausdehnung der Luft: Druckänderung = thermal · ΔT / T (ideales Gas, isochor; 1 = voll, 0 = aus). Erwärmte Luft in geschlossenen Räumen baut Druck auf, Abkühlung saugt */ thermal: 1, /** Luftschritte pro Simulationsschritt (2 = bisheriges Verhalten; 1 halbiert die Wellengeschwindigkeit, spart aber nur ~0,4 ms) */ substeps: 8, gain: 1, gasGain: 1, pullMin: 0.2, pullMax: 0.9, /** true = begrenzte Kopplung relativ zur Luft (Standard, stabile Haufen); false = alte absolute Schleppkraft */ relative: true,
+export const airCfg = { /** Druck und Wind komplett aus (Einstellungen → Air): keine Strömung, kein Druck, nur die Lufttemperatur gleicht sich noch aus */ off: false, /** Gas mit halber Bewegungsrate (siehe update) */ gasHalf: false, /** Wärmeausdehnung der Luft: Druckänderung = thermal · ΔT / T (ideales Gas, isochor; 1 = voll, 0 = aus). Erwärmte Luft in geschlossenen Räumen baut Druck auf, Abkühlung saugt */ thermal: 1, /** Luftschritte pro Simulationsschritt (2 = bisheriges Verhalten; 1 halbiert die Wellengeschwindigkeit, spart aber nur ~0,4 ms) */ substeps: 8, gain: 1, gasGain: 1, pullMin: 0.2, pullMax: 0.9, /** true = begrenzte Kopplung relativ zur Luft (Standard, stabile Haufen); false = alte absolute Schleppkraft */ relative: true,
   /** Windschwelle für aufliegende Körner (Bagnold): darunter bleibt ein Haufen liegen; darüber werden Körner abgehoben (Saltation). entrain=false schaltet es ab */
   entrain: true, aboveWind: false, entrainThr: 0.2, lift: 0.15, stick: 0.6,
   /** Durchlässigkeit aufliegender Pulver/Flüssigkeiten für die Luftströmung (Bremsung je vollem Anteil) – schwebende Körner bremsen die Luft nicht */
@@ -280,6 +280,7 @@ export class Sim {
   declare vort: typeof airMethods.vort;
   declare labelAir: typeof airMethods.labelAir;
   declare updateAir: typeof airMethods.updateAir;
+  declare airOff: typeof airMethods.airOff;
   declare thermalPressure: typeof airMethods.thermalPressure;
   declare sameBlock: typeof airMethods.sameBlock;
   declare airQuiet: typeof airMethods.airQuiet;
@@ -582,7 +583,7 @@ export class Sim {
    *  Die Welle verteilt sich danach auf immer größeres Volumen → Druck fällt schnell ab. */
   /** Explosionsdruck: aus (Vorgabe) = Explosionen erzeugen keinen Druckpuls; Hitze, Flammen und Schleuderimpuls bleiben */
   blast(x: number, y: number, p: number) {
-    if (!blastCfg.on) return;
+    if (!blastCfg.on || airCfg.off) return;
     const cx = (x / CELL) | 0, cy = (y / CELL) | 0;
     const R = (p > 60 ? 2 : 1) * SCALE;
     for (let dy = -R; dy <= R; dy++) for (let dx = -R; dx <= R; dx++) {
@@ -986,7 +987,7 @@ export class Sim {
     const a = this.act; this.act = this.actNext; this.actNext = a; a.fill(0);
     this.solidCnt.fill(0);
     this.netStep();
-    if (this.gpuAir) this.gpuAir.frame(this); else for (let k = 0; k < airCfg.substeps; k++) this.updateAir();
+    if (airCfg.off) this.airOff(); else if (this.gpuAir) this.gpuAir.frame(this); else for (let k = 0; k < airCfg.substeps; k++) this.updateAir();
     this.gf.step(this);
     this.growStripes();
     this.statics();

@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import SimCanvas, { Controls, GfxSettings, Status, Tool, ViewMode, WORLD_H, WORLD_W } from './components/SimCanvas';
+import SimCanvas, { AirMode, Controls, GfxSettings, Status, Tool, ViewMode, WORLD_H, WORLD_W } from './components/SimCanvas';
 import SideBar from './components/SideBar';
 import Toolbar from './components/Toolbar';
 import Help from './components/Help';
@@ -30,6 +30,9 @@ export default function App() {
     try { localStorage.setItem('cellsibar.gfx', JSON.stringify(n)); } catch { /* ignore */ }
     return n;
   }), []);
+  // Luftart bleibt im Browser gespeichert
+  const [airMode, setAirModeState] = useState<AirMode>(() => { try { const m = localStorage.getItem('cellsibar.air'); return m === 'gpu' || m === 'cpu' || m === 'off' ? m : 'auto'; } catch { return 'auto'; } });
+  const setAirMode = useCallback((m: AirMode) => { setAirModeState(m); try { localStorage.setItem('cellsibar.air', m); } catch { /* ignore */ } }, []);
   const [seed, setSeed] = useState('');
   const [status, setStatus] = useState<Status>({ fps: 0, count: 0, probe: null, undo: 0, redo: 0, sel: false, clip: false, pasting: false });
   const [notice, setNotice] = useState('');
@@ -37,12 +40,12 @@ export default function App() {
   /** Aktuelle Weltgröße; folgt auch einem Import (Format und Auflösung passen sich dann automatisch an) */
   const [world, setWorld] = useState({ w: WORLD_W, h: WORLD_H });
   const noticeTimer = useRef(0);
-  const controls = useRef<Controls>({ selected, tool, size, paused, view, gfx, stepOnce: false, clear: false, exportReq: false, importSim: null, generate: null });
+  const controls = useRef<Controls>({ airMode, selected, tool, size, paused, view, gfx, stepOnce: false, clear: false, exportReq: false, importSim: null, generate: null });
   const fileRef = useRef<HTMLInputElement>(null);
   const worldRef = useRef(world);
   worldRef.current = world;
 
-  useEffect(() => { Object.assign(controls.current, { selected, tool, size, paused, view, gfx, logicRule: logicCfg[selected] }); }, [selected, tool, size, paused, view, gfx, logicCfg]);
+  useEffect(() => { Object.assign(controls.current, { airMode, selected, tool, size, paused, view, gfx, logicRule: logicCfg[selected] }); }, [airMode, selected, tool, size, paused, view, gfx, logicCfg]);
 
   const setSize = useCallback((n: number) => setSizeState(Math.max(1, Math.min(30, n))), []);
   const bumpSize = useCallback((d: number) => setSizeState((s) => Math.max(1, Math.min(30, s + d))), []);
@@ -162,7 +165,7 @@ export default function App() {
       <div className="flex min-h-0 flex-1">
         <SimCanvas controls={controls} onStatus={setStatus} onSize={bumpSize} onNotice={showNotice}
           onFxAutoOff={() => { setGfx({ fx: false }); showNotice('Graphics effects turned off to keep the frame rate (V turns them back on)'); }} />
-        <SideBar status={status} act={act} undo={undo} redo={redo} controls={controls} loadSlot={loadSlot} exportSave={exportSave} importSave={importSave} notice={showNotice}
+        <SideBar status={status} act={act} undo={undo} redo={redo} airMode={airMode} setAirMode={setAirMode} controls={controls} loadSlot={loadSlot} exportSave={exportSave} importSave={importSave} notice={showNotice}
           tool={tool} setTool={setTool} clear={clear} seed={seed} setSeed={setSeed} generate={generate} world={world} applyWorld={applyWorld} gfx={gfx} setGfx={setGfx} />
       </div>
       <Toolbar tool={tool} setTool={setTool} resetZoom={() => { controls.current.zoomReset = true; }} tab={tab} setTab={setTab} selected={selected} setSelected={setSelected}

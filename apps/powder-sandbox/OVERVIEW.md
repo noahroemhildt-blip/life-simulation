@@ -113,6 +113,11 @@ Quelle: `FIRE.cpp`, `WATR.cpp`, `CO2.cpp`, `O2.cpp`, `H2.cpp`, `COAL.cpp`, `SMKE
 - **Bibliothek** (Ordner-Knopf, `components/Library.tsx`, `sim/store.ts`): Speicherplätze (max. 12) und Vorlagen liegen in IndexedDB (gzip, mit Vorschaubild). Laden/Überschreiben/Löschen mit Bestätigungsklick; „File“ lädt einen Platz als Datei herunter (Teilen), „Export/Import file“ wie E/I. Vorlagen speichern Stoffe per Schlüssel statt ID und überstehen Änderungen der Elementliste.
 - Test: `tests/checks/werkzeuge.cjs`.
 
+## Einstellungen und Luftart
+- Zahnrad → vier Reiter: **Graphics** (Effekte, Nacht, Bildwackeln), **World** (Format, Auflösung), **Air** (Luftart), **Physics** (Regler).
+- **Luftart** (`Controls.airMode`, gespeichert in `localStorage` `cellsibar.air`): *Automatic* (GPU-Euler, sonst CPU), *GPU air (Euler)*, *CPU air (classic)*, *Pressure & wind off*. Der Wechsel passiert im laufenden Spiel in `SimCanvas` (GPU-Luft wird neu angelegt bzw. zerstört, startet aus dem CPU-Spiegel). `?air=cpu` in der Adresse erzwingt weiterhin die CPU-Luft. Die Statuszeile der Einstellungen zeigt, welche Luft wirklich rechnet.
+- **Druck und Wind aus** (`airCfg.off`): `Sim.step()` ruft statt Luftlöser `airOff()` auf (`air.ts`): Druck und Strömung werden jeden Schritt auf 0 gesetzt, nur die Lufttemperatur gleicht sich per Wärmeleitung aus (sonst bliebe Wärme stehen). `blast()` und der Rohr-Sog schreiben dann keinen Druck. Druckabhängiges (Bruch, Sensoren, Siedepunkt) sieht überall 1 atm. Test: `tests/checks/luft-aus.cjs`.
+
 ## Grafik auf der Grafikkarte (`src/components/gfx.ts`)
 - **Aufbau:** Die CPU zeichnet wie bisher das Farbbild (`Sim.render`, unverändert). `Gfx` lädt es zusammen mit `type`, `temp`, `ldep` (Flüssigkeitstiefe) und in der Strömungsansicht dem Luftgitter (`vx`/`vy`) als Texturen hoch; alle Effekte laufen in WebGL2-Shadern. Ohne WebGL2 bleibt es beim alten Canvas-2D-Weg; bei einem WebGL-Fehler schalten sich erst die Effekte, dann WebGL ab.
 - **Durchgänge:** Leuchtanteile (½ Auflösung) → Weichzeichner (½ und ¼) = Bloom · Lichtausbreitung (¼ Auflösung, 8 Schritte je Bild, Feststoffe/Pulver werfen Schatten) · Szene in Weltauflösung · letzter Durchgang in 2 × Weltauflösung (Effekte aus: 1×), den Rest skaliert der Browser pixelgenau. Die Kosten hängen nicht von der Bildschirmgröße ab.

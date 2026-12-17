@@ -51,6 +51,24 @@ export const airMethods = {
     this.airLabFrame = this.frame;
   },
 
+  /** Druck und Wind aus: keine Strömung und kein Druck; nur die Lufttemperatur gleicht sich noch durch Wärmeleitung aus (sonst bliebe die Wärme an Ort und Stelle stehen) */
+  airOff(this: Sim) {
+    const { cw, ch, hv, ohv, block } = this;
+    this.pres.fill(0); this.vx.fill(0); this.vy.fill(0);
+    for (let y = 1; y < ch - 1; y++) for (let x = 1; x < cw - 1; x++) {
+      const c = y * cw + x;
+      if (block[c]) { ohv[c] = hv[c]; continue; }
+      let s = 0, n = 0;
+      if (!block[c - 1]) { s += hv[c - 1]; n++; } if (!block[c + 1]) { s += hv[c + 1]; n++; }
+      if (!block[c - cw]) { s += hv[c - cw]; n++; } if (!block[c + cw]) { s += hv[c + cw]; n++; }
+      const h = hv[c];
+      ohv[c] = h + (n ? (s / n - h) * 0.2 : 0) + (AMBIENT - h) * 0.0005;
+    }
+    for (let y = 1; y < ch - 1; y++) for (let x = 1; x < cw - 1; x++) hv[y * cw + x] = ohv[y * cw + x];
+    for (let x = 0; x < cw; x++) { hv[x] = AMBIENT; hv[(ch - 1) * cw + x] = AMBIENT; }
+    for (let y = 0; y < ch; y++) { hv[y * cw] = AMBIENT; hv[y * cw + cw - 1] = AMBIENT; }
+  },
+
   updateAir(this: Sim) {
     // Geschlossene Räume: Gesamtdruck bleibt erhalten (Wellen und Ausgleich ja, Verlust nein) – Summe vor dem Schritt merken
     if (this.airLabFrame !== this.frame) {

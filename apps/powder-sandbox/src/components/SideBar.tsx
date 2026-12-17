@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { BoxSelect, Brush, Circle, ClipboardPaste, Copy, FolderOpen, Minus, Mountain, Redo2, Scissors, Settings, Trash2, Undo2 } from 'lucide-react';
 import { cn } from '@project/components/lib/utils';
-import { Controls, GfxSettings, Status, Tool } from './SimCanvas';
+import { AirMode, Controls, GfxSettings, Status, Tool } from './SimCanvas';
 import Library from './Library';
 import Mini from './Mini';
 import TuningPanel from './TuningPanel';
@@ -25,6 +25,8 @@ interface Props {
   loadSlot: (id: number) => Promise<void>;
   exportSave: () => void; importSave: () => void;
   notice: (msg: string) => void;
+  /** Luftart (Einstellungen → Air) */
+  airMode: AirMode; setAirMode: (m: AirMode) => void;
 }
 
 /** Rechte Leiste im Stil der unteren: Zeichenwerkzeuge, Löschen, Seed, Welt-Einstellungen (Zahnrad) */
@@ -59,12 +61,12 @@ export default function SideBar(p: Props) {
       <div className="mt-auto" />
       <Mini title="Settings: graphics, world format, resolution and physics tuning" onClick={() => setOpen((o) => !o)} active={open}><Settings className="h-3.5 w-3.5" /></Mini>
       {lib && <Library controls={p.controls} onClose={() => setLib(false)} loadSlot={p.loadSlot} exportSave={p.exportSave} importSave={p.importSave} notice={p.notice} hasSel={!!st.sel} hasClip={!!st.clip} />}
-      {open && <WorldSettings world={p.world} gfx={p.gfx} setGfx={p.setGfx} onClose={() => setOpen(false)} onApply={(w, h) => { p.applyWorld(w, h); setOpen(false); }} />}
+      {open && <WorldSettings air={p.airMode} setAir={p.setAirMode} airNow={st.air} world={p.world} gfx={p.gfx} setGfx={p.setGfx} onClose={() => setOpen(false)} onApply={(w, h) => { p.applyWorld(w, h); setOpen(false); }} />}
     </div>
   );
 }
 
-function WorldSettings({ world, gfx, setGfx, onClose, onApply }: { world: Size; gfx: GfxSettings; setGfx: (g: Partial<GfxSettings>) => void; onClose: () => void; onApply: (w: number, h: number) => void }) {
+function WorldSettings({ world, gfx, setGfx, onClose, onApply, air, setAir, airNow }: { air: AirMode; setAir: (m: AirMode) => void; airNow?: 'gpu' | 'cpu' | 'off'; world: Size; gfx: GfxSettings; setGfx: (g: Partial<GfxSettings>) => void; onClose: () => void; onApply: (w: number, h: number) => void }) {
   const ref = useRef<HTMLDivElement>(null);
   const start = describeSize(world.w, world.h);
   const [fmt, setFmt] = useState(start.fmt);
@@ -72,7 +74,7 @@ function WorldSettings({ world, gfx, setGfx, onClose, onApply }: { world: Size; 
   const [cw, setCw] = useState(String(world.w));
   const [ch, setCh] = useState(String(world.h));
   const [confirm, setConfirm] = useState(false);
-  const [tab, setTab] = useState<'settings' | 'tuning'>('settings');
+  const [tab, setTab] = useState<'graphics' | 'world' | 'air' | 'physics'>('graphics');
 
   // Nach einem Import (neue Weltgröße) zeigt das Fenster sofort das erkannte Format und die Auflösung
   useEffect(() => {
@@ -102,12 +104,15 @@ function WorldSettings({ world, gfx, setGfx, onClose, onApply }: { world: Size; 
     active ? 'bg-primary text-primary-foreground font-medium' : 'bg-secondary text-muted-foreground hover:text-foreground');
 
   return (
-    <div ref={ref} className={cn('absolute bottom-1 right-full z-20 mr-1 max-h-[calc(100%-0.5rem)] overflow-y-auto rounded border border-border bg-popover p-2.5 text-xs text-popover-foreground shadow-lg', tab === 'tuning' ? 'w-72' : 'w-64')}>
+    <div ref={ref} className={cn('absolute bottom-1 right-full z-20 mr-1 max-h-[calc(100%-0.5rem)] overflow-y-auto rounded border border-border bg-popover p-2.5 text-xs text-popover-foreground shadow-lg', tab === 'physics' || tab === 'air' ? 'w-72' : 'w-64')}>
       <div className="mb-2 flex gap-1">
-        <button onClick={() => setTab('settings')} className={cn(chip(tab === 'settings'), 'flex-1')}>Settings</button>
-        <button onClick={() => setTab('tuning')} className={cn(chip(tab === 'tuning'), 'flex-1')} title="20 physics sliders for testing">Physics tuning</button>
+        {([['graphics', 'Graphics', 'Effects, night, screen shake'], ['world', 'World', 'Format and resolution'], ['air', 'Air', 'Air engine, pressure and wind'], ['physics', 'Physics', 'Physics sliders for testing']] as const).map(([id, label, hint]) => (
+          <button key={id} onClick={() => setTab(id)} title={hint} className={cn(chip(tab === id), 'flex-1')}>{label}</button>
+        ))}
       </div>
-      {tab === 'tuning' ? <TuningPanel /> : <>
+      {tab === 'physics' && <TuningPanel />}
+      {tab === 'air' && <AirSettings air={air} setAir={setAir} airNow={airNow} />}
+      {tab === 'graphics' && <>
       <div className="mb-1 font-medium">Graphics</div>
       <div className="mb-3 flex flex-col gap-1">
         {([
@@ -125,6 +130,8 @@ function WorldSettings({ world, gfx, setGfx, onClose, onApply }: { world: Size; 
           </button>
         ))}
       </div>
+      </>}
+      {tab === 'world' && <>
       <div className="mb-1 font-medium">World settings</div>
       <div className="mb-0.5 text-[10px] uppercase tracking-wide text-muted-foreground">Format</div>
       <div className="mb-2 flex flex-wrap gap-1">
@@ -170,6 +177,35 @@ function WorldSettings({ world, gfx, setGfx, onClose, onApply }: { world: Size; 
       )}
       <div className="mt-2 text-[10px] text-muted-foreground">Importing a save adjusts format and resolution automatically.</div>
       </>}
+    </div>
+  );
+}
+
+const AIR_MODES: { id: AirMode; label: string; hint: string }[] = [
+  { id: 'auto', label: 'Automatic', hint: 'GPU air (Euler) when WebGPU works, otherwise CPU air. Recommended.' },
+  { id: 'gpu', label: 'GPU air (Euler)', hint: 'Compressible flow solved on the graphics card: sharp shock waves, jets and eddies. Needs WebGPU.' },
+  { id: 'cpu', label: 'CPU air (classic)', hint: 'Original solver on the processor. Works everywhere, softer waves, uses more CPU.' },
+  { id: 'off', label: 'Pressure & wind off', hint: 'No pressure, no wind, no shock waves, no pressure damage. Only the air temperature still evens out. Fastest.' },
+];
+
+/** Einstellungen → Air: Luftart wählen (bleibt im Browser gespeichert) */
+function AirSettings({ air, setAir, airNow }: { air: AirMode; setAir: (m: AirMode) => void; airNow?: 'gpu' | 'cpu' | 'off' }) {
+  const names = { gpu: 'GPU air (Euler)', cpu: 'CPU air', off: 'Pressure and wind off' } as const;
+  return (
+    <div>
+      <div className="mb-1 font-medium">Air engine</div>
+      <div className="mb-2 flex flex-col gap-1">
+        {AIR_MODES.map((m) => (
+          <button key={m.id} onClick={() => setAir(m.id)} className={cn('rounded border px-2 py-1 text-left transition-colors', air === m.id ? 'border-primary bg-primary/10' : 'border-border hover:bg-accent')}>
+            <div className="flex items-center gap-1.5 text-[11px] font-medium">
+              <span className={cn('h-2.5 w-2.5 shrink-0 rounded-full border', air === m.id ? 'border-primary bg-primary' : 'border-muted-foreground')} />{m.label}
+            </div>
+            <div className="mt-0.5 pl-4 text-[10px] text-muted-foreground">{m.hint}</div>
+          </button>
+        ))}
+      </div>
+      {airNow && <div className="text-[11px] text-muted-foreground">Running now: <span className="font-medium text-foreground">{names[airNow]}</span>{air === 'gpu' && airNow === 'cpu' ? ' (GPU air is not available or was interrupted)' : ''}</div>}
+      <div className="mt-2 text-[10px] text-muted-foreground">The sliders for heat expansion, vortices, wall bounce and more are under “Physics”. Switching keeps the world; the air starts from its current state.</div>
     </div>
   );
 }
