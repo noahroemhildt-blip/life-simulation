@@ -59,3 +59,12 @@ const cnt = (q, id) => { let n = 0; for (let i = 0; i < q.type.length; i++) if (
   ok('Speicherplatz: Welt kommt gleich wieder (Sand ' + cnt(sim, ID.SAND) + ' = ' + cnt(q, ID.SAND) + ', komprimiert: ' + gz + ')', skipped === 0 && cnt(sim, ID.SAND) === cnt(q, ID.SAND) && sim.w === w && sim.h === h);
   ok('Speicherplatz: Dorfbewohner werden neu aufgebaut', sim.villagers.length === 1);
 })().catch((e) => { console.log('FEHLER ' + e.message); });
+// Markierten Bereich direkt in der Welt drehen (wie im Werkzeug): Stoffmenge bleibt gleich
+{
+  const q = mk(); for (let x = 10; x < 20; x++) for (let y = 30; y < 33; y++) q.place(y * w + x, ID.STNE, 22);
+  q.place(30 * w + 10, ID.GOLD, 22);
+  const cl = C.copyRect(q, 10, 30, 19, 32); C.eraseRect(q, 10, 30, 19, 32);
+  const n = C.rotate(cl), nx = 10 + ((cl.w - n.w) >> 1), ny = 30 + ((cl.h - n.h) >> 1);
+  C.stamp(q, n, nx, ny);
+  ok('Drehen in der Welt: 3×10 wird 10×3 mit gleicher Stoffmenge', n.w === 3 && n.h === 10 && cnt(q, ID.STNE) === 29 && cnt(q, ID.GOLD) === 1 && q.type[ny * w + nx] !== 0);
+}

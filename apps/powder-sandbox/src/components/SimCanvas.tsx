@@ -370,7 +370,7 @@ export default function SimCanvas({ controls, onStatus, onSize, onNotice, onFxAu
       else if (tool === 'circle') stampCircle(pointer.sx, pointer.sy, Math.round(Math.hypot(pointer.x - pointer.sx, pointer.y - pointer.sy)), shapeKey(), e.shiftKey || pointer.shift);
       else if (tool === 'zoom' && !pointer.moved) zoomAt(e.clientX, e.clientY, pointer.button === 2 ? 0.5 : 2);
     };
-    const onLeave = () => { if (!pointer.down) pointer.x = -1; };
+    const onLeave = () => { if (!pointer.down && !T.paste) pointer.x = -1; }; // Einfüge-Vorschau bleibt an der letzten Stelle stehen, auch wenn der Mauszeiger zu den Knöpfen wandert
     const onWheel = (e: WheelEvent) => {
       e.preventDefault();
       if (controls.current.tool === 'zoom' || e.ctrlKey) zoomAt(e.clientX, e.clientY, e.deltaY < 0 ? 1.25 : 0.8);
@@ -429,6 +429,7 @@ export default function SimCanvas({ controls, onStatus, onSize, onNotice, onFxAu
       }
     };
 
+    let lastTool = controls.current.tool;
     let raf = 0, frames = 0, last = performance.now(), fps = 0;
     const emitStatus = () => onStatus({ fps, count: sim.count, probe: pointer.x >= 0 ? sim.probe(pointer.x, pointer.y) : null, undo: T.hist.undos, redo: T.hist.redos, sel: !!T.sel, clip: !!T.clip, pasting: !!T.paste });
     // Zugriff der Oberfläche auf die laufende Welt
@@ -455,8 +456,13 @@ export default function SimCanvas({ controls, onStatus, onSize, onNotice, onFxAu
       const dueSteps = stepper.advance(nowT, !c.paused);
       if (c.importSim) { adopt(c.importSim); c.importSim = null; }
       if (c.resize) { const r = c.resize; c.resize = null; adopt(new Sim(r.w, r.h)); }
-      if (c.undoReq) { c.undoReq = false; onNotice(T.hist.undo(sim) ? 'Undo' : 'Nothing to undo'); emitStatus(); }
-      if (c.redoReq) { c.redoReq = false; onNotice(T.hist.redo(sim) ? 'Redo' : 'Nothing to redo'); emitStatus(); }
+      if (c.tool !== lastTool) { lastTool = c.tool; if (T.paste) { T.paste = null; cursorKey = ''; emitStatus(); } } // anderes Werkzeug gewählt: Einfügemodus beenden
+      if (c.undoReq || c.redoReq) {
+        const redo = !c.undoReq; c.undoReq = false; c.redoReq = false;
+        try { onNotice((redo ? T.hist.redo(sim) : T.hist.undo(sim)) ? (redo ? 'Redo' : 'Undo') : (redo ? 'Nothing to redo' : 'Nothing to undo')); cursorKey = ''; }
+        catch (err) { onNotice(`${redo ? 'Redo' : 'Undo'} failed: ${(err as Error)?.message ?? err}`); }
+        emitStatus();
+      }
       if (c.pasteClip) { T.clip = c.pasteClip; T.paste = c.pasteClip; c.pasteClip = null; cursorKey = ''; onNotice('Paste: click to place · R rotate · M mirror · Shift+M flip · Shift+click replaces · Esc/right click ends'); emitStatus(); }
       if (c.selAct) {
         const a = c.selAct; c.selAct = null; cursorKey = '';
@@ -472,11 +478,30 @@ export default function SimCanvas({ controls, onStatus, onSize, onNotice, onFxAu
           }
         }
         else if (a === 'delete') { if (S) { T.hist.push(sim); eraseRect(sim, S.x0, S.y0, S.x1, S.y1); } }
-        else if (a === 'paste') { if (T.clip) { T.paste = T.clip; onNotice('Paste: click to place · R rotate · M mirror · Shift+M flip · Esc ends'); } else onNotice('Nothing copied yet'); }
+        else if (a === 'paste') {
+          if (T.paste) { T.paste = null; onNotice('Paste ended'); } // zweiter Klick auf Einfügen beendet den Modus
+          else if (T.clip) { T.paste = T.clip; onNotice('Paste: click in the world to place'); } else onNotice('Nothing copied yet – select an area (S) and copy it (Ctrl+C)');
+        }
         else if (a === 'rotate' || a === 'flipH' || a === 'flipV') {
-          const src = T.paste ?? T.clip;
-          if (!src) onNotice('Copy an area first');
-          else { const n = a === 'rotate' ? rotate(src) : a === 'flipH' ? flipH(src) : flipV(src); T.clip = n; if (T.paste) T.paste = n; }
+          const tf = (cl: Clip) => (a === 'rotate' ? rotate(cl) : a === 'flipH' ? flipH(cl) : flipV(cl));
+          const label = a === 'rotate' ? 'Rotated' : a === 'flipH' ? 'Mirrored' : 'Flipped';
+          if (T.paste) { const n = tf(T.paste); T.clip = n; T.paste = n; onNotice(label); }
+          else if (S) { // markierten Bereich direkt in der Welt drehen/spiegeln (um seine Mitte)
+            const cl = copyRect(sim, S.x0, S.y0, S.x1, S.y1);
+            if (!cl) onNotice('Selection is empty or too large');
+            else {
+              T.hist.push(sim);
+              const bx = Math.min(S.x0, S.x1), by = Math.min(S.y0, S.y1);
+              eraseRect(sim, S.x0, S.y0, S.x1, S.y1);
+              const n = tf(cl);
+              const nx = Math.max(0, Math.min(sim.w - n.w, bx + ((cl.w - n.w) >> 1))), ny = Math.max(0, Math.min(sim.h - n.h, by + ((cl.h - n.h) >> 1)));
+              stamp(sim, n, nx, ny);
+              T.sel = { x0: nx, y0: ny, x1: nx + n.w - 1, y1: ny + n.h - 1 };
+              onNotice(`${label} selection`);
+            }
+          }
+          else if (T.clip) { T.clip = tf(T.clip); onNotice(`${label} copied area`); }
+          else onNotice('Select an area (S) first, then rotate or mirror it');
         }
         emitStatus();
       }
