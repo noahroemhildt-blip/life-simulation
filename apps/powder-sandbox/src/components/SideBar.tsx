@@ -44,10 +44,10 @@ export default function SideBar(p: Props) {
         <Mini title={`Redo (Ctrl+Y / Ctrl+Shift+Z) · ${st.redo ?? 0} step(s)`} onClick={p.redo}><Redo2 className={cn('h-3.5 w-3.5', !st.redo && 'opacity-40')} /></Mini>
         <Mini title="Copy selection (Ctrl+C)" onClick={() => p.act('copy')}><Copy className={cn('h-3.5 w-3.5', !st.sel && 'opacity-40')} /></Mini>
         <Mini title="Cut selection (Ctrl+X)" onClick={() => p.act('cut')}><Scissors className={cn('h-3.5 w-3.5', !st.sel && 'opacity-40')} /></Mini>
-        <Mini title="Paste (Ctrl+V): click to place, Shift+click replaces the whole rectangle, Esc ends" onClick={() => p.act('paste')} active={!!st.pasting}><ClipboardPaste className={cn('h-3.5 w-3.5', !st.clip && 'opacity-40')} /></Mini>
-        <Mini title="Rotate the copied area 90° (R)" onClick={() => p.act('rotate')}><span className="text-sm leading-none">↻</span></Mini>
-        <Mini title="Mirror left–right (M)" onClick={() => p.act('flipH')}><span className="text-sm leading-none">⇋</span></Mini>
-        <Mini title="Flip top–bottom (Shift+M)" onClick={() => p.act('flipV')}><span className="text-sm leading-none">⇅</span></Mini>
+        <Mini title="Paste (Ctrl+V): click in the world to place · click this button again or press Esc to end" onClick={() => p.act('paste')} active={!!st.pasting}><ClipboardPaste className={cn('h-3.5 w-3.5', !st.clip && 'opacity-40')} /></Mini>
+        <Mini title="Rotate the selection (or the copied area while pasting) by 90° (R)" onClick={() => p.act('rotate')}><span className="text-base leading-none">↻</span></Mini>
+        <Mini title="Mirror the selection left–right (M)" onClick={() => p.act('flipH')}><span className="text-base leading-none">⇋</span></Mini>
+        <Mini title="Flip the selection top–bottom (Shift+M)" onClick={() => p.act('flipV')}><span className="text-base leading-none">⇅</span></Mini>
       </div>
       <Mini title="Library: saves in this browser, file export/import, templates" onClick={() => setLib((o) => !o)} active={lib}><FolderOpen className="h-3.5 w-3.5" /></Mini>
       <div className="my-0.5 h-px w-6 bg-border" />

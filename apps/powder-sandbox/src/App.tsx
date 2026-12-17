@@ -146,8 +146,17 @@ export default function App() {
         {status.fps} FPS · {status.count.toLocaleString('en-US')}
         {pr && ` · ${pr.key === 'NONE' ? 'Air' : pr.key} ${pr.temp.toFixed(0)} °C · ${pr.density < 10 ? pr.density.toFixed(2) : pr.density.toFixed(0)} kg/m³ · P ${pr.pressure.toFixed(1)}${pr.info ? ` · ${pr.info}` : ''}`}
         {paused && ' · PAUSE'}
-        {notice && ` · ${notice}`}
       </div>
+      {notice && <div className="pointer-events-none fixed left-1/2 top-2 z-30 max-w-[90vw] -translate-x-1/2 rounded-full bg-black/80 px-3 py-1 text-center text-xs text-white shadow-lg">{notice}</div>}
+      {status.pasting && (
+        <div className="fixed left-1/2 top-10 z-30 flex -translate-x-1/2 items-center gap-1.5 rounded-lg border border-border bg-popover px-2 py-1 text-xs text-popover-foreground shadow-lg">
+          <span className="mr-1">Paste: click in the world to place</span>
+          <button onClick={() => act('rotate')} title="Rotate (R)" className="rounded bg-secondary px-2 py-0.5 text-sm hover:bg-accent">↻</button>
+          <button onClick={() => act('flipH')} title="Mirror left–right (M)" className="rounded bg-secondary px-2 py-0.5 text-sm hover:bg-accent">⇋</button>
+          <button onClick={() => act('flipV')} title="Flip top–bottom (Shift+M)" className="rounded bg-secondary px-2 py-0.5 text-sm hover:bg-accent">⇅</button>
+          <button onClick={() => act('cancel')} title="End paste mode (Esc)" className="rounded bg-primary px-2.5 py-0.5 font-medium text-primary-foreground">Done</button>
+        </div>
+      )}
       {helpOpen && <Help onClose={() => setHelpOpen(false)} />}
       <input ref={fileRef} type="file" accept=".gz,.json,application/json,application/gzip" className="hidden" onChange={onFile} />
       <div className="flex min-h-0 flex-1">
