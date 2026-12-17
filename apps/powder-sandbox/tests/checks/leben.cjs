@@ -80,4 +80,11 @@ const count = (q, id) => { let n = 0; for (let i = 0; i < q.type.length; i++) if
   for (let f = 0; f < 1500; f++) q2.step();
   const bio = ['DPLT', 'SILA', 'SLRY', 'HYDL', 'ACDS', 'FERM', 'DIGE'].reduce((s, k) => s + count(q2, ID[k]), 0);
   ok('Abgestorbenes Leben verrottet nicht über die Biogas-Kette', bio === 0);
+  ok('Nichts im Lebenssystem stirbt von selbst (Gras ' + count(q2, ID.GRAS) + ', Laub ' + count(q2, ID.LEAF) + ')', count(q2, ID.GRAS) >= 1 && count(q2, ID.LEAF) === 20);
+  // Weizen: gelbe Vorstufe ca. 30 s
+  const q3 = world(true); for (let y = 100; y < 120; y++) q3.place(y * w + 100, ID.WHET, 22);
+  q3.place(99 * w + 100, ID.WYEL, 22); q3.ctype[99 * w + 100] = 1800;
+  for (let f = 0; f < 1700; f++) q3.step(); const early = count(q3, ID.WRIP);
+  for (let f = 0; f < 400; f++) q3.step();
+  ok('Weizen bleibt rund 30 s gelb, dann erntbar (nach 28 s ' + early + ' reif, danach ' + count(q3, ID.WRIP) + ')', early === 0 && count(q3, ID.WRIP) > 0);
 }

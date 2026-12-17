@@ -164,11 +164,11 @@ const COH = E.map((e) => COHESION[e.key] ?? 0);
  *  Ruhende Feststoffe und Pulver (Haufen, Gestein) schlafen ein und kosten dann nichts, bis etwas sie weckt. */
 const ALIVE = new Uint8Array(E.length);
 E.forEach((e, i) => { const st = STATE[i]; if (st === S_GAS || st === S_ENERGY || e.decay || e.selfHeat || e.heater) ALIVE[i] = 1; });
-for (const k of ['FIRE', 'SPRK', 'CLNE', 'PIPE', 'INST', 'TSNS', 'PSNS', 'LSNS', 'BTRY', 'SALT', 'ACID', 'PLNT', 'LAVA', 'MELT', 'SODM', 'LITH', 'DEUT', 'CAUS', 'CMNT', 'PSCN', 'NSCN', 'SWCH', 'VAPR', 'DSTG', 'ALGA', 'DPLT', 'TREE', 'TBUD', 'LAMP', 'FAN', 'LASR', 'SOLR', 'TCPL', 'PELT', 'EMAG', 'IRNP', 'SILA', 'SLRY', 'HYDL', 'ACDS', 'FERM', 'DIGE'] as const) if (ID[k] !== undefined) ALIVE[ID[k]] = 1;
+for (const k of ['FIRE', 'SPRK', 'CLNE', 'PIPE', 'INST', 'TSNS', 'PSNS', 'LSNS', 'BTRY', 'SALT', 'ACID', 'PLNT', 'LAVA', 'MELT', 'SODM', 'LITH', 'DEUT', 'CAUS', 'CMNT', 'PSCN', 'NSCN', 'SWCH', 'VAPR', 'DSTG', 'ALGA', 'DPLT', 'TREE', 'TBUD', 'LAMP', 'FAN', 'LASR', 'SOLR', 'TCPL', 'PELT', 'EMAG', 'IRNP', 'SILA', 'SLRY', 'HYDL', 'ACDS', 'FERM', 'DIGE', 'WYEL'] as const) if (ID[k] !== undefined) ALIVE[ID[k]] = 1;
 for (let i = 0; i < E.length; i++) if (WRX[i] || ARX[i]) ALIVE[i] = 1; // reaktive Metalle bleiben wach, damit Wasser- und Luftkontakt laufend geprüft wird
 /** Lebewesen (Pflanze, Alge, Totpflanze, Baumsamen, Baumknospe): eigene Wachstums-/Zerfallsregeln in lifeStep() */
 const LIFEK = new Uint8Array(E.length);
-for (const k of ['PLNT', 'ALGA', 'DPLT', 'TREE', 'TBUD', 'GRAS', 'WSED', 'WHET', 'WRIP', 'LEAF', 'SILA', 'SLRY', 'HYDL', 'ACDS', 'FERM']) LIFEK[ID[k]] = 1;
+for (const k of ['PLNT', 'ALGA', 'DPLT', 'TREE', 'TBUD', 'GRAS', 'WSED', 'WHET', 'WYEL', 'WRIP', 'LEAF', 'SILA', 'SLRY', 'HYDL', 'ACDS', 'FERM']) LIFEK[ID[k]] = 1;
 /** 8 Richtungen im Uhrzeigersinn ab oben (0 = oben, 2 = rechts, 4 = unten, 6 = links) */
 const BDX = [0, 1, 1, 1, 0, -1, -1, -1], BDY = [-1, -1, 0, 1, 1, 1, 0, -1];
 const RN_DX = new Int8Array([-1, 0, 1, -1, 1, -1, 0, 1]), RN_DY = new Int8Array([-1, -1, -1, 0, 0, 1, 1, 1]);
@@ -774,7 +774,7 @@ export class Sim {
    *  Totpflanzen zerfallen zu Sand (oder zu etwas Öl); Samen keimen auf festem Grund; Knospen bauen den Baum Stück für Stück. */
   private lifeStep(i: number, x: number, y: number, t: number) {
     const { type, w, h } = this;
-    if (t === ID.TREE || t === ID.GRAS || t === ID.WSED || t === ID.WHET || t === ID.WRIP || t === ID.LEAF) { lifeStep2(this, i, x, y, t); return; }
+    if (t === ID.TREE || t === ID.GRAS || t === ID.WSED || t === ID.WHET || t === ID.WYEL || t === ID.WRIP || t === ID.LEAF) { lifeStep2(this, i, x, y, t); return; }
     if (t === ID.PLNT) {
       if (rnd() > 0.008) return;
       if (!(this.suppliedNear(x, y, 4) || this.rootsReach(x, y))) { if (rnd() < 0.05) this.change(i, 'DPLT'); return; } // Dürre
@@ -2306,7 +2306,7 @@ function pattern(key: string, x: number, y: number): number {
     case 'HROF': return (y % 2 === 1 || (x + (y >> 1) * 3) % 6 === 5) ? 30 : 150 + Math.floor(r * 70);
     case 'HBED': return x % 4 < 2 ? 220 : 90 + Math.floor(r * 40);
     case 'HDOR': return y % 3 === 2 ? 30 : 140 + Math.floor(r * 50);
-    case 'WHET': case 'WRIP': return 100 + Math.floor(r * 120);
+    case 'WHET': case 'WYEL': case 'WRIP': return 100 + Math.floor(r * 120);
     case 'CNCR': case 'ASPH': return r < 0.1 ? 240 : r < 0.2 ? 15 : 100 + Math.floor(r * 50);
     default: return Math.floor(r * 255);
   }
@@ -2377,6 +2377,7 @@ export function variant(sid: number, sh: number): [number, number, number] {
     case 'HROF': c = sh <= 40 ? [r - 70, g - 30, b - 25] : [r + v * 24, g + v * 12, b + v * 10]; break;
     case 'HBED': c = sh >= 180 ? [236, 234, 228] : [r + v * 10, g + v * 6, b + v * 6]; break;
     case 'WHET': c = [r + v * 20, g + v * 26, b + v * 12]; break;
+    case 'WYEL': c = [r + v * 20, g + v * 22, b + v * 10]; break;
     case 'WRIP': c = [r + v * 22, g + v * 22, b + v * 14]; break;
     case 'VILG': c = sh >= 200 ? [236, 192, 152] : sh >= 100 ? [58, 108, 196] : [72, 62, 54]; break;
     default: c = [r + v * 18, g + v * 18, b + v * 18];
