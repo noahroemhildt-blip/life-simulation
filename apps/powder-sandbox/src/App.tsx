@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import SimCanvas, { Controls, GfxSettings, Status, Tool, ViewMode, WORLD_H, WORLD_W } from './components/SimCanvas';
 import SideBar from './components/SideBar';
 import Toolbar from './components/Toolbar';
+import Help from './components/Help';
 import { Category } from './sim/elements';
 import { LOGIC_KINDS, Rule, defaultRule } from './sim/logic';
 import { parseSnapshotBytes, parseSnapshotFile, SaveError } from './sim/exportState';
@@ -32,6 +33,7 @@ export default function App() {
   const [seed, setSeed] = useState('');
   const [status, setStatus] = useState<Status>({ fps: 0, count: 0, probe: null, undo: 0, redo: 0, sel: false, clip: false, pasting: false });
   const [notice, setNotice] = useState('');
+  const [helpOpen, setHelpOpen] = useState(false);
   /** Aktuelle Weltgröße; folgt auch einem Import (Format und Auflösung passen sich dann automatisch an) */
   const [world, setWorld] = useState({ w: WORLD_W, h: WORLD_H });
   const noticeTimer = useRef(0);
@@ -89,15 +91,24 @@ export default function App() {
     noticeTimer.current = window.setTimeout(() => setNotice(''), 4000);
   }, []);
 
+  // Ein Klick außerhalb eines Textfelds gibt den Fokus frei, damit die Tastenkürzel (Suche, Seed) wieder gelten
+  useEffect(() => {
+    const onDown = (e: PointerEvent) => { if (!(e.target instanceof HTMLInputElement)) { const a = document.activeElement; if (a instanceof HTMLInputElement) a.blur(); } };
+    window.addEventListener('pointerdown', onDown);
+    return () => window.removeEventListener('pointerdown', onDown);
+  }, []);
+
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (e.target instanceof HTMLInputElement) return;
+      if (e.target instanceof HTMLInputElement && e.target.type !== 'range') return;
       const k = e.key.toLowerCase();
       if (e.ctrlKey || e.metaKey) { // Strg/Cmd-Kürzel: Rückgängig, Wiederholen, Kopieren, Ausschneiden, Einfügen, Alles auswählen
         const m: Record<string, () => void> = { z: () => (e.shiftKey ? redo() : undo()), y: redo, c: () => act('copy'), x: () => act('cut'), v: () => act('paste'), a: () => { setTool('select'); act('selectAll'); } };
         if (m[k]) { e.preventDefault(); if (!e.repeat || k === 'z' || k === 'y') m[k](); }
         return;
       }
+      if (k === '?' || k === 'h') { setHelpOpen((o) => !o); return; }
+      if (k === '/') { e.preventDefault(); document.getElementById('el-search')?.focus(); return; }
       if (k === 'escape') { act('cancel'); return; }
       if (k === 'delete' || k === 'backspace') { act('delete'); return; }
       if (k === 's') { setTool('select'); return; }
@@ -137,6 +148,7 @@ export default function App() {
         {paused && ' · PAUSE'}
         {notice && ` · ${notice}`}
       </div>
+      {helpOpen && <Help onClose={() => setHelpOpen(false)} />}
       <input ref={fileRef} type="file" accept=".gz,.json,application/json,application/gzip" className="hidden" onChange={onFile} />
       <div className="flex min-h-0 flex-1">
         <SimCanvas controls={controls} onStatus={setStatus} onSize={bumpSize} onNotice={showNotice}
@@ -147,7 +159,7 @@ export default function App() {
       <Toolbar tool={tool} setTool={setTool} resetZoom={() => { controls.current.zoomReset = true; }} tab={tab} setTab={setTab} selected={selected} setSelected={setSelected}
         logicCfg={logicCfg} setLogicCfg={(k, r) => setLogicCfg((c) => ({ ...c, [k]: r }))}
         size={size} setSize={setSize} paused={paused} togglePause={() => setPaused((p) => !p)}
-        step={step} exportSave={exportSave} importSave={importSave} view={view} setView={setView} />
+        step={step} exportSave={exportSave} importSave={importSave} help={() => setHelpOpen(true)} view={view} setView={setView} />
     </div>
   );
 }
