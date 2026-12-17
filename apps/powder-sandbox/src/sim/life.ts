@@ -173,8 +173,12 @@ function sprout(sim: Sim, i: number, x: number, y: number) {
   sim.trees.push({ ...plan, pos: 0, temp: sim.temp[i] });
 }
 
+const COLLAPSE = false;
+/** Gelbe Vorstufe des Weizens: ca. 30 s bei 60 Schritten/s */
+export const YEL_FRAMES = 1800;
 /** Zusammenbruch: nach dem Fällen prüfen, ob das Holz/Laub über (start) noch Bodenkontakt hat; sonst fällt es als Pflanzenschutt */
 export function collapseIfUnsupported(sim: Sim, start: number) {
+  if (!COLLAPSE) return; // Bäume fallen nicht zusammen (nichts im Lebenssystem zerfällt)
   const { w, h, type } = sim, seen = new Set<number>(), stack = [start];
   const woodish = (t: number) => WOODY(t) || t === ID.LEAF;
   if (!woodish(type[start])) return;
@@ -194,7 +198,7 @@ export function collapseIfUnsupported(sim: Sim, start: number) {
 
 // ───────────────────────────── Gras, Weizen, Laub ─────────────────────────────
 /** Abgestorbenes Leben verschwindet einfach (verrottet nicht über die Biogas-Kette) */
-function vanish(sim: Sim, i: number) { sim.type[i] = 0; sim.chg[sim.chk(i)] = 1; }
+function vanish(_sim: Sim, _i: number) { /* nichts im Lebenssystem stirbt oder verrottet von selbst */ }
 
 export function lifeStep2(sim: Sim, i: number, x: number, y: number, t: number) {
   const { w, h, type } = sim;
@@ -203,7 +207,7 @@ export function lifeStep2(sim: Sim, i: number, x: number, y: number, t: number) 
     sprout(sim, i, x, y); return;
   }
   if (t === ID.LEAF) {
-    if (rnd() > 0.01) return;
+    return;
     for (let dy = -8; dy <= 8; dy += 2) for (let dx = -8; dx <= 8; dx += 2) { const xx = x + dx, yy = y + dy; if (xx >= 0 && yy >= 0 && xx < w && yy < h && WOODY(type[yy * w + xx])) return; }
     if (rnd() < 0.3) vanish(sim, i);
     return;
@@ -234,10 +238,11 @@ export function lifeStep2(sim: Sim, i: number, x: number, y: number, t: number) 
     if (!(rootsReach(sim, x, y) || moistNear(sim, x, y, 3))) { if (rnd() < 0.08) vanish(sim, i); return; }
     const up = y > 0 ? type[i - w] : 1;
     if (sim.ctype[i] > 0 && up === 0) { const j = i - w; sim.place(j, ID.WHET, sim.temp[i]); sim.ctype[j] = sim.ctype[i] - 1; sim.ctype[i] = 0; sim.moved[j] = sim.frame; return; }
-    if (up === ID.WRIP) { sim.change(i, 'WRIP'); return; }
-    if (sim.ctype[i] === 0 && up !== ID.WHET && rnd() < 0.03) sim.change(i, 'WRIP');
+    if (up === ID.WRIP || up === ID.WYEL) { sim.change(i, 'WYEL'); sim.ctype[i] = YEL_FRAMES; return; }
+    if (sim.ctype[i] === 0 && up !== ID.WHET && rnd() < 0.03) { sim.change(i, 'WYEL'); sim.ctype[i] = YEL_FRAMES; }
     return;
   }
+  if (t === ID.WYEL) { if (--sim.ctype[i] <= 0) sim.change(i, 'WRIP'); return; } // gelbe Vorstufe, danach erntbar
   if (t === ID.WRIP) {
     if (rnd() > 0.02) return;
     if (y + 1 < h) { const b = type[i + w]; if (!(isGroundType(b) || b === ID.WHET || b === ID.WRIP || b === ID.GRAS)) vanish(sim, i); }
@@ -265,7 +270,7 @@ export function rebuildVillagers(sim: Sim) {
   for (let i = 0; i < type.length; i++) if (type[i] === ID.VILG) { if (ctype[i] === 0) spawnVillager(sim, i); type[i] = 0; }
 }
 
-const passable = (t: number) => t === 0 || (STATE[t] === S_GAS && t !== ID.FIRE) || t === ID.WATR || t === ID.SLTW || t === ID.WHET || t === ID.WRIP || t === ID.HDOR || t === ID.HBED || t === ID.VILG;
+const passable = (t: number) => t === 0 || (STATE[t] === S_GAS && t !== ID.FIRE) || t === ID.WATR || t === ID.SLTW || t === ID.WHET || t === ID.WYEL || t === ID.WRIP || t === ID.HDOR || t === ID.HBED || t === ID.VILG;
 const supports = (t: number) => t !== 0 && (STATE[t] === S_SOLID || STATE[t] === S_POWDER || t === ID.LAVA || STATE[t] === S_LIQUID) && !passable(t) || t === ID.GRAS;
 const isWater = (t: number) => t === ID.WATR || t === ID.SLTW;
 
@@ -336,7 +341,7 @@ export function villagerStep(sim: Sim) {
       }
     }
     if (!acted && !v.plan && rnd() < 0.15) { // Weizen säen auf nassem Pulver
-      const crowd = reachScan((t) => t === ID.WSED || t === ID.WHET || t === ID.WRIP, -3, 3, -4, 0);
+      const crowd = reachScan((t) => t === ID.WSED || t === ID.WHET || t === ID.WYEL || t === ID.WRIP, -3, 3, -4, 0);
       if (crowd < 0) {
         const g = reachScan((t, c) => isGroundType(t) && STATE[t] === S_POWDER && sim.wet[c] > 20 && c - w >= 0 && type[c - w] === 0 && !ownCol(c - w), -4, 4, -1, 2);
         if (g >= 0) { sim.place(g - w, ID.WSED, 22); sim.moved[g - w] = sim.frame; acted = true; }
