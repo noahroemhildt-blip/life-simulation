@@ -11,6 +11,8 @@ import { airMethods } from './air';
 import { pressureAcceleration, contactImpulse } from './pressure-motion';
 import { reactMethods } from './reactions';
 import { fireMethods } from './fire';
+import { growTrees, lifeStep2, villagerStep, spawnVillager, rebuildVillagers } from './life';
+import type { TreeJob, Villager } from './life';
 import { pipeMethods } from './pipes';
 import { renderMethods } from './render';
 
@@ -166,7 +168,7 @@ for (const k of ['FIRE', 'SPRK', 'CLNE', 'PIPE', 'INST', 'TSNS', 'PSNS', 'LSNS',
 for (let i = 0; i < E.length; i++) if (WRX[i] || ARX[i]) ALIVE[i] = 1; // reaktive Metalle bleiben wach, damit Wasser- und Luftkontakt laufend geprüft wird
 /** Lebewesen (Pflanze, Alge, Totpflanze, Baumsamen, Baumknospe): eigene Wachstums-/Zerfallsregeln in lifeStep() */
 const LIFEK = new Uint8Array(E.length);
-for (const k of ['PLNT', 'ALGA', 'DPLT', 'TREE', 'TBUD', 'SILA', 'SLRY', 'HYDL', 'ACDS', 'FERM']) LIFEK[ID[k]] = 1;
+for (const k of ['PLNT', 'ALGA', 'DPLT', 'TREE', 'TBUD', 'GRAS', 'WSED', 'WHET', 'WRIP', 'LEAF', 'SILA', 'SLRY', 'HYDL', 'ACDS', 'FERM']) LIFEK[ID[k]] = 1;
 /** 8 Richtungen im Uhrzeigersinn ab oben (0 = oben, 2 = rechts, 4 = unten, 6 = links) */
 const BDX = [0, 1, 1, 1, 0, -1, -1, -1], BDY = [-1, -1, 0, 1, 1, 1, 0, -1];
 const RN_DX = new Int8Array([-1, 0, 1, -1, 1, -1, 0, 1]), RN_DY = new Int8Array([-1, -1, -1, 0, 0, 1, 1, 1]);
@@ -402,7 +404,7 @@ export class Sim {
     this.type.fill(0); this.life.fill(0); this.temp.fill(AMBIENT); this.pvx.fill(0); this.pvy.fill(0);
     this.en = 0; this.gpuAir?.reset(this); this.pres.fill(0); this.vx.fill(0); this.vy.fill(0); this.hv.fill(AMBIENT); this.block.fill(0); this.glow.fill(0);
     this.dmg.fill(0); this.statQ = []; this.ptr.fill(0); this.pc.fill(0); this.pnext.fill(-1); this.pdist.fill(0); this.pvis.fill(0); this.pstamp.fill(0); this.pgrow = []; this.pprev.fill(0); this.ew.fill(0); this.ewOpen.fill(0); this.ewList = []; this.pwr.fill(0); this.drv.fill(0); this.lreg.fill(0); this.pwrList.length = 0;
-    this.ccnt.fill(0); this.wakeAll(); this.gf.clear();
+    this.ccnt.fill(0); this.wakeAll(); this.gf.clear(); this.trees = []; this.villagers = [];
   }
 
   /** Bilinear interpolierter Wert eines Luftfelds an Pixelposition – weiche statt blockiger Übergänge */
@@ -473,6 +475,7 @@ export class Sim {
   cv(i: number) { return CV[this.sub(i) * 3 + PH[this.type[i]]]; }
 
   place(i: number, t: number, temp?: number) {
+    if (t === ID.VILG && !this.vdraw) { spawnVillager(this, i); return; } // Bewohner sind Agenten, kein gemaltes Pixel
     const e = E[t];
     if (STATE[t] === S_ENERGY) { const a = rnd() * Math.PI * 2, v = t === PHOT ? 6 : t === NEUT ? 3.5 : t === ELEC ? 2 : 3; this.spawnE(t, i % this.w, (i / this.w) | 0, Math.cos(a) * v, Math.sin(a) * v); return; }
     const fresh = !this.type[i] || STATE[this.type[i]] === S_GAS || STATE[t] === S_GAS;
@@ -771,6 +774,7 @@ export class Sim {
    *  Totpflanzen zerfallen zu Sand (oder zu etwas Öl); Samen keimen auf festem Grund; Knospen bauen den Baum Stück für Stück. */
   private lifeStep(i: number, x: number, y: number, t: number) {
     const { type, w, h } = this;
+    if (t === ID.TREE || t === ID.GRAS || t === ID.WSED || t === ID.WHET || t === ID.WRIP || t === ID.LEAF) { lifeStep2(this, i, x, y, t); return; }
     if (t === ID.PLNT) {
       if (rnd() > 0.008) return;
       if (!(this.suppliedNear(x, y, 4) || this.rootsReach(x, y))) { if (rnd() < 0.05) this.change(i, 'DPLT'); return; } // Dürre
@@ -971,6 +975,8 @@ export class Sim {
   spanBuf = (() => { const mk = () => ({ lo: new Int32Array(0), hi: new Int32Array(0) }); return { f: mk(), vort: mk(), vel: mk(), pres: mk(), rmin: new Int32Array(0), rmax: new Int32Array(0) }; })();
   airScratch: Float64Array = new Float64Array(0);
   /** Luft auf der GPU (Euler-Strömungsmodell, siehe components/airgpu.ts); null = CPU-Luft */
+  /** Leben (life.ts): wachsende Bäume (Baupläne) und Dorfbewohner (Agenten) */
+  trees: TreeJob[] = []; villagers: Villager[] = []; vdraw = false;
   gpuAir: { frame(sim: Sim): void; reset(sim: Sim): void } | null = null;
 
   step() {
@@ -984,6 +990,7 @@ export class Sim {
     this.gf.step(this);
     this.growStripes();
     this.statics();
+    growTrees(this); villagerStep(this);
     const { w, h, type } = this;
     const l2r = this.frame % 2 === 0;
     let count = 0;
@@ -2291,6 +2298,15 @@ function pattern(key: string, x: number, y: number): number {
     case 'COAL': return r < 0.08 ? 250 : r < 0.25 ? 5 : 80 + Math.floor(vnoise(x, y, 4) * 80);
     case 'GLAS': case 'OBSD': return (x + y) % 11 < 2 || (x + y) % 23 === 0 ? 250 : 100 + Math.floor(r * 30);
     case 'WOOD': return Math.floor(128 + Math.sin(y * 0.9 + vnoise(x, y, 8) * 6) * 70 + r * 30 - 15);
+    case 'BWOD': return r < 0.12 ? 10 : 150 + Math.floor(r * 90);
+    case 'GRAS': return r < 0.07 ? 235 + Math.floor(hash(x + 7, y * 3) * 5) : 60 + Math.floor(r * 150);
+    case 'LEAF': return 60 + Math.floor(r * 140);
+    case 'PLNK': return y % 2 === 0 ? 40 : 150 + Math.floor(r * 60);
+    case 'HWAL': return x % 3 === 2 ? 30 : 140 + Math.floor(r * 70);
+    case 'HROF': return (y % 2 === 1 || (x + (y >> 1) * 3) % 6 === 5) ? 30 : 150 + Math.floor(r * 70);
+    case 'HBED': return x % 4 < 2 ? 220 : 90 + Math.floor(r * 40);
+    case 'HDOR': return y % 3 === 2 ? 30 : 140 + Math.floor(r * 50);
+    case 'WHET': case 'WRIP': return 100 + Math.floor(r * 120);
     case 'CNCR': case 'ASPH': return r < 0.1 ? 240 : r < 0.2 ? 15 : 100 + Math.floor(r * 50);
     default: return Math.floor(r * 255);
   }
@@ -2354,6 +2370,15 @@ export function variant(sid: number, sh: number): [number, number, number] {
     case 'OBSD': c = sh >= 250 ? [90, 85, 110] : [r + v * 6, g + v * 6, b + v * 8]; break;
     case 'CNCR': case 'ASPH': c = sh >= 240 ? [r + 45, g + 42, b + 38] : sh <= 15 ? [r - 35, g - 35, b - 35] : [r + v * 12, g + v * 12, b + v * 12]; break;
     case 'WATR': case 'SLTW': c = [r + v * 6, g + v * 6, b + v * 6]; break;
+    case 'GRAS': c = sh >= 235 ? ([[235, 62, 62], [250, 220, 60], [246, 246, 246], [170, 92, 220], [250, 150, 200]][Math.min(4, sh - 235)] as [number, number, number]) : [r + v * 24 - 8, g + v * 44, b + v * 22]; break;
+    case 'BWOD': c = sh <= 20 ? [52, 48, 44] : [r + v * 12, g + v * 12, b + v * 12]; break;
+    case 'LEAF': c = [r + v * 34 - 10, g + v * 62, b + v * 30]; break;
+    case 'PLNK': case 'HWAL': case 'HDOR': c = sh <= 40 ? [r - 55, g - 45, b - 30] : [r + v * 18, g + v * 14, b + v * 10]; break;
+    case 'HROF': c = sh <= 40 ? [r - 70, g - 30, b - 25] : [r + v * 24, g + v * 12, b + v * 10]; break;
+    case 'HBED': c = sh >= 180 ? [236, 234, 228] : [r + v * 10, g + v * 6, b + v * 6]; break;
+    case 'WHET': c = [r + v * 20, g + v * 26, b + v * 12]; break;
+    case 'WRIP': c = [r + v * 22, g + v * 22, b + v * 14]; break;
+    case 'VILG': c = sh >= 200 ? [236, 192, 152] : sh >= 100 ? [58, 108, 196] : [72, 62, 54]; break;
     default: c = [r + v * 18, g + v * 18, b + v * 18];
   }
   c = [Math.max(0, Math.min(255, c[0])), Math.max(0, Math.min(255, c[1])), Math.max(0, Math.min(255, c[2]))];
