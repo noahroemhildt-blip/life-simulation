@@ -4,7 +4,8 @@ import SideBar from './components/SideBar';
 import Toolbar from './components/Toolbar';
 import { Category } from './sim/elements';
 import { LOGIC_KINDS, Rule, defaultRule } from './sim/logic';
-import { parseSnapshotFile, SaveError } from './sim/exportState';
+import { parseSnapshotBytes, parseSnapshotFile, SaveError } from './sim/exportState';
+import { getSlot, gunzip } from './sim/store';
 import { loadTune } from './sim/tuning';
 
 // Physik-Regler (Zahnrad → Physics tuning): gespeicherte Werte vor dem ersten Schritt übernehmen
@@ -29,7 +30,7 @@ export default function App() {
     return n;
   }), []);
   const [seed, setSeed] = useState('');
-  const [status, setStatus] = useState<Status>({ fps: 0, count: 0, probe: null });
+  const [status, setStatus] = useState<Status>({ fps: 0, count: 0, probe: null, undo: 0, redo: 0, sel: false, clip: false, pasting: false });
   const [notice, setNotice] = useState('');
   /** Aktuelle Weltgröße; folgt auch einem Import (Format und Auflösung passen sich dann automatisch an) */
   const [world, setWorld] = useState({ w: WORLD_W, h: WORLD_H });
@@ -52,21 +53,36 @@ export default function App() {
   const importSave = () => { fileRef.current?.click(); };
   // Neue, leere Welt in anderem Format/anderer Auflösung (die Rückfrage "Spielstand wird gelöscht" stellt die Seitenleiste vorher)
   const applyWorld = (w: number, h: number) => { controls.current.resize = { w, h }; setWorld({ w, h }); showNotice(`New world ${w}×${h}`); };
+  const applyLoaded = (sim: import('./sim/engine').Sim, skipped: number, label: string) => {
+    setPaused(true); controls.current.paused = true; // loaded worlds start paused
+    controls.current.importSim = sim;
+    const resized = sim.w !== worldRef.current.w || sim.h !== worldRef.current.h;
+    setWorld({ w: sim.w, h: sim.h });
+    showNotice(`Loaded ${label} (${sim.w}×${sim.h}${resized ? ', format adjusted' : ''}) · paused${skipped ? ` · ${skipped} invalid pixels skipped` : ''}`);
+  };
   const onFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     e.target.value = ''; // allow picking the same file again
     if (!file) return;
     try {
       const { sim, skipped } = await parseSnapshotFile(file);
-      setPaused(true); controls.current.paused = true; // loaded worlds start paused
-      controls.current.importSim = sim;
-      const resized = sim.w !== worldRef.current.w || sim.h !== worldRef.current.h;
-      setWorld({ w: sim.w, h: sim.h });
-      showNotice(`Imported ${file.name} (${sim.w}×${sim.h}${resized ? ', format adjusted' : ''}) · paused${skipped ? ` · ${skipped} invalid pixels skipped` : ''}`);
+      applyLoaded(sim, skipped, file.name);
     } catch (err) {
       showNotice(`Import failed: ${err instanceof SaveError ? err.message : 'file could not be read'}`);
     }
   };
+  /** Speicherplatz aus dem Browser laden */
+  const loadSlot = async (id: number) => {
+    const r = await getSlot(id);
+    if (!r) throw new Error('Save not found');
+    try {
+      const { sim, skipped } = await parseSnapshotBytes(await gunzip(r.data, r.gz));
+      applyLoaded(sim, skipped, r.name);
+    } catch (err) { throw new Error(err instanceof SaveError ? err.message : 'Save could not be read'); }
+  };
+  const act = (a: NonNullable<Controls['selAct']>) => { controls.current.selAct = a; };
+  const undo = () => { controls.current.undoReq = true; };
+  const redo = () => { controls.current.redoReq = true; };
   const showNotice = useCallback((msg: string) => {
     setNotice(msg);
     window.clearTimeout(noticeTimer.current);
@@ -77,6 +93,16 @@ export default function App() {
     const onKey = (e: KeyboardEvent) => {
       if (e.target instanceof HTMLInputElement) return;
       const k = e.key.toLowerCase();
+      if (e.ctrlKey || e.metaKey) { // Strg/Cmd-Kürzel: Rückgängig, Wiederholen, Kopieren, Ausschneiden, Einfügen, Alles auswählen
+        const m: Record<string, () => void> = { z: () => (e.shiftKey ? redo() : undo()), y: redo, c: () => act('copy'), x: () => act('cut'), v: () => act('paste'), a: () => { setTool('select'); act('selectAll'); } };
+        if (m[k]) { e.preventDefault(); if (!e.repeat || k === 'z' || k === 'y') m[k](); }
+        return;
+      }
+      if (k === 'escape') { act('cancel'); return; }
+      if (k === 'delete' || k === 'backspace') { act('delete'); return; }
+      if (k === 's') { setTool('select'); return; }
+      if (k === 'r') { act('rotate'); return; }
+      if (k === 'm') { act(e.shiftKey ? 'flipV' : 'flipH'); return; }
       if (k === ' ') { e.preventDefault(); setPaused((p) => !p); }
       else if (k === 'f') step();
       else if (k === 'c') clear();
@@ -115,7 +141,8 @@ export default function App() {
       <div className="flex min-h-0 flex-1">
         <SimCanvas controls={controls} onStatus={setStatus} onSize={bumpSize} onNotice={showNotice}
           onFxAutoOff={() => { setGfx({ fx: false }); showNotice('Graphics effects turned off to keep the frame rate (V turns them back on)'); }} />
-        <SideBar tool={tool} setTool={setTool} clear={clear} seed={seed} setSeed={setSeed} generate={generate} world={world} applyWorld={applyWorld} gfx={gfx} setGfx={setGfx} />
+        <SideBar status={status} act={act} undo={undo} redo={redo} controls={controls} loadSlot={loadSlot} exportSave={exportSave} importSave={importSave} notice={showNotice}
+          tool={tool} setTool={setTool} clear={clear} seed={seed} setSeed={setSeed} generate={generate} world={world} applyWorld={applyWorld} gfx={gfx} setGfx={setGfx} />
       </div>
       <Toolbar tool={tool} setTool={setTool} resetZoom={() => { controls.current.zoomReset = true; }} tab={tab} setTab={setTab} selected={selected} setSelected={setSelected}
         logicCfg={logicCfg} setLogicCfg={(k, r) => setLogicCfg((c) => ({ ...c, [k]: r }))}

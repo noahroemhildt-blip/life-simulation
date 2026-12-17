@@ -3,6 +3,7 @@ import { Rule, sanitizeRule } from './logic';
 import { ELEMENTS, ID } from './elements';
 import { GAS_SPECIES, gasPixels } from './gasfield';
 import { CELL, Sim } from './engine';
+import { gzip } from './store';
 
 export const SAVE_FORMAT = 'powder-sandbox-save';
 export const SAVE_VERSION = 2;
@@ -324,15 +325,19 @@ export function loadSnapshot(snap: unknown): { sim: Sim; skipped: number } {
   return { sim, skipped };
 }
 
-/** Reads a save file (.json or gzip-compressed .json.gz) and builds a simulation from it */
-export async function parseSnapshotFile(file: File): Promise<{ sim: Sim; skipped: number }> {
-  if (file.size > MAX_FILE_BYTES) throw new SaveError('File is too large');
-  const buf = new Uint8Array(await file.arrayBuffer());
+/** Komprimierter Spielstand für den Browser-Speicher (Speicherplätze): sofort, ohne Download */
+export async function snapshotBytes(sim: Sim): Promise<{ data: ArrayBuffer; gz: boolean }> {
+  const json = JSON.stringify(buildSnapshot(sim)); // synchron: konsistenter Zustand
+  return gzip(new TextEncoder().encode(json));
+}
+
+/** Builds a simulation from the raw bytes of a save (.json or gzip-compressed .json.gz) */
+export async function parseSnapshotBytes(buf: Uint8Array): Promise<{ sim: Sim; skipped: number }> {
   let text: string;
   if (buf[0] === 0x1f && buf[1] === 0x8b) {
     if (typeof DecompressionStream === 'undefined') throw new SaveError('This browser cannot read .gz files');
     try {
-      const stream = new Blob([buf]).stream().pipeThrough(new DecompressionStream('gzip'));
+      const stream = new Blob([buf as BlobPart]).stream().pipeThrough(new DecompressionStream('gzip'));
       text = await new Response(stream).text();
     } catch { throw new SaveError('The compressed file is damaged'); }
   } else {
@@ -341,4 +346,10 @@ export async function parseSnapshotFile(file: File): Promise<{ sim: Sim; skipped
   let data: unknown;
   try { data = JSON.parse(text); } catch { throw new SaveError('This is not a Powder Sandbox save file'); }
   return loadSnapshot(data);
+}
+
+/** Reads a save file (.json or gzip-compressed .json.gz) and builds a simulation from it */
+export async function parseSnapshotFile(file: File): Promise<{ sim: Sim; skipped: number }> {
+  if (file.size > MAX_FILE_BYTES) throw new SaveError('File is too large');
+  return parseSnapshotBytes(new Uint8Array(await file.arrayBuffer()));
 }
