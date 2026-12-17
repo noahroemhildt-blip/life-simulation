@@ -404,7 +404,7 @@ export class Sim {
     this.type.fill(0); this.life.fill(0); this.temp.fill(AMBIENT); this.pvx.fill(0); this.pvy.fill(0);
     this.en = 0; this.gpuAir?.reset(this); this.pres.fill(0); this.vx.fill(0); this.vy.fill(0); this.hv.fill(AMBIENT); this.block.fill(0); this.glow.fill(0);
     this.dmg.fill(0); this.statQ = []; this.ptr.fill(0); this.pc.fill(0); this.pnext.fill(-1); this.pdist.fill(0); this.pvis.fill(0); this.pstamp.fill(0); this.pgrow = []; this.pprev.fill(0); this.ew.fill(0); this.ewOpen.fill(0); this.ewList = []; this.pwr.fill(0); this.drv.fill(0); this.lreg.fill(0); this.pwrList.length = 0;
-    this.ccnt.fill(0); this.wakeAll(); this.gf.clear(); this.trees = []; this.villagers = [];
+    this.ccnt.fill(0); this.wakeAll(); this.gf.clear(); this.trees = []; this.villagers = []; this.vstack = [];
   }
 
   /** Bilinear interpolierter Wert eines Luftfelds an Pixelposition – weiche statt blockiger Übergänge */
@@ -976,7 +976,7 @@ export class Sim {
   airScratch: Float64Array = new Float64Array(0);
   /** Luft auf der GPU (Euler-Strömungsmodell, siehe components/airgpu.ts); null = CPU-Luft */
   /** Leben (life.ts): wachsende Bäume (Baupläne) und Dorfbewohner (Agenten) */
-  trees: TreeJob[] = []; villagers: Villager[] = []; vdraw = false;
+  trees: TreeJob[] = []; villagers: Villager[] = []; vstack: { c: number; t: number; ct: number; l: number; s: number; wt: number; tp: number }[] = []; vdraw = false;
   gpuAir: { frame(sim: Sim): void; reset(sim: Sim): void } | null = null;
 
   step() {
