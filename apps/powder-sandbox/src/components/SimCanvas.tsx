@@ -1,7 +1,7 @@
 import { soundSample, soundStart } from './sound';
 import { Rule } from '../sim/logic';
 import { useEffect, useRef, useState } from 'react';
-import { Sim, View } from '../sim/engine';
+import { Sim, View, airCfg } from '../sim/engine';
 import { buildSnapshot, downloadSnapshot, resetExportMemory, snapshotBytes } from '../sim/exportState';
 import { History } from '../sim/history';
 import { Clip, copyRect, eraseRect, flipH, flipV, packClip, rotate, stamp } from '../sim/clipboard';
@@ -31,7 +31,10 @@ export type ViewMode = View | 'flow';
 export interface GfxSettings { fx: boolean; night: boolean; shake: boolean }
 const ZOOM_MAX = 12;
 
+/** Luft: Auto (GPU-Euler, sonst CPU) · GPU-Euler · klassische CPU-Luft · aus (kein Druck, kein Wind) */
+export type AirMode = 'auto' | 'gpu' | 'cpu' | 'off';
 export interface Controls {
+  airMode?: AirMode;
   selected: string;
   tool: Tool;
   /** Lupe auf 1× zurücksetzen */
@@ -76,6 +79,8 @@ export interface Status {
   probe: { key: string; temp: number; pressure: number; density: number; info: string } | null;
   /** Rückgängig-/Wiederholen-Schritte, Auswahl vorhanden, Zwischenablage gefüllt, Einfügemodus */
   undo?: number; redo?: number; sel?: boolean; clip?: boolean; pasting?: boolean;
+  /** Welche Luft gerade wirklich rechnet */
+  air?: 'gpu' | 'cpu' | 'off';
 }
 
 /** Kleines Vorschaubild (PNG als Data-URL) aus RGBA-Pixeln */
@@ -161,7 +166,8 @@ export default function SimCanvas({ controls, onStatus, onSize, onNotice, onFxAu
     let airG: GpuAir | null = null;
     const attachAir = (s: Sim) => {
       try { airG?.destroy(); } catch { /* ignore */ } airG = null; s.gpuAir = null;
-      if (!gpu?.air || gpu.lost || new URLSearchParams(location.search).get('air') === 'cpu') return;
+      const m = controls.current.airMode ?? 'auto';
+      if (!gpu?.air || gpu.lost || m === 'cpu' || m === 'off' || new URLSearchParams(location.search).get('air') === 'cpu') return;
       try { airG = new GpuAir(gpu, gpu.air, s); s.gpuAir = airG; } catch (err) { console.warn('GPU-Luft aus', err); airG = null; }
     };
     attachAir(sim);
@@ -430,8 +436,11 @@ export default function SimCanvas({ controls, onStatus, onSize, onNotice, onFxAu
     };
 
     let lastTool = controls.current.tool;
+    let appliedAir: AirMode = controls.current.airMode ?? 'auto';
+    airCfg.off = appliedAir === 'off';
+    const wantGpuAir = () => { const m = controls.current.airMode ?? 'auto'; return m === 'auto' || m === 'gpu'; };
     let raf = 0, frames = 0, last = performance.now(), fps = 0;
-    const emitStatus = () => onStatus({ fps, count: sim.count, probe: pointer.x >= 0 ? sim.probe(pointer.x, pointer.y) : null, undo: T.hist.undos, redo: T.hist.redos, sel: !!T.sel, clip: !!T.clip, pasting: !!T.paste });
+    const emitStatus = () => onStatus({ air: airCfg.off ? 'off' : sim.gpuAir ? 'gpu' : 'cpu', fps, count: sim.count, probe: pointer.x >= 0 ? sim.probe(pointer.x, pointer.y) : null, undo: T.hist.undos, redo: T.hist.redos, sel: !!T.sel, clip: !!T.clip, pasting: !!T.paste });
     // Zugriff der Oberfläche auf die laufende Welt
     controls.current.api = {
       saveSlot: async (name, id) => {
@@ -456,6 +465,17 @@ export default function SimCanvas({ controls, onStatus, onSize, onNotice, onFxAu
       const dueSteps = stepper.advance(nowT, !c.paused);
       if (c.importSim) { adopt(c.importSim); c.importSim = null; }
       if (c.resize) { const r = c.resize; c.resize = null; adopt(new Sim(r.w, r.h)); }
+      if ((c.airMode ?? 'auto') !== appliedAir) { // Luftart gewechselt (Einstellungen → Air)
+        const m = c.airMode ?? 'auto'; appliedAir = m; airCfg.off = m === 'off'; airRetry.n = 0;
+        try { airG?.destroy(); } catch { /* ignore */ } airG = null; sim.gpuAir = null;
+        if (m === 'off') { sim.pres.fill(0); sim.vx.fill(0); sim.vy.fill(0); onNotice('Pressure and wind off'); }
+        else if (m === 'cpu') onNotice('CPU air');
+        else {
+          attachAir(sim); // aus dem CPU-Spiegel starten
+          onNotice(airG ? 'GPU air (Euler)' : m === 'gpu' ? 'GPU air is not available on this device – using CPU air' : 'CPU air (no WebGPU)');
+        }
+        emitStatus();
+      }
       if (c.tool !== lastTool) { lastTool = c.tool; if (T.paste) { T.paste = null; cursorKey = ''; emitStatus(); } } // anderes Werkzeug gewählt: Einfügemodus beenden
       if (c.undoReq || c.redoReq) {
         const redo = !c.undoReq; c.undoReq = false; c.redoReq = false;
@@ -531,7 +551,7 @@ export default function SimCanvas({ controls, onStatus, onSize, onNotice, onFxAu
         try { airG.destroy(); } catch { /* ignore */ } airG = null; sim.gpuAir = null;
         airRetry.n++; airRetry.at = performance.now() + 1500 * 3 ** (airRetry.n - 1);
         onNotice(airRetry.n <= 3 ? 'GPU air interrupted – retrying' : 'GPU air failed – using CPU air');
-      } else if (!airG && !cpuAirForced && gpu?.air && !gpu.lost && airRetry.n > 0 && airRetry.n <= 3 && performance.now() > airRetry.at) { attachAir(sim); airRetry.since = performance.now(); }
+      } else if (!airG && !cpuAirForced && wantGpuAir() && gpu?.air && !gpu.lost && airRetry.n > 0 && airRetry.n <= 3 && performance.now() > airRetry.at) { attachAir(sim); airRetry.since = performance.now(); }
       else if (airG && airRetry.n && performance.now() - airRetry.since > 60000) airRetry.n = 0;
       if (c.stepOnce) { sim.step(); c.stepOnce = false; }
       else {

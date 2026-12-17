@@ -1,6 +1,6 @@
 /** Rohre: Weiterreichen der Teilchen, Flussrichtung (Streifen), Kanäle, Rohrhülle, Zeichnen. Methoden der Simulation (Sim), in engine.ts dem Prototyp zugewiesen. */
 import type { Sim } from './engine';
-import { DSTG, FRZN, INST, MAX_P, MELT, NSCN, PIPE, PIPE_SPEED, PSCN, PWDR, SHELL, STATE, STRIPE, S_GAS, S_LIQUID, S_POWDER, VAPR, VTAB, rnd, vfill } from './engine';
+import { DSTG, FRZN, INST, MAX_P, MELT, airCfg, NSCN, PIPE, PIPE_SPEED, PSCN, PWDR, SHELL, STATE, STRIPE, S_GAS, S_LIQUID, S_POWDER, VAPR, VTAB, rnd, vfill } from './engine';
 import { GAS_SPECIES } from './gasfield';
 import { ID } from './elements';
 
@@ -107,7 +107,7 @@ export const pipeMethods = {
       if (pj >= 0) { this.swap(pj, pk); this.moved[pk] = this.frame; }
     }
     // offenes Pixel zieht die Luft zu sich und saugt Gas aus dem Konzentrationsfeld an
-    const c = this.cell(x, y); this.pres[c] = Math.max(this.pres[c] - 0.01, -MAX_P);
+    const c = this.cell(x, y); if (!airCfg.off) this.pres[c] = Math.max(this.pres[c] - 0.01, -MAX_P);
     if (!this.gf.active) return;
     const ox = open % w, oy = (open / w) | 0;
     let best = -1, bv = 0.12;
