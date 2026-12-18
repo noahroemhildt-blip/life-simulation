@@ -63,8 +63,8 @@ export const MISSIONS: Mission[] = [
   // ── 2 · Fire & earth
   { id: 'fire', chapter: 2, title: 'Fire!', goal: 'Light a fire', hint: 'Fire needs fuel: put Coal on a stone floor, then touch it with Fire or Heat.',
     cond: have('FIRE', 5), need: ['COAL'], rp: 10, unlock: ['GUNP'] },
-  { id: 'ash', chapter: 2, title: 'Bonfire', goal: 'Light a big bonfire', hint: 'Stack Wood in a thick block and set it alight with Fire.',
-    cond: have('FIRE', 150), need: ['WOOD'], rp: 12, unlock: ['FUSE'] },
+  { id: 'ash', chapter: 2, title: 'Bonfire', goal: 'Light a big bonfire', hint: 'Pile Coal thick on a stone floor and set it alight with Fire.',
+    cond: have('FIRE', 150), need: ['COAL'], rp: 12, unlock: ['FUSE'] },
   { id: 'lava', chapter: 2, title: 'Lava lake', goal: 'Make a lake of lava', hint: 'Pour Lava into a stone basin. Do not add water – it turns into steam and shatters hot stone.',
     cond: all(have('LAVA', 60), have('STNE', 40)), need: ['LAVA', 'STNE'], rp: 15, unlock: ['TAR'] },
   { id: 'glass', chapter: 2, title: 'Glass maker', goal: 'Melt sand', hint: 'Pour Sand onto lava or heat a sand pile strongly with Heat until it glows molten.',
@@ -89,8 +89,8 @@ export const MISSIONS: Mission[] = [
   // ── 4 · Chemistry
   { id: 'acid', chapter: 4, title: 'Acid bath', goal: 'Pour a basin of acid', hint: 'Pour Acid into a stone basin. It eats metal, so keep it away from Metal.',
     cond: have('ACID', 60), need: ['ACID', 'STNE'], rp: 20, unlock: ['CAUS', 'SULF'] },
-  { id: 'co2', chapter: 4, title: 'Smoke stack', goal: 'Make lots of smoke', hint: 'Burn Wood or Coal in a closed room and watch the smoke rise.',
-    cond: have('SMKE', 50), need: ['WOOD'], rp: 20, unlock: ['PROP', 'BUTN'] },
+  { id: 'co2', chapter: 4, title: 'Smoke stack', goal: 'Make lots of smoke', hint: 'Burn Coal in a closed room and watch the smoke rise.',
+    cond: have('SMKE', 50), need: ['COAL'], rp: 20, unlock: ['PROP', 'BUTN'] },
   { id: 'pressure', chapter: 4, title: 'Pressure view', goal: 'Look at the pressure view and the wind view', hint: 'Press 3 for pressure and 4 for wind, then heat a closed room.',
     cond: all(ev('view_pressure', 'Open the pressure view (3)'), ev('view_wind', 'Open the wind view (4)')), need: [], rp: 15, unlock: ['OXYG', 'HYDR'] },
   { id: 'hot', chapter: 4, title: 'Furnace', goal: 'Heat something above 1000 °C', hint: 'Burn Coal or Oil in a stone furnace, or use the Heat tool on Metal.',
