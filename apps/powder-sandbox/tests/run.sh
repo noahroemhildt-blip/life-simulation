@@ -9,6 +9,10 @@ TSC="${TSC:-tsc}"; command -v "$TSC" >/dev/null 2>&1 || TSC="$(cd "$ROOT" && npm
 (cd "$OUT" && $TSC --outDir "$OUT" --module commonjs --target es2022 --skipLibCheck --noEmitOnError false \
   "$SIM/engine.ts" "$SIM/logic.ts" "$SIM/elements.ts" "$SIM/gasfield.ts" "$SIM/periodic.ts" "$SIM/periodicdata.ts" "$SIM/periodicelements.ts" "$SIM/valence.ts" "$SIM/reactivity.ts" "$SIM/compounds.ts" "$SIM/air.ts" "$SIM/reactions.ts" "$SIM/pipes.ts" "$SIM/render.ts" "$SIM/thermo.ts" "$SIM/worldgen.ts" "$SIM/exportState.ts" "$SIM/warmup.ts" "$SIM/tuning.ts" "$SIM/history.ts" "$SIM/clipboard.ts") || true
 echo '{"type":"commonjs"}' > "$OUT/package.json"
+# Spiel-Logik (src/game) liegt neben src/sim und braucht dessen Ausgabe-Layout (game/ + sim/): eigener Lauf, Pfad in GAME_OUT
+GAME_OUT="$(mktemp -d)"; trap 'rm -rf "$OUT" "$GAME_OUT"' EXIT; export GAME_OUT
+(cd "$GAME_OUT" && $TSC --outDir "$GAME_OUT" --module commonjs --target es2022 --skipLibCheck --noEmitOnError false "$ROOT/src/game/runner.ts" "$ROOT/src/game/progress.ts") || true
+echo '{"type":"commonjs"}' > "$GAME_OUT/package.json"
 FAIL=0
 for f in "$ROOT"/tests/checks/*.cjs; do
   echo "=== $(basename "$f")"; LOG="$(timeout 600 node "$f" "$OUT" 2>&1)"; RC=$?; echo "$LOG" | tail -25

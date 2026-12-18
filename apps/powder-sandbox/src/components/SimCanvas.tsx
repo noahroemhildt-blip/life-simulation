@@ -2,6 +2,7 @@ import { soundSample, soundStart } from './sound';
 import { Rule } from '../sim/logic';
 import { useEffect, useRef, useState } from 'react';
 import { Sim, View, airCfg } from '../sim/engine';
+import type { GameEvent } from '../game/missions';
 import { buildSnapshot, downloadSnapshot, resetExportMemory, snapshotBytes } from '../sim/exportState';
 import { History } from '../sim/history';
 import { Clip, copyRect, eraseRect, flipH, flipV, packClip, rotate, stamp } from '../sim/clipboard';
@@ -60,6 +61,12 @@ export interface Controls {
   selAct?: 'copy' | 'cut' | 'delete' | 'paste' | 'rotate' | 'flipH' | 'flipV' | 'cancel' | 'selectAll' | null;
   /** Vorlage zum Einfügen (Einfügemodus mit Vorschau) */
   pasteClip?: Clip | null;
+  /** Kampagne: gesperrte Stoffe (werden nicht gemalt); null = alles frei (Sandbox) */
+  locked?: ReadonlySet<string> | null;
+  /** Kampagne: wird ca. zweimal pro Sekunde mit der laufenden Welt aufgerufen */
+  gameTick?: ((sim: Sim) => void) | null;
+  /** Kampagne: Ereignisse (Einfügen, Rückgängig, Zoom, …) */
+  gameEvent?: ((e: GameEvent) => void) | null;
   /** Zugriff der Oberfläche auf die laufende Welt (Speicherplätze, Vorlagen); wird von der Zeichenfläche gesetzt */
   api?: CanvasApi | null;
 }
@@ -242,6 +249,7 @@ export default function SimCanvas({ controls, onStatus, onSize, onNotice, onFxAu
       const ux = (clientX - r.left) / zoom.z, uy = (clientY - r.top) / zoom.z, bl = r.left - zoom.tx, bt = r.top - zoom.ty;
       zoom.z = nz; zoom.tx = clientX - bl - nz * ux; zoom.ty = clientY - bt - nz * uy;
       applyZoom();
+      controls.current.gameEvent?.('zoom');
       if (!quiet) onNotice(`Zoom ×${nz % 1 ? nz.toFixed(1) : nz}`);
     };
     const resetZoom = () => { zoom.z = 1; zoom.tx = 0; zoom.ty = 0; applyZoom(); };
@@ -274,6 +282,7 @@ export default function SimCanvas({ controls, onStatus, onSize, onNotice, onFxAu
     const paintLine = () => {
       const c = controls.current;
       const key = pointer.button === 2 ? 'ERAS' : c.selected;
+      if (c.locked?.has(key)) { pointer.lx = pointer.x; pointer.ly = pointer.y; return; }
       const r = c.size - 1;
       const dx = pointer.x - pointer.lx, dy = pointer.y - pointer.ly;
       const steps = Math.max(1, Math.abs(dx), Math.abs(dy));
@@ -286,12 +295,14 @@ export default function SimCanvas({ controls, onStatus, onSize, onNotice, onFxAu
     /** Linie von (x0,y0) nach (x1,y1) mit der aktuellen Pinselgröße */
     const stampLine = (x0: number, y0: number, x1: number, y1: number, key: string) => {
       const c = controls.current, r = c.size - 1, dx = x1 - x0, dy = y1 - y0, n = Math.max(1, Math.abs(dx), Math.abs(dy));
+      if (c.locked?.has(key)) return;
       sim.resetPipe();
       for (let k = 0; k <= n; k++) sim.paint(Math.round(x0 + (dx * k) / n), Math.round(y0 + (dy * k) / n), r, key, { dx, dy }, c.logicRule);
     };
     /** Kreis um (cx,cy) mit Radius R: Umfang mit Pinselgröße, mit Shift gefüllte Scheibe */
     const stampCircle = (cx: number, cy: number, R: number, key: string, filled: boolean) => {
       const c = controls.current, r = c.size - 1;
+      if (c.locked?.has(key)) return;
       sim.resetPipe();
       if (filled) {
         for (let y = -R; y <= R; y++) for (let x = -R; x <= R; x++) if (x * x + y * y <= R * R + R) sim.paint(cx + x, cy + y, 0, key, { dx: 1, dy: 0 }, c.logicRule);
@@ -324,6 +335,7 @@ export default function SimCanvas({ controls, onStatus, onSize, onNotice, onFxAu
         if (e.button === 2) { T.paste = null; cursorKey = ''; emitStatus(); return; }
         T.hist.push(sim);
         stamp(sim, T.paste, pointer.x - (T.paste.w >> 1), pointer.y - (T.paste.h >> 1), e.shiftKey);
+        controls.current.gameEvent?.('paste');
         emitStatus(); return;
       }
       pointer.lx = pointer.x; pointer.ly = pointer.y; pointer.sx = pointer.x; pointer.sy = pointer.y;
@@ -448,6 +460,7 @@ export default function SimCanvas({ controls, onStatus, onSize, onNotice, onFxAu
         const { data, gz } = await snapshotBytes(sim);
         const buf = new Uint8ClampedArray(sim.w * sim.h * 4); sim.render(buf, 'normal');
         await putSlot({ id, name: name.slice(0, 40) || 'World', date: Date.now(), w: sim.w, h: sim.h, thumb: thumbOf(buf, sim.w, sim.h), bytes: data.byteLength, data, gz });
+        controls.current.gameEvent?.('saved');
       },
       saveTemplate: async (name) => {
         const clip = T.paste ?? T.clip ?? (T.sel ? copyRect(sim, T.sel.x0, T.sel.y0, T.sel.x1, T.sel.y1) : null);
@@ -479,7 +492,7 @@ export default function SimCanvas({ controls, onStatus, onSize, onNotice, onFxAu
       if (c.tool !== lastTool) { lastTool = c.tool; if (T.paste) { T.paste = null; cursorKey = ''; emitStatus(); } } // anderes Werkzeug gewählt: Einfügemodus beenden
       if (c.undoReq || c.redoReq) {
         const redo = !c.undoReq; c.undoReq = false; c.redoReq = false;
-        try { onNotice((redo ? T.hist.redo(sim) : T.hist.undo(sim)) ? (redo ? 'Redo' : 'Undo') : (redo ? 'Nothing to redo' : 'Nothing to undo')); cursorKey = ''; }
+        try { onNotice((redo ? T.hist.redo(sim) : T.hist.undo(sim)) ? (redo ? 'Redo' : 'Undo') : (redo ? 'Nothing to redo' : 'Nothing to undo')); cursorKey = ''; if (!redo) c.gameEvent?.('undo'); }
         catch (err) { onNotice(`${redo ? 'Redo' : 'Undo'} failed: ${(err as Error)?.message ?? err}`); }
         emitStatus();
       }
@@ -531,12 +544,13 @@ export default function SimCanvas({ controls, onStatus, onSize, onNotice, onFxAu
         const seed = generateWorld(sim, c.generate > 0 ? c.generate : undefined);
         c.generate = null;
         onNotice(`World generated · seed ${seed}`);
+        c.gameEvent?.('generate');
       }
       if (c.exportReq) {
         c.exportReq = false;
         downloadSnapshot(sim)
           .then((r) => {
-            if (r.status === 'saved') onNotice(`Saved ${r.filename} (${(r.bytes / 1024).toFixed(0)} KB)`);
+            if (r.status === 'saved') { onNotice(`Saved ${r.filename} (${(r.bytes / 1024).toFixed(0)} KB)`); controls.current.gameEvent?.('saved'); }
             else if (r.status === 'unchanged') onNotice('Already exported – nothing changed since the last export');
             // 'busy': an export is already running, ignore the extra request silently
           })
@@ -578,6 +592,7 @@ export default function SimCanvas({ controls, onStatus, onSize, onNotice, onFxAu
       } else if (ctx2d) ctx2d.putImageData(img, 0, 0);
       drawOverlay();
       frames++;
+      if (frames % 30 === 0) { try { controls.current.gameTick?.(sim); } catch { /* Kampagne darf die Simulation nie stoppen */ } }
       if (frames % 4 === 0) soundSample(sim, pointer.down ? (pointer.button === 2 ? 'ERAS' : controls.current.selected) : null);
       const now = performance.now();
       if (now - last > 400) {

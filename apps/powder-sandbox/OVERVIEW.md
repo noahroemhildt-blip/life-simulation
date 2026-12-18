@@ -162,3 +162,9 @@ Quelle: `FIRE.cpp`, `WATR.cpp`, `CO2.cpp`, `O2.cpp`, `H2.cpp`, `COAL.cpp`, `SMKE
 - **Kopplung mit den Teilchen:** Teilchen lesen/ändern weiter `pres/vx/vy/hv`. CPU-Änderungen seit dem letzten Abgleich gehen als Delta zur GPU (Druck = Masse bei gleicher Temperatur, ΔT = Energie, Δv = Impuls); das Ergebnis kommt 1–2 Bilder später zurück und wird als GPU-Entwicklung auf die CPU-Werte addiert, eigene CPU-Änderungen gehen nie verloren. Läuft die GPU langsamer als die Simulation, wird die Zeit über mehr Teilschritte nachgeholt.
 - **Wände/Poren:** Wandkarte (`block`) und Pulver-/Flüssigkeitsanteile je Zelle werden jedes Bild hochgeladen; frei gewordene Zellen starten als Umgebungsluft.
 - Browser-Prüfung (Software-GPU): geschlossener Raum Überdruck ≈ 0,7–0,8 atm bei +300 K (ideal 1,0 minus Wärmeverlust), offener Raum gleicht aus, Pulverexplosion stabil (0 ungültige Werte, 51 Teilschritte, 1400 °C).
+
+## Campaign, missions and players
+- **Start screen**: pick or create a local player (stored in the browser, `cellsibar.profiles.v1`), then **Campaign** or **Sandbox** (everything unlocked, never changes progress). No cloud login: a real account would need Zite auth plus a progress table.
+- **Campaign**: 7 chapters, 28 missions (chapter 1 is the tutorial: sand, water, steam, ice, copy/paste). Missions are measured from the running world (`src/game/runner.ts`) about twice a second. Rewards: Research Points (RP) and new materials. Chapters open once enough missions of the previous one are done.
+- **Locked materials** are greyed with a lock, cannot be painted or picked. Research bundles (🏆 → Research) unlock whole groups for RP. Ranks come from total RP.
+- Data lives in `src/game/missions.ts`; `tests/checks/spiel.cjs` proves every mission order is solvable and every palette element reachable. Hotkey T opens the mission book.

@@ -25,6 +25,8 @@ interface Props {
   paused: boolean; togglePause: () => void;
   step: () => void; exportSave: () => void; importSave: () => void; help: () => void;
   view: ViewMode; setView: (v: ViewMode) => void;
+  /** Kampagne: gesperrte Stoffe (grau mit Schloss) und Stoffe der aktuellen Aufgabe (hervorgehoben) */
+  locked?: ReadonlySet<string> | null; hl?: readonly string[];
 }
 
 const textOn = ([r, g, b]: number[]) => (r * 0.299 + g * 0.587 + b * 0.114 > 140 ? '#111' : '#fff');
@@ -115,11 +117,12 @@ export default function Toolbar(p: Props) {
       <div className="flex flex-wrap gap-1 px-1.5 py-1">
         {q && items.length === 0 && <div className="px-1 py-0.5 text-[11px] text-muted-foreground">No material matches “{query}”.</div>}
         {items.map((e) => (
-          <button key={e.key} onClick={() => p.setSelected(e.key)} title={`${e.name} – ${e.desc}`}
+          <button key={e.key} onClick={() => p.setSelected(e.key)} title={p.locked?.has(e.key) ? `${e.name} – locked (finish missions to unlock)` : `${e.name} – ${e.desc}`}
             style={{ background: `rgb(${e.color.join(',')})`, color: textOn(e.color) }}
             className={cn('rounded px-2 py-1 font-mono text-[11px] font-bold transition-transform hover:scale-105',
-              p.selected === e.key ? 'ring-2 ring-foreground scale-105' : 'opacity-85')}>
-            {e.key}
+              p.locked?.has(e.key) ? 'opacity-25 grayscale' : p.selected === e.key ? 'ring-2 ring-foreground scale-105' : 'opacity-85',
+              p.hl?.includes(e.key) && !p.locked?.has(e.key) && 'ring-2 ring-yellow-400 animate-pulse')}>
+            {p.locked?.has(e.key) ? '🔒' : e.key}
           </button>
         ))}
         {p.tab === 'tools' && (
