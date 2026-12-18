@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import SimCanvas, { AirMode, Controls, GfxSettings, Status, Tool, ViewMode, WORLD_H, WORLD_W } from './components/SimCanvas';
 import SideBar from './components/SideBar';
 import Toolbar from './components/Toolbar';
@@ -8,6 +8,13 @@ import { LOGIC_KINDS, Rule, defaultRule } from './sim/logic';
 import { parseSnapshotBytes, parseSnapshotFile, SaveError } from './sim/exportState';
 import { getSlot, gunzip } from './sim/store';
 import { loadTune } from './sim/tuning';
+import { ELEMENTS } from './sim/elements';
+import StartScreen from './components/StartScreen';
+import GamePanel from './components/GamePanel';
+import ObjectiveCard from './components/ObjectiveCard';
+import { GameEvent, BUNDLES } from './game/missions';
+import { Mode, Profile, currentMission, currentProfileId, loadProfiles, newProfile, saveProfiles, setCurrentProfileId, unlockedSet } from './game/progress';
+import { CondInfo, complete, condParts, finishedMissions, recordEvent, worldStats } from './game/runner';
 
 // Physik-Regler (Zahnrad → Physics tuning): gespeicherte Werte vor dem ersten Schritt übernehmen
 loadTune();
@@ -40,15 +47,43 @@ export default function App() {
   /** Aktuelle Weltgröße; folgt auch einem Import (Format und Auflösung passen sich dann automatisch an) */
   const [world, setWorld] = useState({ w: WORLD_W, h: WORLD_H });
   const noticeTimer = useRef(0);
+  // ── Kampagne: Spielerprofile (lokal im Browser), Modus, Fortschritt ──
+  const [profiles, setProfiles] = useState<Profile[]>(() => loadProfiles());
+  const [curId, setCurId] = useState<string | null>(() => { const id = currentProfileId(); return id && loadProfiles().some((p) => p.id === id) ? id : null; });
+  const [mode, setMode] = useState<Mode>(() => loadProfiles().find((p) => p.id === currentProfileId())?.mode ?? 'campaign');
+  const [menuOpen, setMenuOpen] = useState(() => !currentProfileId() || !loadProfiles().some((p) => p.id === currentProfileId()));
+  const [gameOpen, setGameOpen] = useState(false);
+  const [parts, setParts] = useState<CondInfo[]>([]);
+  const profilesRef = useRef(profiles); profilesRef.current = profiles;
+  const curRef = useRef(curId); curRef.current = curId;
+  const modeRef = useRef(mode); modeRef.current = mode;
+  const profile = profiles.find((p) => p.id === curId) ?? null;
+  const campaign = mode === 'campaign' && !!profile;
+  /** Spielstand ändern und speichern (nur Kampagne verändert den Fortschritt) */
+  const commitProgress = useCallback((fn: (p: Profile) => void) => {
+    const list = profilesRef.current.map((p) => (p.id === curRef.current ? { ...p, progress: { ...p.progress, done: [...p.progress.done], bought: [...p.progress.bought], ev: [...p.progress.ev] } } : p));
+    const me = list.find((p) => p.id === curRef.current);
+    if (!me) return;
+    fn(me); profilesRef.current = list; setProfiles(list); saveProfiles(list);
+  }, []);
+  const unlocked = useMemo(() => (campaign && profile ? unlockedSet(profile.progress) : null), [campaign, profile]);
+  const locked = useMemo<ReadonlySet<string> | null>(() => (unlocked ? new Set(ELEMENTS.filter((e) => !e.hidden && !unlocked.has(e.key)).map((e) => e.key)) : null), [unlocked]);
+  const mission = campaign && profile ? currentMission(profile.progress) : null;
+  const hl = mission?.need ?? [];
   const controls = useRef<Controls>({ airMode, selected, tool, size, paused, view, gfx, stepOnce: false, clear: false, exportReq: false, importSim: null, generate: null });
   const fileRef = useRef<HTMLInputElement>(null);
   const worldRef = useRef(world);
   worldRef.current = world;
 
-  useEffect(() => { Object.assign(controls.current, { airMode, selected, tool, size, paused, view, gfx, logicRule: logicCfg[selected] }); }, [airMode, selected, tool, size, paused, view, gfx, logicCfg]);
+  useEffect(() => { Object.assign(controls.current, { airMode, selected, tool, size, paused, view, gfx, logicRule: logicCfg[selected], locked }); }, [airMode, selected, tool, size, paused, view, gfx, logicCfg, locked]);
 
   const setSize = useCallback((n: number) => setSizeState(Math.max(1, Math.min(30, n))), []);
   const bumpSize = useCallback((d: number) => setSizeState((s) => Math.max(1, Math.min(30, s + d))), []);
+  const setViewG = useCallback((v: ViewMode) => {
+    setView(v);
+    const ev = v === 'heat' ? 'view_heat' : v === 'pressure' ? 'view_pressure' : v === 'flow' ? 'view_wind' : null;
+    if (ev) controls.current.gameEvent?.(ev);
+  }, []);
   const step = () => { setPaused(true); controls.current.paused = true; controls.current.stepOnce = true; };
   const clear = () => { controls.current.clear = true; };
   // Generate a world from the seed field (empty = random seed); the seed that was used is shown in the status line
@@ -85,6 +120,40 @@ export default function App() {
       applyLoaded(sim, skipped, r.name);
     } catch (err) { throw new Error(err instanceof SaveError ? err.message : 'Save could not be read'); }
   };
+  const pick = useCallback((k: string) => {
+    if (locked?.has(k)) { showNoticeRef.current(`${ELEMENTS.find((e) => e.key === k)?.name ?? k} is locked – finish missions or buy research (🏆) to unlock it`); return; }
+    setSelected(k);
+  }, [locked]);
+  const showNoticeRef = useRef<(m: string) => void>(() => {});
+  // Die Welt wird ca. zweimal pro Sekunde vermessen: erledigte Aufgaben verbuchen, Anzeige der Teilziele aktualisieren
+  useEffect(() => {
+    controls.current.gameEvent = (e: GameEvent) => { if (modeRef.current === 'campaign' && curRef.current) { const me = profilesRef.current.find((p) => p.id === curRef.current); if (me && recordEvent({ ...me.progress, ev: [...me.progress.ev] }, e)) commitProgress((p) => { recordEvent(p.progress, e); }); } };
+    controls.current.gameTick = (sim) => {
+      if (modeRef.current !== 'campaign' || !curRef.current) return;
+      const me = profilesRef.current.find((p) => p.id === curRef.current);
+      if (!me) return;
+      const st = worldStats(sim);
+      const done = finishedMissions(me.progress, st);
+      if (done.length) {
+        const before = unlockedSet(me.progress);
+        commitProgress((p) => { for (const m of done) complete(p.progress, m); });
+        const after = unlockedSet(profilesRef.current.find((p) => p.id === curRef.current)!.progress);
+        const fresh = [...after].filter((k) => !before.has(k)).map((k) => ELEMENTS.find((e) => e.key === k)?.name ?? k);
+        showNoticeRef.current(`Mission done: ${done.map((m) => m.title).join(', ')} · +${done.reduce((a, m) => a + m.rp, 0)} RP${fresh.length ? ` · unlocked: ${fresh.slice(0, 6).join(', ')}${fresh.length > 6 ? ` +${fresh.length - 6}` : ''}` : ''}`);
+      }
+      const cur = currentMission(profilesRef.current.find((p) => p.id === curRef.current)!.progress);
+      setParts(cur ? condParts(cur.cond, st, new Set(profilesRef.current.find((p) => p.id === curRef.current)!.progress.ev)) : []);
+    };
+    return () => { controls.current.gameEvent = null; controls.current.gameTick = null; };
+  }, [commitProgress]);
+  // Das gewählte Material muss freigeschaltet sein
+  useEffect(() => { if (locked?.has(selected)) setSelected('SAND'); }, [locked, selected]);
+  const buy = (id: string) => commitProgress((p) => { const b = BUNDLES.find((x) => x.id === id); if (b && !p.progress.bought.includes(id) && p.progress.rp - p.progress.spent >= b.cost) { p.progress.bought.push(id); p.progress.spent += b.cost; } });
+  const play = (id: string, m: Mode) => {
+    setCurId(id); setCurrentProfileId(id); setMode(m); setMenuOpen(false); setGameOpen(false);
+    commitProgressFor(id, (p) => { p.mode = m; });
+  };
+  const commitProgressFor = (id: string, fn: (p: Profile) => void) => { curRef.current = id; commitProgress(fn); };
   const act = (a: NonNullable<Controls['selAct']>) => { controls.current.selAct = a; };
   const undo = () => { controls.current.undoReq = true; };
   const redo = () => { controls.current.redoReq = true; };
@@ -93,6 +162,8 @@ export default function App() {
     window.clearTimeout(noticeTimer.current);
     noticeTimer.current = window.setTimeout(() => setNotice(''), 4000);
   }, []);
+
+  showNoticeRef.current = showNotice;
 
   // Ein Klick außerhalb eines Textfelds gibt den Fokus frei, damit die Tastenkürzel (Suche, Seed) wieder gelten
   useEffect(() => {
@@ -110,6 +181,7 @@ export default function App() {
         if (m[k]) { e.preventDefault(); if (!e.repeat || k === 'z' || k === 'y') m[k](); }
         return;
       }
+      if (k === 't' && campaign) { setGameOpen((o) => !o); return; }
       if (k === '?' || k === 'h') { setHelpOpen((o) => !o); return; }
       if (k === '/') { e.preventDefault(); document.getElementById('el-search')?.focus(); return; }
       if (k === 'escape') { act('cancel'); return; }
@@ -123,9 +195,9 @@ export default function App() {
       else if (k === 'e') { if (!e.repeat) exportSave(); } // ignore key auto-repeat
       else if (k === 'i') { if (!e.repeat) importSave(); }
       else if (k === '1') setView('normal');
-      else if (k === '2') setView('heat');
-      else if (k === '3') setView('pressure');
-      else if (k === '4') setView('flow');
+      else if (k === '2') setViewG('heat');
+      else if (k === '3') setViewG('pressure');
+      else if (k === '4') setViewG('flow');
       else if (k === 'v') { const on = !controls.current.gfx.fx; setGfx({ fx: on }); showNotice(`Graphics effects ${on ? 'on' : 'off'}`); }
       else if (k === 'n') { const on = !controls.current.gfx.night; setGfx({ night: on }); showNotice(on ? 'Night' : 'Day'); }
       else if (k === 'g') generate();
@@ -140,7 +212,7 @@ export default function App() {
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [bumpSize, seed]);
+  }, [bumpSize, seed, campaign]);
 
   const pr = status.probe;
   return (
@@ -160,18 +232,26 @@ export default function App() {
           <button onClick={() => act('cancel')} title="End paste mode (Esc)" className="rounded bg-primary px-2.5 py-0.5 font-medium text-primary-foreground">Done</button>
         </div>
       )}
+      {menuOpen && (
+        <StartScreen profiles={profiles} onPlay={play}
+          onCreate={(name) => { const np = newProfile(name); const l = [...profilesRef.current, np]; profilesRef.current = l; setProfiles(l); saveProfiles(l); return np.id; }}
+          onDelete={(id) => { const l = profilesRef.current.filter((p) => p.id !== id); profilesRef.current = l; setProfiles(l); saveProfiles(l); if (curRef.current === id) { setCurId(null); setCurrentProfileId(null); } }} />
+      )}
+      {campaign && !menuOpen && !gameOpen && <ObjectiveCard mission={mission} parts={parts} onOpen={() => setGameOpen(true)} />}
+      {campaign && profile && gameOpen && <GamePanel progress={profile.progress} onBuy={buy} onClose={() => setGameOpen(false)} onMenu={() => { setGameOpen(false); setMenuOpen(true); }} />}
+      {!campaign && profile && !menuOpen && <button onClick={() => setMenuOpen(true)} className="fixed right-20 top-1.5 z-10 rounded bg-black/60 px-2 py-0.5 text-[10px] text-white/70 hover:text-white">Sandbox · menu</button>}
       {helpOpen && <Help onClose={() => setHelpOpen(false)} />}
       <input ref={fileRef} type="file" accept=".gz,.json,application/json,application/gzip" className="hidden" onChange={onFile} />
       <div className="flex min-h-0 flex-1">
         <SimCanvas controls={controls} onStatus={setStatus} onSize={bumpSize} onNotice={showNotice}
           onFxAutoOff={() => { setGfx({ fx: false }); showNotice('Graphics effects turned off to keep the frame rate (V turns them back on)'); }} />
-        <SideBar status={status} act={act} undo={undo} redo={redo} airMode={airMode} setAirMode={setAirMode} controls={controls} loadSlot={loadSlot} exportSave={exportSave} importSave={importSave} notice={showNotice}
+        <SideBar status={status} act={act} undo={undo} redo={redo} airMode={airMode} setAirMode={setAirMode} controls={controls} loadSlot={loadSlot} exportSave={exportSave} importSave={importSave} notice={showNotice} openGame={campaign ? () => setGameOpen(true) : undefined}
           tool={tool} setTool={setTool} clear={clear} seed={seed} setSeed={setSeed} generate={generate} world={world} applyWorld={applyWorld} gfx={gfx} setGfx={setGfx} />
       </div>
-      <Toolbar tool={tool} setTool={setTool} resetZoom={() => { controls.current.zoomReset = true; }} tab={tab} setTab={setTab} selected={selected} setSelected={setSelected}
+      <Toolbar tool={tool} setTool={setTool} resetZoom={() => { controls.current.zoomReset = true; }} tab={tab} setTab={setTab} selected={selected} setSelected={pick} locked={locked} hl={hl}
         logicCfg={logicCfg} setLogicCfg={(k, r) => setLogicCfg((c) => ({ ...c, [k]: r }))}
         size={size} setSize={setSize} paused={paused} togglePause={() => setPaused((p) => !p)}
-        step={step} exportSave={exportSave} importSave={importSave} help={() => setHelpOpen(true)} view={view} setView={setView} />
+        step={step} exportSave={exportSave} importSave={importSave} help={() => setHelpOpen(true)} view={view} setView={setViewG} />
     </div>
   );
 }

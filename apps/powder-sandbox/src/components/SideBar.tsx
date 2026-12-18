@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { BoxSelect, Brush, Circle, ClipboardPaste, Copy, FolderOpen, Minus, Mountain, Redo2, Scissors, Settings, Trash2, Undo2 } from 'lucide-react';
+import { BoxSelect, Brush, Circle, ClipboardPaste, Copy, FolderOpen, Minus, Mountain, Redo2, Scissors, Settings, Trash2, Trophy, Undo2 } from 'lucide-react';
 import { cn } from '@project/components/lib/utils';
 import { AirMode, Controls, GfxSettings, Status, Tool } from './SimCanvas';
 import Library from './Library';
@@ -27,6 +27,8 @@ interface Props {
   notice: (msg: string) => void;
   /** Luftart (Einstellungen → Air) */
   airMode: AirMode; setAirMode: (m: AirMode) => void;
+  /** Kampagne: Aufgabenbuch öffnen (nur in der Kampagne) */
+  openGame?: () => void;
 }
 
 /** Rechte Leiste im Stil der unteren: Zeichenwerkzeuge, Löschen, Seed, Welt-Einstellungen (Zahnrad) */
@@ -36,6 +38,7 @@ export default function SideBar(p: Props) {
   const st = p.status;
   return (
     <div data-sidebar className="relative flex w-16 shrink-0 select-none flex-col items-center gap-1 bg-card px-1 py-1.5">
+      {p.openGame && <Mini title="Missions and research (T)" onClick={p.openGame}><Trophy className="h-3.5 w-3.5" /></Mini>}
       <Mini title="Normal (B): free brush" onClick={() => p.setTool('brush')} active={p.tool === 'brush'}><Brush className="h-3.5 w-3.5" /></Mini>
       <Mini title="Line (L): drag from start to end · right button erases" onClick={() => p.setTool('line')} active={p.tool === 'line'}><Minus className="h-3.5 w-3.5 -rotate-45" /></Mini>
       <Mini title="Circle (O): drag from centre to edge · Shift = filled · right button erases" onClick={() => p.setTool('circle')} active={p.tool === 'circle'}><Circle className="h-3.5 w-3.5" /></Mini>
