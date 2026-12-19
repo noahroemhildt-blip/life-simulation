@@ -45,7 +45,7 @@ ok('Jedes Kapitel hat Aufgaben', M.CHAPTERS.every((c) => M.MISSIONS.some((m) => 
   for (let y = 40; y < 59; y++) for (let x = 1; x < w - 1; x++) q.place(y * w + x, ID.SAND, 22);
   const p = P.freshProgress(); let st = R.worldStats(q);
   ok('Messung zählt Sand', st.counts[ID.SAND] > 1000 && R.finishedMissions(p, st).some((m) => m.id === 'sand'));
-  for (let i = 0; i < 60; i++) q.place(30 * w + 10 + i, ID.STNE, 22);
+  for (let i = 0; i < 90; i++) q.place(30 * w + 5 + i, ID.STNE, 22);
   st = R.worldStats(q); const info = R.condParts(M.MISSIONS.find((m) => m.id === 'pond').cond, st, new Set());
   ok('Teilziele zeigen Fortschritt (Stein erfüllt, Wasser offen)', info.length === 2 && info[0].done && !info[1].done && info[1].cur === 0);
   q.place(20 * w + 50, ID.LAVA, 1500); st = R.worldStats(q); ok('Heißestes Pixel wird gemessen', st.maxTemp >= 1500);

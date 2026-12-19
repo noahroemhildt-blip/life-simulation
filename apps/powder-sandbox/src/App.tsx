@@ -6,7 +6,7 @@ import Help from './components/Help';
 import { Category } from './sim/elements';
 import { LOGIC_KINDS, Rule, defaultRule } from './sim/logic';
 import { parseSnapshotBytes, parseSnapshotFile, SaveError } from './sim/exportState';
-import { getSlot, gunzip } from './sim/store';
+import { deleteKVPrefix, getKV, getSlot, gunzip } from './sim/store';
 import { loadTune } from './sim/tuning';
 import { ELEMENTS } from './sim/elements';
 import StartScreen from './components/StartScreen';
@@ -19,9 +19,21 @@ import { CondInfo, complete, condParts, finishedMissions, recordEvent, worldStat
 // Physik-Regler (Zahnrad → Physics tuning): gespeicherte Werte vor dem ersten Schritt übernehmen
 loadTune();
 
+const uiKey = (slot: string) => `cellsibar.ui.${slot}`;
+function loadUi(slot: string): { selected?: string; tab?: string } {
+  if (!slot) return {};
+  try { const o = JSON.parse(localStorage.getItem(uiKey(slot)) || '{}'); return { selected: typeof o.selected === 'string' ? o.selected : undefined, tab: typeof o.tab === 'string' ? o.tab : undefined }; } catch { return {}; }
+}
+function saveUi(slot: string, v: { selected?: string; tab?: string }) {
+  if (!slot) return;
+  try { localStorage.setItem(uiKey(slot), JSON.stringify({ ...loadUi(slot), ...v })); } catch { /* ignore */ }
+}
+
 export default function App() {
-  const [tab, setTab] = useState<Category>('powder');
-  const [selected, setSelected] = useState('SAND');
+  // Pro Spieler und Modus: zuletzt gewähltes Material und Kategorie, zuletzt benutzte Stoffe, Welt (Autosave)
+  const initSlot = (() => { const l = loadProfiles(), id = currentProfileId(), p = l.find((x) => x.id === id); return p ? `${p.id}.${p.mode}` : ''; })();
+  const [tab, setTabRaw] = useState<Category>(() => (loadUi(initSlot).tab as Category) || 'powder');
+  const [selected, setSelected] = useState(() => loadUi(initSlot).selected || 'SAND');
   const [logicCfg, setLogicCfg] = useState<Record<string, Rule>>(() => Object.fromEntries(LOGIC_KINDS.map((k) => [k, defaultRule(k)])));
   const [tool, setTool] = useState<Tool>('brush');
   const [size, setSizeState] = useState(4);
@@ -66,6 +78,9 @@ export default function App() {
     if (!me) return;
     fn(me); profilesRef.current = list; setProfiles(list); saveProfiles(list);
   }, []);
+  const slot = profile ? `${profile.id}.${mode}` : '';
+  const slotRef = useRef(slot); slotRef.current = slot;
+  const setTab = useCallback((c: Category) => { setTabRaw(c); saveUi(slotRef.current, { tab: c }); }, []);
   const unlocked = useMemo(() => (campaign && profile ? unlockedSet(profile.progress) : null), [campaign, profile]);
   const locked = useMemo<ReadonlySet<string> | null>(() => (unlocked ? new Set(ELEMENTS.filter((e) => !e.hidden && !unlocked.has(e.key)).map((e) => e.key)) : null), [unlocked]);
   const mission = campaign && profile ? currentMission(profile.progress) : null;
@@ -122,7 +137,7 @@ export default function App() {
   };
   const pick = useCallback((k: string) => {
     if (locked?.has(k)) { showNoticeRef.current(`${ELEMENTS.find((e) => e.key === k)?.name ?? k} is locked – finish missions or buy research (🏆) to unlock it`); return; }
-    setSelected(k);
+    setSelected(k); saveUi(slotRef.current, { selected: k });
   }, [locked]);
   const showNoticeRef = useRef<(m: string) => void>(() => {});
   // Die Welt wird ca. zweimal pro Sekunde vermessen: erledigte Aufgaben verbuchen, Anzeige der Teilziele aktualisieren
@@ -149,7 +164,30 @@ export default function App() {
   // Das gewählte Material muss freigeschaltet sein
   useEffect(() => { if (locked?.has(selected)) setSelected('SAND'); }, [locked, selected]);
   const buy = (id: string) => commitProgress((p) => { const b = BUNDLES.find((x) => x.id === id); if (b && !p.progress.bought.includes(id) && p.progress.rp - p.progress.spent >= b.cost) { p.progress.bought.push(id); p.progress.spent += b.cost; } });
+  /** Welt dieses Spielers und Modus aus dem Browser holen; ohne Autosave beginnt (beim Wechsel) eine leere Welt */
+  const loadWorld = async (sl: string, emptyIfNone: boolean) => {
+    try {
+      const r = await getKV(`world.${sl}`);
+      if (!r) { if (emptyIfNone) controls.current.clear = true; return; }
+      const { sim } = await parseSnapshotBytes(await gunzip(r.data, r.gz));
+      controls.current.importSim = sim;
+      setWorld({ w: sim.w, h: sim.h });
+    } catch { if (emptyIfNone) controls.current.clear = true; }
+  };
+  const saveWorld = (force?: boolean) => { const sl = slotRef.current; if (sl && (force === true || !menuOpenRef.current)) controls.current.api?.saveAuto(`world.${sl}`).catch(() => {}); };
+  const menuOpenRef = useRef(menuOpen); menuOpenRef.current = menuOpen;
+  useEffect(() => {
+    const t = window.setInterval(() => saveWorld(), 15000);
+    const vis = () => { if (document.visibilityState === 'hidden') saveWorld(); };
+    const onHide = () => saveWorld(); window.addEventListener('pagehide', onHide); document.addEventListener('visibilitychange', vis);
+    const first = window.setTimeout(() => { if (slotRef.current && !menuOpenRef.current) loadWorld(slotRef.current, false); }, 400);
+    return () => { window.clearInterval(t); window.clearTimeout(first); window.removeEventListener('pagehide', onHide); document.removeEventListener('visibilitychange', vis); };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
   const play = (id: string, m: Mode) => {
+    const next = `${id}.${m}`;
+    if (slotRef.current && slotRef.current !== next) saveWorld(true); // Welt des bisherigen Spielers/Modus sichern (der Schnappschuss entsteht sofort)
+    if (slotRef.current !== next || menuOpenRef.current) { const u = loadUi(next); setSelected(u.selected || 'SAND'); setTabRaw((u.tab as Category) || 'powder'); if (slotRef.current !== next) loadWorld(next, true); }
     setCurId(id); setCurrentProfileId(id); setMode(m); setMenuOpen(false); setGameOpen(false);
     commitProgressFor(id, (p) => { p.mode = m; });
   };
@@ -235,7 +273,7 @@ export default function App() {
       {menuOpen && (
         <StartScreen profiles={profiles} onPlay={play}
           onCreate={(name) => { const np = newProfile(name); const l = [...profilesRef.current, np]; profilesRef.current = l; setProfiles(l); saveProfiles(l); return np.id; }}
-          onDelete={(id) => { const l = profilesRef.current.filter((p) => p.id !== id); profilesRef.current = l; setProfiles(l); saveProfiles(l); if (curRef.current === id) { setCurId(null); setCurrentProfileId(null); } }} />
+          onDelete={(id) => { deleteKVPrefix(`world.${id}.`).catch(() => {}); for (const m of ['campaign', 'sandbox']) { try { localStorage.removeItem(uiKey(`${id}.${m}`)); localStorage.removeItem(`cellsibar.recent.${id}.${m}`); } catch { /* ignore */ } } const l = profilesRef.current.filter((p) => p.id !== id); profilesRef.current = l; setProfiles(l); saveProfiles(l); if (curRef.current === id) { setCurId(null); setCurrentProfileId(null); } }} />
       )}
       {campaign && !menuOpen && !gameOpen && <ObjectiveCard mission={mission} parts={parts} onOpen={() => setGameOpen(true)} />}
       {campaign && profile && gameOpen && <GamePanel progress={profile.progress} onBuy={buy} onClose={() => setGameOpen(false)} onMenu={() => { setGameOpen(false); setMenuOpen(true); }} />}
@@ -248,7 +286,7 @@ export default function App() {
         <SideBar status={status} act={act} undo={undo} redo={redo} airMode={airMode} setAirMode={setAirMode} controls={controls} loadSlot={loadSlot} exportSave={exportSave} importSave={importSave} notice={showNotice} openGame={campaign ? () => setGameOpen(true) : undefined}
           tool={tool} setTool={setTool} clear={clear} seed={seed} setSeed={setSeed} generate={generate} world={world} applyWorld={applyWorld} gfx={gfx} setGfx={setGfx} />
       </div>
-      <Toolbar tool={tool} setTool={setTool} resetZoom={() => { controls.current.zoomReset = true; }} tab={tab} setTab={setTab} selected={selected} setSelected={pick} locked={locked} hl={hl}
+      <Toolbar key={slot} recentKey={`cellsibar.recent.${slot || 'x'}`} tool={tool} setTool={setTool} resetZoom={() => { controls.current.zoomReset = true; }} tab={tab} setTab={setTab} selected={selected} setSelected={pick} locked={locked} hl={hl}
         logicCfg={logicCfg} setLogicCfg={(k, r) => setLogicCfg((c) => ({ ...c, [k]: r }))}
         size={size} setSize={setSize} paused={paused} togglePause={() => setPaused((p) => !p)}
         step={step} exportSave={exportSave} importSave={importSave} help={() => setHelpOpen(true)} view={view} setView={setViewG} />
