@@ -4,14 +4,14 @@ export interface SlotRec extends SlotMeta { data: ArrayBuffer; gz: boolean }
 export interface TemplateMeta { id: number; name: string; date: number; w: number; h: number; thumb: string }
 export interface TemplateRec extends TemplateMeta { keys: string[]; data: ArrayBuffer; gz: boolean }
 
-const DB = 'cellsibar', VER = 1;
+const DB = 'cellsibar', VER = 2;
 let dbp: Promise<IDBDatabase> | null = null;
 function open(): Promise<IDBDatabase> {
   if (dbp) return dbp;
   dbp = new Promise((res, rej) => {
     if (typeof indexedDB === 'undefined') { rej(new Error('IndexedDB not available')); return; }
     const rq = indexedDB.open(DB, VER);
-    rq.onupgradeneeded = () => { const d = rq.result; if (!d.objectStoreNames.contains('slots')) d.createObjectStore('slots', { keyPath: 'id', autoIncrement: true }); if (!d.objectStoreNames.contains('templates')) d.createObjectStore('templates', { keyPath: 'id', autoIncrement: true }); };
+    rq.onupgradeneeded = () => { const d = rq.result; if (!d.objectStoreNames.contains('slots')) d.createObjectStore('slots', { keyPath: 'id', autoIncrement: true }); if (!d.objectStoreNames.contains('templates')) d.createObjectStore('templates', { keyPath: 'id', autoIncrement: true }); if (!d.objectStoreNames.contains('kv')) d.createObjectStore('kv'); };
     rq.onsuccess = () => res(rq.result);
     rq.onerror = () => { dbp = null; rej(rq.error ?? new Error('IndexedDB error')); };
   });
@@ -44,3 +44,8 @@ export const putTemplate = async (r: Omit<TemplateRec, 'id'> & { id?: number }) 
 export const deleteSlot = async (id: number) => { await wrap((await tx('slots', 'readwrite')).delete(id)); };
 export const deleteTemplate = async (id: number) => { await wrap((await tx('templates', 'readwrite')).delete(id)); };
 export const MAX_SLOTS = 12;
+
+/** Autosave je Spieler und Modus (Schlüssel → Weltdaten) */
+export const putKV = async (key: string, v: { data: ArrayBuffer; gz: boolean; date: number }) => { await wrap((await tx('kv', 'readwrite')).put(v, key)); };
+export const getKV = async (key: string) => (await wrap((await tx('kv', 'readonly')).get(key))) as { data: ArrayBuffer; gz: boolean; date: number } | undefined;
+export const deleteKVPrefix = async (prefix: string) => { const st = await tx('kv', 'readwrite'); const keys = (await wrap(st.getAllKeys())) as string[]; for (const k of keys) if (String(k).startsWith(prefix)) await wrap(st.delete(k)); };

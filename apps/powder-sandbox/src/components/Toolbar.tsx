@@ -27,6 +27,8 @@ interface Props {
   view: ViewMode; setView: (v: ViewMode) => void;
   /** Kampagne: gesperrte Stoffe (grau mit Schloss) und Stoffe der aktuellen Aufgabe (hervorgehoben) */
   locked?: ReadonlySet<string> | null; hl?: readonly string[];
+  /** Speicherschlüssel der zuletzt benutzten Stoffe (je Spieler und Modus) */
+  recentKey: string;
 }
 
 const textOn = ([r, g, b]: number[]) => (r * 0.299 + g * 0.587 + b * 0.114 > 140 ? '#111' : '#fff');
@@ -37,12 +39,12 @@ export default function Toolbar(p: Props) {
   const root = useRef<HTMLDivElement>(null);
   const [query, setQuery] = useState('');
   /** Zuletzt benutzte Stoffe (bleiben im Browser gespeichert) */
-  const [recent, setRecent] = useState<string[]>(() => { try { const r = JSON.parse(localStorage.getItem('cellsibar.recent') || '[]'); return Array.isArray(r) ? r.filter((k) => typeof k === 'string').slice(0, 10) : []; } catch { return []; } });
+  const [recent, setRecent] = useState<string[]>(() => { try { const r = JSON.parse(localStorage.getItem(p.recentKey) || '[]'); return Array.isArray(r) ? r.filter((k) => typeof k === 'string').slice(0, 10) : []; } catch { return []; } });
   useEffect(() => {
     setRecent((r) => {
       if (!p.selected || p.selected === 'ERAS' || r[0] === p.selected) return r;
       const n = [p.selected, ...r.filter((k) => k !== p.selected)].slice(0, 10);
-      try { localStorage.setItem('cellsibar.recent', JSON.stringify(n)); } catch { /* ignore */ }
+      try { localStorage.setItem(p.recentKey, JSON.stringify(n)); } catch { /* ignore */ }
       return n;
     });
   }, [p.selected]);
