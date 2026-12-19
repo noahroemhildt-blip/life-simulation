@@ -6,7 +6,7 @@ import type { GameEvent } from '../game/missions';
 import { buildSnapshot, downloadSnapshot, resetExportMemory, snapshotBytes } from '../sim/exportState';
 import { History } from '../sim/history';
 import { Clip, copyRect, eraseRect, flipH, flipV, packClip, rotate, stamp } from '../sim/clipboard';
-import { MAX_SLOTS, gzip as gzipBuf0, listSlots, putSlot, putTemplate } from '../sim/store';
+import { MAX_SLOTS, gzip as gzipBuf0, listSlots, putKV, putSlot, putTemplate } from '../sim/store';
 const gzipBuf = (b: ArrayBuffer) => gzipBuf0(new Uint8Array(b));
 import { generateWorld } from '../sim/worldgen';
 import { createStepper } from '../sim/stepper';
@@ -75,6 +75,8 @@ export interface Controls {
 export interface CanvasApi {
   /** Aktuelle Welt im Browser speichern (id = vorhandenen Platz überschreiben) */
   saveSlot(name: string, id?: number): Promise<void>;
+  /** Welt still im Browser sichern (Spieler und Modus haben je einen eigenen Schlüssel) */
+  saveAuto(key: string): Promise<void>;
   /** Zwischenablage oder Auswahl als Vorlage speichern; false = nichts zu speichern */
   saveTemplate(name: string): Promise<boolean>;
 }
@@ -451,10 +453,12 @@ export default function SimCanvas({ controls, onStatus, onSize, onNotice, onFxAu
     let appliedAir: AirMode = controls.current.airMode ?? 'auto';
     airCfg.off = appliedAir === 'off';
     const wantGpuAir = () => { const m = controls.current.airMode ?? 'auto'; return m === 'auto' || m === 'gpu'; };
+    let lastGameTick = 0;
     let raf = 0, frames = 0, last = performance.now(), fps = 0;
     const emitStatus = () => onStatus({ air: airCfg.off ? 'off' : sim.gpuAir ? 'gpu' : 'cpu', fps, count: sim.count, probe: pointer.x >= 0 ? sim.probe(pointer.x, pointer.y) : null, undo: T.hist.undos, redo: T.hist.redos, sel: !!T.sel, clip: !!T.clip, pasting: !!T.paste });
     // Zugriff der Oberfläche auf die laufende Welt
     controls.current.api = {
+      saveAuto: async (key) => { const { data, gz } = await snapshotBytes(sim); await putKV(key, { data, gz, date: Date.now() }); },
       saveSlot: async (name, id) => {
         if (id === undefined && (await listSlots()).length >= MAX_SLOTS) throw new Error(`Maximum ${MAX_SLOTS} slots – delete one first`);
         const { data, gz } = await snapshotBytes(sim);
@@ -592,7 +596,7 @@ export default function SimCanvas({ controls, onStatus, onSize, onNotice, onFxAu
       } else if (ctx2d) ctx2d.putImageData(img, 0, 0);
       drawOverlay();
       frames++;
-      if (frames % 30 === 0) { try { controls.current.gameTick?.(sim); } catch { /* Kampagne darf die Simulation nie stoppen */ } }
+      { const tn = performance.now(); if (tn - lastGameTick > 500) { lastGameTick = tn; try { controls.current.gameTick?.(sim); } catch { /* Kampagne darf die Simulation nie stoppen */ } } } // zeitgesteuert: frames wird alle 400 ms auf 0 gesetzt
       if (frames % 4 === 0) soundSample(sim, pointer.down ? (pointer.button === 2 ? 'ERAS' : controls.current.selected) : null);
       const now = performance.now();
       if (now - last > 400) {
