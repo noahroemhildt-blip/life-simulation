@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
-import { Atom, Download, Pause, Play, SkipForward, Upload, Volume2, VolumeX, ZoomIn } from 'lucide-react';
-import { setSound, soundOn, soundStart } from './sound';
+import { Atom, Download, Music, Pause, Play, SkipForward, Upload, Volume2, VolumeX, ZoomIn } from 'lucide-react';
+import { musicOn, setMusic, setSound, soundOn, soundStart } from './sound';
 import { Tool, ViewMode } from './SimCanvas';
 import { cn } from '@project/components/lib/utils';
 import { CATEGORIES, Category, ELEMENTS, COMMONNESS } from '../sim/elements';
@@ -36,6 +36,7 @@ const textOn = ([r, g, b]: number[]) => (r * 0.299 + g * 0.587 + b * 0.114 > 140
 export default function Toolbar(p: Props) {
   const [tableOpen, setTableOpen] = useState(false);
   const [snd, setSnd] = useState(soundOn());
+  const [mus, setMus] = useState(musicOn());
   const root = useRef<HTMLDivElement>(null);
   const [query, setQuery] = useState('');
   /** Zuletzt benutzte Stoffe (bleiben im Browser gespeichert) */
@@ -87,6 +88,9 @@ export default function Toolbar(p: Props) {
           <Mini title="Magnifier (Z): click zooms in, right click zooms out, drag pans, wheel zooms · click this button again or press 0 = reset" onClick={() => (p.tool === 'zoom' ? p.resetZoom() : p.setTool('zoom'))} active={p.tool === 'zoom'}><ZoomIn className="h-3.5 w-3.5" /></Mini>
           <Mini title={snd ? 'Sound on (click to mute)' : 'Sound off (click to turn on)'} onClick={() => { soundStart(); setSound(!snd); setSnd(!snd); }} active={snd}>
             {snd ? <Volume2 className="h-3.5 w-3.5" /> : <VolumeX className="h-3.5 w-3.5" />}
+          </Mini>
+          <Mini title={mus ? 'Music on (click to turn off)' : 'Music off (click to turn on)'} onClick={() => { soundStart(); setMusic(!mus); setMus(!mus); }} active={mus}>
+            <Music className={mus ? 'h-3.5 w-3.5' : 'h-3.5 w-3.5 opacity-40'} />
           </Mini>
           <Mini title="Pause (Space)" onClick={p.togglePause} active={p.paused}>
             {p.paused ? <Play className="h-3.5 w-3.5" /> : <Pause className="h-3.5 w-3.5" />}
