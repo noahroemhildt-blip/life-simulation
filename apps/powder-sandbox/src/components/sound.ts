@@ -14,8 +14,10 @@ const S_KEY = 'cellsibar.sound';
 let ctx: AudioContext | null = null;
 let master: GainNode, bus: GainNode, revSend: GainNode, white: AudioBuffer, brown: AudioBuffer;
 type Layer = { g: GainNode; f: BiquadFilterNode; p: StereoPannerNode };
+let musicGain: GainNode | null = null;
 let L: { fire: Layer; hiss: Layer; water: Layer; lava: Layer; wind: Layer; sand: Layer; paint: Layer } | null = null;
 let on = (() => { try { return localStorage.getItem(S_KEY) !== '0'; } catch { return true; } })();
+let musicOnFlag = (() => { try { return localStorage.getItem('cellsibar.music') !== '0'; } catch { return true; } })();
 let lastP = 0, boomAt = 0, popAt = 0, dripAt = 0, bubAt = 0, sizzAt = 0, tickAt = 0, lastWater = 0;
 
 const mkBuffer = (c: AudioContext, brownian: boolean) => {
@@ -53,6 +55,8 @@ export function soundStart() {
     bus = ctx.createGain(); bus.connect(master);
     const rev = mkReverb(ctx); revSend = ctx.createGain(); revSend.gain.value = 0.22; bus.connect(revSend); revSend.connect(rev); rev.connect(master);
     master.connect(comp); comp.connect(ctx.destination);
+    musicGain = ctx.createGain(); musicGain.gain.value = musicOnFlag ? 0.5 : 0; musicGain.connect(master); musicGain.connect(revSend);
+    startMusic();
     L = {
       fire: loop(ctx, brown, 'lowpass', 520, 0.6), hiss: loop(ctx, white, 'highpass', 4200), water: loop(ctx, white, 'bandpass', 1300, 1.1),
       lava: loop(ctx, brown, 'lowpass', 170, 0.8), wind: loop(ctx, white, 'bandpass', 500, 0.5), sand: loop(ctx, white, 'bandpass', 3200, 0.9), paint: loop(ctx, white, 'bandpass', 2500, 0.8),
@@ -152,4 +156,50 @@ export function soundSample(sim: Sim, paint: string | null) {
     L.paint.g.gain.setTargetAtTime(0.1, t, 0.03);
     if (st === S_POWDER && t > tickAt) { tickAt = t + 0.02 + Math.random() * 0.05; burst(2500 + Math.random() * 3000, 0.012, 0.12, (Math.random() - 0.5) * 0.3, 'bandpass', 3); }
   } else L.paint.g.gain.setTargetAtTime(0, t, 0.08);
+}
+
+// ── Musik: ruhige, erzeugte Lounge (Akkordfolge mit weichen Tönen), getrennt schaltbar ──
+export const musicOn = () => musicOnFlag;
+export function setMusic(v: boolean) {
+  musicOnFlag = v;
+  try { localStorage.setItem('cellsibar.music', v ? '1' : '0'); } catch { /* ignore */ }
+  if (ctx && musicGain) musicGain.gain.setTargetAtTime(v ? 0.5 : 0, ctx.currentTime, 0.4);
+}
+const CHORDS: number[][] = [ // MIDI: Cmaj9, Am9, Fmaj9, G13
+  [48, 55, 59, 62, 64], [45, 55, 59, 60, 64], [41, 52, 57, 60, 64], [43, 53, 59, 62, 64],
+];
+const mtof = (m: number) => 440 * Math.pow(2, (m - 69) / 12);
+let musicTimer = 0, nextChord = 0, chordIdx = 0;
+function note(m: number, t: number, dur: number, vol: number) {
+  if (!ctx || !musicGain) return;
+  const o = ctx.createOscillator(), o2 = ctx.createOscillator(), g = ctx.createGain(), f = ctx.createBiquadFilter();
+  o.type = 'sine'; o2.type = 'triangle'; o.frequency.value = mtof(m); o2.frequency.value = mtof(m) * 2.003;
+  f.type = 'lowpass'; f.frequency.value = 1800;
+  g.gain.setValueAtTime(0.0001, t); g.gain.exponentialRampToValueAtTime(vol, t + 0.35); g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
+  const g2 = ctx.createGain(); g2.gain.value = 0.25;
+  o.connect(g); o2.connect(g2); g2.connect(g); g.connect(f); f.connect(musicGain);
+  o.start(t); o2.start(t); o.stop(t + dur + 0.1); o2.stop(t + dur + 0.1);
+}
+function startMusic() {
+  if (musicTimer || !ctx) return;
+  nextChord = ctx.currentTime + 0.3;
+  musicTimer = window.setInterval(() => {
+    if (!ctx || ctx.state !== 'running') return;
+    while (nextChord < ctx.currentTime + 1.5) {
+      const ch = CHORDS[chordIdx % CHORDS.length];
+      ch.forEach((m, i) => note(m, nextChord + i * 0.18, 7, i === 0 ? 0.09 : 0.045)); // Bass etwas lauter, die Akkordtöne rollen leicht auf
+      if (Math.random() < 0.7) note(ch[ch.length - 1] + [12, 14, 7, 9][Math.floor(Math.random() * 4)], nextChord + 2.4 + Math.random() * 2, 2.5, 0.03); // einzelne hohe Töne
+      nextChord += 6.4; chordIdx++;
+    }
+  }, 500);
+}
+
+// ── Entsperren beim ersten Klick/Tippen/Taste irgendwo; Pause, wenn der Tab im Hintergrund ist ──
+if (typeof window !== 'undefined') {
+  const unlock = () => soundStart();
+  for (const ev of ['pointerdown', 'touchend', 'keydown']) window.addEventListener(ev, unlock, { passive: true });
+  document.addEventListener('visibilitychange', () => {
+    if (!ctx) return;
+    if (document.visibilityState === 'hidden') ctx.suspend().catch(() => {}); else ctx.resume().catch(() => {});
+  });
 }
