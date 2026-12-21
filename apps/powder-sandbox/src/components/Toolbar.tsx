@@ -40,7 +40,6 @@ const textOn = ([r, g, b]: number[]) => (r * 0.299 + g * 0.587 + b * 0.114 > 140
 export default function Toolbar(p: Props) {
   const [tableOpen, setTableOpen] = useState(false);
   const { expert, setExpert } = p;
-  const [more, setMore] = useState(false);
   const [snd, setSnd] = useState(soundOn());
   const [mus, setMus] = useState(musicOn());
   const root = useRef<HTMLDivElement>(null);
@@ -73,9 +72,9 @@ export default function Toolbar(p: Props) {
   const items = q
     ? ELEMENTS.filter((e) => !e.hidden && (e.key.toLowerCase().includes(q) || e.name.toLowerCase().includes(q) || e.desc.toLowerCase().includes(q))).sort((a, b) => Number(b.key.toLowerCase().startsWith(q) || b.name.toLowerCase().startsWith(q)) - Number(a.key.toLowerCase().startsWith(q) || a.name.toLowerCase().startsWith(q)) || byCommon(a, b)).slice(0, 80)
     : ELEMENTS.filter((e) => e.cat === p.tab && !e.hidden).sort(byCommon);
-  const LIMIT = 8; // Einfacher Modus: nur die beliebtesten Stoffe je Kategorie (Freigeschaltetes und Aufgaben-Stoffe zuerst), der Rest hinter „More“
+  const LIMIT = 8; // Einfacher Modus: nur die beliebtesten Stoffe je Kategorie (Freigeschaltetes und Aufgaben-Stoffe zuerst), der Rest nur im Expert-Modus
   const ranked = p.locked ? [...items].sort((a, b) => Number(!!p.locked!.has(a.key)) - Number(!!p.locked!.has(b.key))) : items;
-  const limited = !expert && !q && p.tab !== 'tools' && ranked.length > LIMIT && !more;
+  const limited = !expert && !q && p.tab !== 'tools' && ranked.length > LIMIT;
   const shown = limited ? ranked.filter((e, i) => i < LIMIT || e.key === p.selected || p.hl?.includes(e.key)) : ranked;
   const cur = ELEMENTS.find((e) => e.key === p.selected);
   const recents = recent.map((k) => ELEMENTS.find((e) => e.key === k)).filter((e): e is (typeof ELEMENTS)[number] => !!e && !e.hidden);
@@ -87,14 +86,14 @@ export default function Toolbar(p: Props) {
         </div>
       )}
       <div className="flex items-center gap-1 overflow-x-auto px-1.5 pt-1">
-        <button onClick={() => { setExpert(!expert); setTableOpen(false); setMore(false); }} aria-pressed={expert}
+        <button onClick={() => { setExpert(!expert); setTableOpen(false); }} aria-pressed={expert}
           title={expert ? 'Expert mode: every material, periodic table, select / copy / paste. Click to return to the simple mode.' : 'Simple mode: a short list of popular materials. Click for expert mode (all materials, periodic table, select / copy / paste).'}
           className={cn('cs-press flex h-6 shrink-0 items-center gap-1 rounded-full border px-2 text-[11px] font-medium', expert ? 'border-primary bg-primary text-primary-foreground' : 'border-border text-muted-foreground hover:text-foreground')}>
           <FlaskConical className="h-3 w-3" />Expert
         </button>
         {expert && <Mini title="Periodic table – all 118 elements (Esc closes)" onClick={() => setTableOpen((o) => !o)} active={tableOpen}><Atom className="h-3.5 w-3.5" /></Mini>}
         {CATEGORIES.filter(catShown).map((c) => (
-          <button key={c.id} onClick={() => { setQuery(''); setMore(false); p.setTab(c.id); }}
+          <button key={c.id} onClick={() => { setQuery(''); p.setTab(c.id); }}
             className={cn('cs-press cs-tab whitespace-nowrap rounded px-2.5 py-0.5 text-xs',
               !q && p.tab === c.id ? 'bg-primary text-primary-foreground font-medium' : 'text-muted-foreground hover:text-foreground')}>
             {c.label}
@@ -153,9 +152,6 @@ export default function Toolbar(p: Props) {
             {p.locked?.has(e.key) ? '🔒' : expert ? e.key : e.name}
           </button>
         ))}
-        {!expert && !q && p.tab !== 'tools' && items.length > LIMIT && (
-          <button onClick={() => setMore((m) => !m)} className="cs-press rounded-xl border border-dashed border-border px-2.5 py-1 text-[11px] text-muted-foreground hover:text-foreground">{more ? 'Fewer' : `More (${items.length - LIMIT})`}</button>
-        )}
         {p.tab === 'tools' && (
           <button onClick={() => p.setSize(1)} title="1-pixel brush"
             className={cn('rounded bg-foreground px-2 py-1 font-mono text-[11px] font-bold text-background', p.size === 1 && 'ring-2 ring-primary')}>
