@@ -111,9 +111,24 @@ export const airMethods = {
   /** Alle Zellen praktisch in Ruhe? Dann kann der Luftschritt komplett entfallen */
   airQuiet(this: Sim) {
     const { pres, vx, vy, hv } = this, n = pres.length;
+    let loud = false, calm = true;
     for (let c = 0; c < n; c++) {
       const p = pres[c], u = vx[c], v = vy[c], h = hv[c] - AMBIENT;
-      if (p > 0.004 || p < -0.004 || u > 0.004 || u < -0.004 || v > 0.004 || v < -0.004 || h > 0.2 || h < -0.2) return false;
+      if (p > 0.004 || p < -0.004 || u > 0.004 || u < -0.004 || v > 0.004 || v < -0.004 || h > 0.2 || h < -0.2) {
+        loud = true;
+        if (p > 0.02 || p < -0.02 || u > 0.02 || u < -0.02 || v > 0.02 || v < -0.02 || h > 0.2 || h < -0.2) { calm = false; break; }
+      }
+    }
+    if (!loud) { this.airCalm = 0; return true; }
+    // Nur noch schwaches Restrauschen (z. B. abklingender Wind nach fallendem Sand): nach 60 Luftschritten (wenige Bilder) auf null setzen,
+    // damit die Luft ganz ruhen kann und nicht minutenlang weiterrechnet
+    if (!calm) { this.airCalm = 0; return false; }
+    if (++this.airCalm < 60 * 1) return false;
+    this.airCalm = 0;
+    for (let c = 0; c < n; c++) {
+      if (pres[c] < 0.02 && pres[c] > -0.02) pres[c] = 0;
+      if (vx[c] < 0.02 && vx[c] > -0.02) vx[c] = 0;
+      if (vy[c] < 0.02 && vy[c] > -0.02) vy[c] = 0;
     }
     return true;
   },
@@ -122,10 +137,12 @@ export const airMethods = {
     const { cw, ch, pres, vx, vy, hv } = this, B = this.spanBuf;
     if (B.rmin.length !== ch) { B.rmin = new Int32Array(ch); B.rmax = new Int32Array(ch); for (const k of [B.f, B.vort, B.vel, B.pres]) { k.lo = new Int32Array(ch); k.hi = new Int32Array(ch); } }
     const { rmin, rmax } = B;
+    let mx = 0;
     for (let y = 0; y < ch; y++) {
       let a = cw, b = -1; const r = y * cw;
       for (let x = 0; x < cw; x++) {
         const c = r + x, p = pres[c], u = vx[c], v = vy[c], h = hv[c] - AMBIENT;
+        const q = Math.max(p < 0 ? -p : p, u < 0 ? -u : u, v < 0 ? -v : v, (h < 0 ? -h : h) * 0.05); if (q > mx) mx = q;
         if (p > SPARSE_Q || p < -SPARSE_Q || u > SPARSE_Q || u < -SPARSE_Q || v > SPARSE_Q || v < -SPARSE_Q || h > 0.3 || h < -0.3) { if (a === cw) a = x; b = x; }
       }
       rmin[y] = a; rmax[y] = b;
@@ -138,6 +155,7 @@ export const airMethods = {
       }
     };
     grow(B.f, 2); grow(B.vort, 3); grow(B.vel, 4); grow(B.pres, 5);
+    this.airMax = mx;
     return B;
   },
 

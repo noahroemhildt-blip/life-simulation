@@ -35,6 +35,8 @@ export const MAX_P = 4096; // hoch skaliert: Kernreaktionen ≫ Chemie ≫ beweg
 const CHUNK = 16;
 /** Luftzellen unterhalb dieser Druck-/Strömungsstärke klingen nur ab und tauschen nichts mit Nachbarn aus (dünne Ausläufer von Wellen) */
 export const SPARSE_Q = 0.02;
+/** Unterhalb dieser Luftstärke genügen 2 statt aller Teilschritte je Bild (Wellen sind dann zu schwach, um sichtbar zu sein) */
+export const AIR_WEAK = 0.6;
 /** Luftzellen pro Chunk-Kante (CELL muss CHUNK teilen) und Verschiebung Pixel -> Luftzelle */
 const CPC = CHUNK / CELL, CSH = Math.log2(CELL);
 if (CHUNK % CELL !== 0 || (1 << CSH) !== CELL) throw new Error('CELL muss eine Zweierpotenz sein, die CHUNK teilt');
@@ -973,6 +975,10 @@ export class Sim {
   airBlk: Uint8Array = new Uint8Array(0);
   vortArr: Float64Array = new Float64Array(0);
   /** Zeilenspannen der unruhigen Luftzellen, je Stufe des Luftschritts erweitert (Druck/Geschwindigkeit/Wirbel/Ausgabe) */
+  /** Stärke der Luftbewegung im letzten Luftschritt (max. von Druck, Strömung, Temperaturabweichung/20); steuert die Zahl der Teilschritte */
+  airMax = 0;
+  /** Bilder mit nur schwacher, abklingender Luft in Folge (danach wird sie auf null gesetzt, damit die Luft ganz ruhen kann) */
+  airCalm = 0;
   spanBuf = (() => { const mk = () => ({ lo: new Int32Array(0), hi: new Int32Array(0) }); return { f: mk(), vort: mk(), vel: mk(), pres: mk(), rmin: new Int32Array(0), rmax: new Int32Array(0) }; })();
   airScratch: Float64Array = new Float64Array(0);
   /** Luft auf der GPU (Euler-Strömungsmodell, siehe components/airgpu.ts); null = CPU-Luft */
@@ -987,7 +993,13 @@ export class Sim {
     const a = this.act; this.act = this.actNext; this.actNext = a; a.fill(0);
     this.solidCnt.fill(0);
     this.netStep();
-    if (airCfg.off) this.airOff(); else if (this.gpuAir) this.gpuAir.frame(this); else for (let k = 0; k < airCfg.substeps; k++) this.updateAir();
+    if (airCfg.off) this.airOff(); else if (this.gpuAir) this.gpuAir.frame(this); else {
+      // Schwache Luft (fallender Sand, leichter Wind) braucht nicht alle Teilschritte: nach dem ersten Schritt entscheidet die gemessene Stärke
+      const n = airCfg.substeps;
+      this.updateAir();
+      const k = n > 2 && this.airMax < AIR_WEAK ? 1 : n - 1;
+      for (let s = 0; s < k; s++) this.updateAir();
+    }
     this.gf.step(this);
     this.growStripes();
     this.statics();
