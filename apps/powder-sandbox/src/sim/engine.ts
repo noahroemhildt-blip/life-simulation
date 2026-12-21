@@ -43,7 +43,7 @@ export const ADV_DIST = 0.9;
 export const VORTICITY = 0.25;
 export const GLOW = 3; // Auflösung des Gas-Leuchtpuffers (Pixel pro Zelle)
 /** Der Leuchtpuffer wird nur jeden 2. Frame aktualisiert: Abklingen = 0,93² und Quellen ×(1+0,93) halten das Gleichgewicht (und die Helligkeit) wie bei jedem Frame */
-export const GLOW_DECAY = 0.93 * 0.93, GLOW_GAIN = 3.4;
+export const GLOW_DECAY = 0.93 * 0.93, GLOW_GAIN = 1.5;
 /** Zufallszahl in [0, 1): eigenes xorshift32 statt Math.random (schneller in der heißen Schleife). Startwert einmal aus Math.random,
  *  damit Tests mit festem Math.random weiterhin dieselbe Folge bekommen. */
 let rs = ((Math.random() * 4294967296) >>> 0) || 0x9e3779b9;

@@ -10,6 +10,31 @@ const FIRE_MAX_LIFE = (E[ID.FIRE].life ?? 70) * 1.4;
 /** Feuerfarbe nach Hitze: ~400 °C kräftiges Rot … ~2200 °C (Explosion) hellgelb */
 export function fireCol(temp: number) { const k = Math.max(0, Math.min(255, (((temp - 400) / 1800) * 255) | 0)) * 3; return [FIRE_LUT[k], FIRE_LUT[k + 1], FIRE_LUT[k + 2]] as const; }
 
+let glowCache: Float32Array | null = null;
+const NO_GLOW = new Set(['WATR', 'SLTW', 'ICE', 'SNOW', 'STEM', 'OIL', 'ACID']);
+/**
+ * Glühtemperatur nach Stoff: Ein Feststoff beginnt ca. 250 °C unter seinem Schmelzpunkt dunkelrot zu glühen und ist am Schmelzpunkt
+ * orange; flüssig wird er mit steigender Temperatur gelb bis weiß. Ausnahmen ohne Glühen: Stoffe, die vor dem Glühen sieden
+ * (Siedepunkt unter 520 °C: Wasser, Öl, Säure, Quecksilber …) sowie Wasser, Eis und Schnee ausdrücklich.
+ * Gibt die dem Schwarzkörper entsprechende Temperatur zurück (0 = kein Glühen).
+ */
+function glowTemp(t: number, tt: number): number {
+  let gp = glowCache;
+  if (!gp) {
+    gp = glowCache = new Float32Array(E.length * 2);
+    for (let k = 1; k < E.length; k++) {
+      const e = E[k], key = e.key;
+      if (NO_GLOW.has(key) || (e.boil !== undefined && e.boil < 520) || (e.melt !== undefined && e.melt < -50 && e.state !== 'solid')) { gp[k * 2] = Infinity; gp[k * 2 + 1] = 0; continue; }
+      const orange = e.melt !== undefined ? Math.max(e.melt, 650) : 1000;
+      gp[k * 2] = Math.max(480, orange - 250); gp[k * 2 + 1] = orange;
+    }
+  }
+  const on = gp[t * 2], org = gp[t * 2 + 1];
+  if (tt <= on) return 0;
+  const s = (tt - on) / (org - on);
+  return s < 1 ? 500 + s * 600 : 1100 + (tt - org) * 1.1;
+}
+
 export const renderMethods = {
   color(this: Sim, i: number, t: number): [number, number, number] {
     if (t === FRZN || t === MELT || t === VAPR || t === PWDR || t === DSTG) {
@@ -241,10 +266,12 @@ export const renderMethods = {
           const bb = blackbody(tt), k2 = Math.max(0, Math.min(1, (tt - 700) / 900));
           cr = bb[0] * (0.45 + 0.55 * k2) + v * 12; cg = bb[1] * (0.35 + 0.65 * k2) + v * 8; cb = bb[2] * k2;
         } else if (tt > 450 && st !== S_GAS) {
-          // Glühfarbe (Schwarzkörper): dunkelrot → orange → gelb → weiß
-          const f = Math.min(1, (tt - 450) / 1100);
-          cr += (255 - cr) * f; cg += (110 + f * 80 - cg) * f; cb += (30 - cb) * f;
-          if (tt > 1550) { const g2 = Math.min(1, (tt - 1550) / 600); cg += (250 - cg) * g2; cb += (235 - cb) * g2; }
+          // Glühfarbe nach Stoff (Schmelzpunkt): dunkelrot → orange (am Schmelzpunkt) → gelb → weiß; siedende Stoffe wie Wasser glühen nie
+          const te = glowTemp(t, tt);
+          if (te > 0) {
+            const bb = blackbody(te), f = Math.min(1, (te - 500) / 700 + 0.12);
+            cr += (bb[0] - cr) * f; cg += (bb[1] - cg) * f; cb += (bb[2] - cb) * f;
+          }
         }
         if (st === S_GAS && view === 'normal') {
           // Flammen halbtransparent – das Leuchten kommt aus dem Glow-Puffer

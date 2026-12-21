@@ -5,9 +5,12 @@ import { AirMode, Controls, GfxSettings, Status, Tool } from './SimCanvas';
 import Library from './Library';
 import Mini from './Mini';
 import TuningPanel from './TuningPanel';
+import { musicOn, setMusic, setSound, soundOn, soundStart } from './sound';
 import { CUSTOM, FORMATS, MAX_PIXELS, MAX_SIDE, MIN_SIDE, RESOLUTIONS, Size, clampSize, describeSize, sizeFor } from '../sim/worldformat';
 
 interface Props {
+  /** Experten-Modus: Auswahl/Kopieren/Einfügen und alle Werkzeuge sichtbar (im normalen Modus ausgeblendet) */
+  expert: boolean;
   tool: Tool; setTool: (t: Tool) => void;
   clear: () => void;
   seed: string; setSeed: (s: string) => void; generate: () => void;
@@ -42,17 +45,17 @@ export default function SideBar(p: Props) {
       <Mini title="Normal (B): free brush" onClick={() => p.setTool('brush')} active={p.tool === 'brush'}><Brush className="h-3.5 w-3.5" /></Mini>
       <Mini title="Line (L): drag from start to end · right button erases" onClick={() => p.setTool('line')} active={p.tool === 'line'}><Minus className="h-3.5 w-3.5 -rotate-45" /></Mini>
       <Mini title="Circle (O): drag from centre to edge · Shift = filled · right button erases" onClick={() => p.setTool('circle')} active={p.tool === 'circle'}><Circle className="h-3.5 w-3.5" /></Mini>
-      <Mini title="Select (S): drag a rectangle · Ctrl+C copy · Ctrl+X cut · Delete erases · Ctrl+V paste" onClick={() => p.setTool('select')} active={p.tool === 'select'}><BoxSelect className="h-3.5 w-3.5" /></Mini>
+      {p.expert && <Mini title="Select (S): drag a rectangle · Ctrl+C copy · Ctrl+X cut · Delete erases · Ctrl+V paste" onClick={() => p.setTool('select')} active={p.tool === 'select'}><BoxSelect className="h-3.5 w-3.5" /></Mini>}
       <div className="my-0.5 h-px w-6 bg-border" />
       <div className="flex flex-wrap justify-center gap-1">
         <Mini title={`Undo (Ctrl+Z) · ${st.undo ?? 0} step(s) left`} onClick={p.undo}><Undo2 className={cn('h-3.5 w-3.5', !st.undo && 'opacity-40')} /></Mini>
         <Mini title={`Redo (Ctrl+Y / Ctrl+Shift+Z) · ${st.redo ?? 0} step(s)`} onClick={p.redo}><Redo2 className={cn('h-3.5 w-3.5', !st.redo && 'opacity-40')} /></Mini>
-        <Mini title="Copy selection (Ctrl+C)" onClick={() => p.act('copy')}><Copy className={cn('h-3.5 w-3.5', !st.sel && 'opacity-40')} /></Mini>
-        <Mini title="Cut selection (Ctrl+X)" onClick={() => p.act('cut')}><Scissors className={cn('h-3.5 w-3.5', !st.sel && 'opacity-40')} /></Mini>
-        <Mini title="Paste (Ctrl+V): click in the world to place · click this button again or press Esc to end" onClick={() => p.act('paste')} active={!!st.pasting}><ClipboardPaste className={cn('h-3.5 w-3.5', !st.clip && 'opacity-40')} /></Mini>
-        <Mini title="Rotate the selection (or the copied area while pasting) by 90° (R)" onClick={() => p.act('rotate')}><span className="text-base leading-none">↻</span></Mini>
-        <Mini title="Mirror the selection left–right (M)" onClick={() => p.act('flipH')}><span className="text-base leading-none">⇋</span></Mini>
-        <Mini title="Flip the selection top–bottom (Shift+M)" onClick={() => p.act('flipV')}><span className="text-base leading-none">⇅</span></Mini>
+        {p.expert && <Mini title="Copy selection (Ctrl+C)" onClick={() => p.act('copy')}><Copy className={cn('h-3.5 w-3.5', !st.sel && 'opacity-40')} /></Mini>}
+        {p.expert && <Mini title="Cut selection (Ctrl+X)" onClick={() => p.act('cut')}><Scissors className={cn('h-3.5 w-3.5', !st.sel && 'opacity-40')} /></Mini>}
+        {p.expert && <Mini title="Paste (Ctrl+V): click in the world to place · click this button again or press Esc to end" onClick={() => p.act('paste')} active={!!st.pasting}><ClipboardPaste className={cn('h-3.5 w-3.5', !st.clip && 'opacity-40')} /></Mini>}
+        {p.expert && <Mini title="Rotate the selection (or the copied area while pasting) by 90° (R)" onClick={() => p.act('rotate')}><span className="text-base leading-none">↻</span></Mini>}
+        {p.expert && <Mini title="Mirror the selection left–right (M)" onClick={() => p.act('flipH')}><span className="text-base leading-none">⇋</span></Mini>}
+        {p.expert && <Mini title="Flip the selection top–bottom (Shift+M)" onClick={() => p.act('flipV')}><span className="text-base leading-none">⇅</span></Mini>}
       </div>
       <Mini title="Library: saves in this browser, file export/import, templates" onClick={() => setLib((o) => !o)} active={lib}><FolderOpen className="h-3.5 w-3.5" /></Mini>
       <div className="my-0.5 h-px w-6 bg-border" />
@@ -66,6 +69,31 @@ export default function SideBar(p: Props) {
       {lib && <Library controls={p.controls} onClose={() => setLib(false)} loadSlot={p.loadSlot} exportSave={p.exportSave} importSave={p.importSave} notice={p.notice} hasSel={!!st.sel} hasClip={!!st.clip} />}
       {open && <WorldSettings air={p.airMode} setAir={p.setAirMode} airNow={st.air} world={p.world} gfx={p.gfx} setGfx={p.setGfx} onClose={() => setOpen(false)} onApply={(w, h) => { p.applyWorld(w, h); setOpen(false); }} />}
     </div>
+  );
+}
+
+/** Ton und Musik (zusätzlich zu den Knöpfen in der unteren Leiste) */
+function SoundSettings() {
+  const [snd, setSnd] = useState(soundOn());
+  const [mus, setMus] = useState(musicOn());
+  const rows: [string, string, boolean, () => void][] = [
+    ['Sound effects', 'Fire, water, sand, explosions', snd, () => { soundStart(); setSound(!snd); setSnd(!snd); }],
+    ['Music', 'Calm background music', mus, () => { soundStart(); setMusic(!mus); setMus(!mus); }],
+  ];
+  return (
+    <>
+      <div className="mb-1 font-medium">Sound</div>
+      <div className="mb-3 flex flex-col gap-1">
+        {rows.map(([label, hint, on, toggle]) => (
+          <button key={label} onClick={toggle} title={hint} className="flex items-center justify-between rounded px-1.5 py-1 text-left text-[11px] hover:bg-accent">
+            <span>{label}<span className="ml-1 text-[10px] text-muted-foreground">{hint}</span></span>
+            <span className={cn('ml-2 h-3.5 w-6 shrink-0 rounded-full p-0.5 transition-colors', on ? 'bg-primary' : 'bg-secondary')}>
+              <span className={cn('block h-2.5 w-2.5 rounded-full bg-background transition-transform', on && 'translate-x-2.5')} />
+            </span>
+          </button>
+        ))}
+      </div>
+    </>
   );
 }
 
@@ -133,6 +161,7 @@ function WorldSettings({ world, gfx, setGfx, onClose, onApply, air, setAir, airN
           </button>
         ))}
       </div>
+      <SoundSettings />
       </>}
       {tab === 'world' && <>
       <div className="mb-1 font-medium">World settings</div>
