@@ -11,7 +11,7 @@ export default function GamePanel({ progress, onBuy, onClose, onMenu }: { progre
   const nr = nextRank(progress.rp);
   return (
     <div className="fixed inset-0 z-40 flex items-center justify-center bg-black/50 p-3" onMouseDown={(e) => { if (e.target === e.currentTarget) onClose(); }}>
-      <div className="flex max-h-[85vh] w-full max-w-lg flex-col rounded-xl border border-border bg-card shadow-2xl">
+      <div className="cs-pop flex max-h-[85vh] w-full max-w-lg flex-col rounded-xl border border-border bg-card shadow-2xl">
         <div className="flex items-center gap-2 border-b border-border px-4 py-2">
           <div className="flex-1">
             <div className="text-sm font-semibold">{rankName(progress)} · {progress.rp} XP</div>

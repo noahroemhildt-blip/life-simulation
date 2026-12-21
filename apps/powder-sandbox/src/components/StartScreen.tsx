@@ -15,7 +15,7 @@ export default function StartScreen({ profiles, onPlay, onCreate, onDelete }: {
   const create = () => { if (!name.trim()) return; const id = onCreate(name); setSel(id); setName(''); };
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center overflow-y-auto bg-background/95 p-4">
-      <div className="w-full max-w-md rounded-xl border border-border bg-card p-5 shadow-2xl">
+      <div className="cs-pop w-full max-w-md rounded-xl border border-border bg-card p-5 shadow-2xl">
         <h1 className="text-2xl font-bold tracking-tight">Cellsibar</h1>
         <p className="mb-4 text-xs text-muted-foreground">A physics sandbox. Learn it in the campaign, or just play.</p>
 

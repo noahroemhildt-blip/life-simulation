@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { Atom, Download, Music, Pause, Play, SkipForward, Upload, Volume2, VolumeX, ZoomIn } from 'lucide-react';
+import { Atom, Download, Eraser, Minus, Music, Plus, Pause, Play, SkipForward, Upload, Volume2, VolumeX, ZoomIn } from 'lucide-react';
 import { musicOn, setMusic, setSound, soundOn, soundStart } from './sound';
 import { Tool, ViewMode } from './SimCanvas';
 import { cn } from '@project/components/lib/utils';
@@ -29,6 +29,8 @@ interface Props {
   locked?: ReadonlySet<string> | null; hl?: readonly string[];
   /** Speicherschlüssel der zuletzt benutzten Stoffe (je Spieler und Modus) */
   recentKey: string;
+  /** Zoom per Knopf (ohne Mausrad/Pinch) */
+  zoomBy: (f: number) => void;
 }
 
 const textOn = ([r, g, b]: number[]) => (r * 0.299 + g * 0.587 + b * 0.114 > 140 ? '#111' : '#fff');
@@ -38,6 +40,7 @@ export default function Toolbar(p: Props) {
   const [snd, setSnd] = useState(soundOn());
   const [mus, setMus] = useState(musicOn());
   const root = useRef<HTMLDivElement>(null);
+  const beforeErase = useRef('SAND');
   const [query, setQuery] = useState('');
   /** Zuletzt benutzte Stoffe (bleiben im Browser gespeichert) */
   const [recent, setRecent] = useState<string[]>(() => { try { const r = JSON.parse(localStorage.getItem(p.recentKey) || '[]'); return Array.isArray(r) ? r.filter((k) => typeof k === 'string').slice(0, 10) : []; } catch { return []; } });
@@ -66,7 +69,7 @@ export default function Toolbar(p: Props) {
   const cur = ELEMENTS.find((e) => e.key === p.selected);
   const recents = recent.map((k) => ELEMENTS.find((e) => e.key === k)).filter((e): e is (typeof ELEMENTS)[number] => !!e && !e.hidden);
   return (
-    <div ref={root} className="relative bg-card select-none">
+    <div ref={root} className="relative select-none bg-card/90 backdrop-blur-md">
       {tableOpen && (
         <div className="absolute bottom-full left-0 z-30 max-h-[70vh] w-screen max-w-[820px] overflow-y-auto border border-b-0 bg-card shadow-lg">
           <PeriodicTable selected={p.selected} setSelected={(k) => { p.setSelected(k); setTableOpen(false); }} />
@@ -76,7 +79,7 @@ export default function Toolbar(p: Props) {
         <Mini title="Periodic table – all 118 elements (Esc closes)" onClick={() => setTableOpen((o) => !o)} active={tableOpen}><Atom className="h-3.5 w-3.5" /></Mini>
         {CATEGORIES.map((c) => (
           <button key={c.id} onClick={() => { setQuery(''); p.setTab(c.id); }}
-            className={cn('whitespace-nowrap rounded px-2.5 py-0.5 text-xs transition-colors',
+            className={cn('cs-press cs-tab whitespace-nowrap rounded px-2.5 py-0.5 text-xs',
               !q && p.tab === c.id ? 'bg-primary text-primary-foreground font-medium' : 'text-muted-foreground hover:text-foreground')}>
             {c.label}
           </button>
@@ -89,6 +92,9 @@ export default function Toolbar(p: Props) {
           <Mini title={snd ? 'Sound on (click to mute)' : 'Sound off (click to turn on)'} onClick={() => { soundStart(); setSound(!snd); setSnd(!snd); }} active={snd}>
             {snd ? <Volume2 className="h-3.5 w-3.5" /> : <VolumeX className="h-3.5 w-3.5" />}
           </Mini>
+          <Mini title="Eraser – tap again to go back to the previous material (no right click needed)" onClick={() => { if (p.selected === 'ERAS') p.setSelected(beforeErase.current); else { beforeErase.current = p.selected; p.setSelected('ERAS'); } }} active={p.selected === 'ERAS'}><Eraser className="h-3.5 w-3.5" /></Mini>
+          <Mini title="Zoom out" onClick={() => p.zoomBy(0.8)}><Minus className="h-3.5 w-3.5" /></Mini>
+          <Mini title="Zoom in" onClick={() => p.zoomBy(1.25)}><Plus className="h-3.5 w-3.5" /></Mini>
           <Mini title={mus ? 'Music on (click to turn off)' : 'Music off (click to turn on)'} onClick={() => { soundStart(); setMusic(!mus); setMus(!mus); }} active={mus}>
             <Music className={mus ? 'h-3.5 w-3.5' : 'h-3.5 w-3.5 opacity-40'} />
           </Mini>
@@ -125,8 +131,8 @@ export default function Toolbar(p: Props) {
         {items.map((e) => (
           <button key={e.key} onClick={() => p.setSelected(e.key)} title={p.locked?.has(e.key) ? `${e.name} – locked (finish missions to unlock)` : `${e.name} – ${e.desc}`}
             style={{ background: `rgb(${e.color.join(',')})`, color: textOn(e.color) }}
-            className={cn('rounded px-2 py-1 font-mono text-[11px] font-bold transition-transform hover:scale-105',
-              p.locked?.has(e.key) ? 'opacity-25 grayscale' : p.selected === e.key ? 'ring-2 ring-foreground scale-105' : 'opacity-85',
+            className={cn('cs-press cs-el rounded px-2 py-1 font-mono text-[11px] font-bold hover:scale-105',
+              p.locked?.has(e.key) ? 'opacity-25 grayscale' : p.selected === e.key ? 'cs-glow ring-2 ring-foreground scale-105' : 'opacity-85',
               p.hl?.includes(e.key) && !p.locked?.has(e.key) && 'ring-2 ring-yellow-400 animate-pulse')}>
             {p.locked?.has(e.key) ? '🔒' : e.key}
           </button>
