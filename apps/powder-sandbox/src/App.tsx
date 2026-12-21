@@ -65,6 +65,8 @@ export default function App() {
   const [mode, setMode] = useState<Mode>(() => loadProfiles().find((p) => p.id === currentProfileId())?.mode ?? 'campaign');
   const [menuOpen, setMenuOpen] = useState(() => !currentProfileId() || !loadProfiles().some((p) => p.id === currentProfileId()));
   const [gameOpen, setGameOpen] = useState(false);
+  const [expert, setExpertRaw] = useState(() => { try { return localStorage.getItem('cellsibar.expert') === '1'; } catch { return false; } });
+  const setExpert = (v: boolean) => { setExpertRaw(v); try { localStorage.setItem('cellsibar.expert', v ? '1' : '0'); } catch { /* ignore */ } if (!v && controls.current.tool === 'select') setTool('brush'); };
   const [parts, setParts] = useState<CondInfo[]>([]);
   const profilesRef = useRef(profiles); profilesRef.current = profiles;
   const curRef = useRef(curId); curRef.current = curId;
@@ -283,10 +285,10 @@ export default function App() {
       <div className="flex min-h-0 flex-1">
         <SimCanvas controls={controls} onStatus={setStatus} onSize={bumpSize} onNotice={showNotice}
           onFxAutoOff={() => { setGfx({ fx: false }); showNotice('Graphics effects turned off to keep the frame rate (V turns them back on)'); }} />
-        <SideBar status={status} act={act} undo={undo} redo={redo} airMode={airMode} setAirMode={setAirMode} controls={controls} loadSlot={loadSlot} exportSave={exportSave} importSave={importSave} notice={showNotice} openGame={campaign ? () => setGameOpen(true) : undefined}
+        <SideBar expert={expert} status={status} act={act} undo={undo} redo={redo} airMode={airMode} setAirMode={setAirMode} controls={controls} loadSlot={loadSlot} exportSave={exportSave} importSave={importSave} notice={showNotice} openGame={campaign ? () => setGameOpen(true) : undefined}
           tool={tool} setTool={setTool} clear={clear} seed={seed} setSeed={setSeed} generate={generate} world={world} applyWorld={applyWorld} gfx={gfx} setGfx={setGfx} />
       </div>
-      <Toolbar key={slot} zoomBy={(f) => { controls.current.zoomBy = f; }} recentKey={`cellsibar.recent.${slot || 'x'}`} tool={tool} setTool={setTool} resetZoom={() => { controls.current.zoomReset = true; }} tab={tab} setTab={setTab} selected={selected} setSelected={pick} locked={locked} hl={hl}
+      <Toolbar expert={expert} setExpert={setExpert} key={slot} zoomBy={(f) => { controls.current.zoomBy = f; }} recentKey={`cellsibar.recent.${slot || 'x'}`} tool={tool} setTool={setTool} resetZoom={() => { controls.current.zoomReset = true; }} tab={tab} setTab={setTab} selected={selected} setSelected={pick} locked={locked} hl={hl}
         logicCfg={logicCfg} setLogicCfg={(k, r) => setLogicCfg((c) => ({ ...c, [k]: r }))}
         size={size} setSize={setSize} paused={paused} togglePause={() => setPaused((p) => !p)}
         step={step} exportSave={exportSave} importSave={importSave} help={() => setHelpOpen(true)} view={view} setView={setViewG} />

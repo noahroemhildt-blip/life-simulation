@@ -168,3 +168,8 @@ Quelle: `FIRE.cpp`, `WATR.cpp`, `CO2.cpp`, `O2.cpp`, `H2.cpp`, `COAL.cpp`, `SMKE
 - **Campaign**: 7 chapters, 28 missions (chapter 1 is the tutorial: sand, water, steam, ice, copy/paste). Missions are measured from the running world (`src/game/runner.ts`) about twice a second. Rewards: Research Points (RP) and new materials. Chapters open once enough missions of the previous one are done.
 - **Locked materials** are greyed with a lock, cannot be painted or picked. Research bundles (🏆 → Research) unlock whole groups for RP. Ranks come from total RP.
 - Data lives in `src/game/missions.ts`; `tests/checks/spiel.cjs` proves every mission order is solvable and every palette element reachable. Hotkey T opens the mission book.
+
+## Simple and expert mode, glow
+- **Expert button** (bottom bar, saved in the browser): off = short list of popular materials (8 per category, rest behind "More"), no periodic table, no select/copy/paste block; on = everything as before. All material buttons have one fixed size. Campaign shows a hidden category as soon as one of its materials is unlocked.
+- Sound and music can also be switched under the gear (Graphics tab).
+- **Glow by phase** (`glowTemp` in render.ts): a solid starts dull-red about 250 °C below its melting point and is orange at the melting point; hotter liquids go yellow to white. Materials that boil below 520 °C (water, oil, acid, mercury) never glow. Overall glow and bloom were weakened so neighbours stay visible.

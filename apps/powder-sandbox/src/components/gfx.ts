@@ -170,14 +170,14 @@ void main(){
     }
   }
   // Bloom: halbe und viertel Auflösung, weich
-  vec3 bl = texture(uBloomA, uv).rgb * 0.75 + texture(uBloomB, uv).rgb * 1.1;
+  vec3 bl = texture(uBloomA, uv).rgb * 0.38 + texture(uBloomB, uv).rgb * 0.5;
   // Licht (Tag: leichte Aufhellung um Lichtquellen, Nacht: einzige Helligkeit außer Selbstleuchten)
   vec4 L = texture(uLight, uv);
   vec3 bb = texture(uBloomB, uv).rgb; vec3 lc = mix(vec3(1.0, 0.78, 0.52), bb / max(1e-3, max(bb.r, max(bb.g, bb.b))), smoothstep(0.02, 0.15, max(bb.r, max(bb.g, bb.b))) * 0.6);
   float self = max(em * smoothstep(0.2, 0.7, dot(c, vec3(0.3, 0.59, 0.11))), hot);
   float amb = mix(1.0, st == 0.0 ? 0.55 : 0.16, uNight);
   vec3 lit = c * (amb + L.r * lc * mix(0.22, 1.35, uNight));
-  c = mix(lit, max(lit, c), self) + bl * mix(0.55, 0.85, uNight);
+  c = mix(lit, max(lit, c), self) + bl * mix(0.35, 0.6, uNight);
   // Strömungsansicht: Linien entlang der Luftgeschwindigkeit (animiert), Farbe nach Tempo
   if (uView == 3) {
     vec2 v = vec2(texture(uVx, uv).r, texture(uVy, uv).r); float sp = length(v);

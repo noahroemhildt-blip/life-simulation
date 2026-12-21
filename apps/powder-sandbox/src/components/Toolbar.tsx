@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { Download, Eraser, FlaskConical, Minus, Music, Plus, Pause, Play, SkipForward, Upload, Volume2, VolumeX, ZoomIn } from 'lucide-react';
+import { Atom, Download, Eraser, FlaskConical, Minus, Music, Plus, Pause, Play, SkipForward, Upload, Volume2, VolumeX, ZoomIn } from 'lucide-react';
 import { musicOn, setMusic, setSound, soundOn, soundStart } from './sound';
 import { Tool, ViewMode } from './SimCanvas';
 import { cn } from '@project/components/lib/utils';
@@ -7,7 +7,7 @@ import { CATEGORIES, Category, ELEMENTS, COMMONNESS } from '../sim/elements';
 import { LOGIC_KINDS, Rule } from '../sim/logic';
 import LogicPanel from './LogicPanel';
 import Mini from './Mini';
-import Lab from './Lab';
+import PeriodicTable from './PeriodicTable';
 
 const VIEWS: { id: ViewMode; label: string; title: string }[] = [
   { id: 'normal', label: 'N', title: 'Normal' },
@@ -29,6 +29,8 @@ interface Props {
   locked?: ReadonlySet<string> | null; hl?: readonly string[];
   /** Speicherschlüssel der zuletzt benutzten Stoffe (je Spieler und Modus) */
   recentKey: string;
+  /** Experten-Modus: alle Kategorien und Stoffe, Periodensystem (Standard-Modus: stark gekürzt) */
+  expert: boolean; setExpert: (v: boolean) => void;
   /** Zoom per Knopf (ohne Mausrad/Pinch) */
   zoomBy: (f: number) => void;
 }
@@ -36,10 +38,9 @@ interface Props {
 const textOn = ([r, g, b]: number[]) => (r * 0.299 + g * 0.587 + b * 0.114 > 140 ? '#111' : '#fff');
 
 export default function Toolbar(p: Props) {
-  const [tableOpen, setTableOpen] = useState(false); // Expert Laboratory offen
-  const [expert, setExpertRaw] = useState(() => { try { return localStorage.getItem('cellsibar.expert') === '1'; } catch { return false; } });
+  const [tableOpen, setTableOpen] = useState(false);
+  const { expert, setExpert } = p;
   const [more, setMore] = useState(false);
-  const setExpert = (v: boolean) => { setExpertRaw(v); try { localStorage.setItem('cellsibar.expert', v ? '1' : '0'); } catch { /* ignore */ } };
   const [snd, setSnd] = useState(soundOn());
   const [mus, setMus] = useState(musicOn());
   const root = useRef<HTMLDivElement>(null);
@@ -66,20 +67,33 @@ export default function Toolbar(p: Props) {
   const q = query.trim().toLowerCase();
   const byCommon = (a: { key: string }, b: { key: string }) => (COMMONNESS[a.key] ?? 999) - (COMMONNESS[b.key] ?? 999);
   // Suche über alle Kategorien (Kürzel, Name, Beschreibung); sonst die Stoffe der gewählten Kategorie
+  /** Kategorie im einfachen Modus sichtbar? Kampagne: auch Kategorien mit freigeschalteten Stoffen oder Aufgaben-Stoffen */
+  const CORE = ['powder', 'liquid', 'gas', 'solid', 'life', 'explosive', 'tools'];
+  const catShown = (c: { id: string }) => expert || CORE.includes(c.id) || c.id === p.tab || (!!p.locked && ELEMENTS.some((e) => e.cat === c.id && !e.hidden && (!p.locked!.has(e.key) || !!p.hl?.includes(e.key))));
   const items = q
     ? ELEMENTS.filter((e) => !e.hidden && (e.key.toLowerCase().includes(q) || e.name.toLowerCase().includes(q) || e.desc.toLowerCase().includes(q))).sort((a, b) => Number(b.key.toLowerCase().startsWith(q) || b.name.toLowerCase().startsWith(q)) - Number(a.key.toLowerCase().startsWith(q) || a.name.toLowerCase().startsWith(q)) || byCommon(a, b)).slice(0, 80)
     : ELEMENTS.filter((e) => e.cat === p.tab && !e.hidden).sort(byCommon);
-  const LIMIT = 12; // Player Mode: nur die beliebtesten Stoffe je Kategorie, der Rest hinter „More“
-  const limited = !expert && !q && p.tab !== 'tools' && items.length > LIMIT && !more;
-  const shown = limited ? items.filter((e, i) => i < LIMIT || e.key === p.selected) : items;
+  const LIMIT = 8; // Einfacher Modus: nur die beliebtesten Stoffe je Kategorie (Freigeschaltetes und Aufgaben-Stoffe zuerst), der Rest hinter „More“
+  const ranked = p.locked ? [...items].sort((a, b) => Number(!!p.locked!.has(a.key)) - Number(!!p.locked!.has(b.key))) : items;
+  const limited = !expert && !q && p.tab !== 'tools' && ranked.length > LIMIT && !more;
+  const shown = limited ? ranked.filter((e, i) => i < LIMIT || e.key === p.selected || p.hl?.includes(e.key)) : ranked;
   const cur = ELEMENTS.find((e) => e.key === p.selected);
   const recents = recent.map((k) => ELEMENTS.find((e) => e.key === k)).filter((e): e is (typeof ELEMENTS)[number] => !!e && !e.hidden);
   return (
     <div ref={root} className="relative select-none rounded-t-2xl border-t border-white/10 bg-card/90 shadow-[0_-8px_24px_rgba(0,0,0,0.35)] backdrop-blur-md">
-      {tableOpen && <Lab selected={p.selected} setSelected={p.setSelected} logicCfg={p.logicCfg} setLogicCfg={p.setLogicCfg} expert={expert} setExpert={setExpert} onClose={() => setTableOpen(false)} />}
+      {tableOpen && expert && (
+        <div className="cs-pop absolute bottom-full left-0 z-30 max-h-[70vh] w-screen max-w-[820px] overflow-y-auto rounded-tr-2xl border border-b-0 bg-card shadow-lg">
+          <PeriodicTable selected={p.selected} setSelected={(k) => { p.setSelected(k); setTableOpen(false); }} />
+        </div>
+      )}
       <div className="flex items-center gap-1 overflow-x-auto px-1.5 pt-1">
-        <Mini title="Expert Laboratory: periodic table, physics tuning, logic gates" onClick={() => setTableOpen((o) => !o)} active={tableOpen}><FlaskConical className="h-3.5 w-3.5" /></Mini>
-        {CATEGORIES.filter((c) => expert || (c.id !== 'logic' && c.id !== 'nuclear')).map((c) => (
+        <button onClick={() => { setExpert(!expert); setTableOpen(false); setMore(false); }} aria-pressed={expert}
+          title={expert ? 'Expert mode: every material, periodic table, select / copy / paste. Click to return to the simple mode.' : 'Simple mode: a short list of popular materials. Click for expert mode (all materials, periodic table, select / copy / paste).'}
+          className={cn('cs-press flex h-6 shrink-0 items-center gap-1 rounded-full border px-2 text-[11px] font-medium', expert ? 'border-primary bg-primary text-primary-foreground' : 'border-border text-muted-foreground hover:text-foreground')}>
+          <FlaskConical className="h-3 w-3" />Expert
+        </button>
+        {expert && <Mini title="Periodic table – all 118 elements (Esc closes)" onClick={() => setTableOpen((o) => !o)} active={tableOpen}><Atom className="h-3.5 w-3.5" /></Mini>}
+        {CATEGORIES.filter(catShown).map((c) => (
           <button key={c.id} onClick={() => { setQuery(''); setMore(false); p.setTab(c.id); }}
             className={cn('cs-press cs-tab whitespace-nowrap rounded px-2.5 py-0.5 text-xs',
               !q && p.tab === c.id ? 'bg-primary text-primary-foreground font-medium' : 'text-muted-foreground hover:text-foreground')}>
@@ -124,7 +138,7 @@ export default function Toolbar(p: Props) {
           {recents.map((e) => (
             <button key={e.key} onClick={() => p.setSelected(e.key)} title={`${e.name} – ${e.desc}`}
               style={{ background: `rgb(${e.color.join(',')})`, color: textOn(e.color) }}
-              className={cn('shrink-0 rounded px-1.5 py-0.5 font-mono text-[10px] font-bold', p.selected === e.key ? 'ring-2 ring-foreground' : 'opacity-80 hover:opacity-100')}>{e.key}</button>
+              className={cn('w-12 shrink-0 truncate rounded px-1 py-0.5 text-center font-mono text-[10px] font-bold', p.selected === e.key ? 'ring-2 ring-foreground' : 'opacity-80 hover:opacity-100')}>{e.key}</button>
           ))}
         </div>
       )}
@@ -133,7 +147,7 @@ export default function Toolbar(p: Props) {
         {shown.map((e) => (
           <button key={e.key} onClick={() => p.setSelected(e.key)} title={p.locked?.has(e.key) ? `${e.name} – locked (finish missions to unlock)` : `${e.name} – ${e.desc}`}
             style={{ background: `rgb(${e.color.join(',')})`, color: textOn(e.color) }}
-            className={cn('cs-press cs-el rounded-xl px-2.5 py-1 text-[11px] font-bold shadow-sm hover:scale-105', expert && 'font-mono rounded',
+            className={cn('cs-press cs-el flex h-8 w-[4.5rem] shrink-0 items-center justify-center truncate rounded-xl px-1 text-[11px] font-bold shadow-sm hover:scale-105', expert && 'font-mono',
               p.locked?.has(e.key) ? 'opacity-25 grayscale' : p.selected === e.key ? 'cs-glow ring-2 ring-foreground scale-105' : 'opacity-85',
               p.hl?.includes(e.key) && !p.locked?.has(e.key) && 'ring-2 ring-yellow-400 animate-pulse')}>
             {p.locked?.has(e.key) ? '🔒' : expert ? e.key : e.name}
