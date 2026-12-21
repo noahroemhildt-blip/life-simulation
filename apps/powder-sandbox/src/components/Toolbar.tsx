@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { Atom, Download, Eraser, Minus, Music, Plus, Pause, Play, SkipForward, Upload, Volume2, VolumeX, ZoomIn } from 'lucide-react';
+import { Download, Eraser, FlaskConical, Minus, Music, Plus, Pause, Play, SkipForward, Upload, Volume2, VolumeX, ZoomIn } from 'lucide-react';
 import { musicOn, setMusic, setSound, soundOn, soundStart } from './sound';
 import { Tool, ViewMode } from './SimCanvas';
 import { cn } from '@project/components/lib/utils';
@@ -7,7 +7,7 @@ import { CATEGORIES, Category, ELEMENTS, COMMONNESS } from '../sim/elements';
 import { LOGIC_KINDS, Rule } from '../sim/logic';
 import LogicPanel from './LogicPanel';
 import Mini from './Mini';
-import PeriodicTable from './PeriodicTable';
+import Lab from './Lab';
 
 const VIEWS: { id: ViewMode; label: string; title: string }[] = [
   { id: 'normal', label: 'N', title: 'Normal' },
@@ -36,7 +36,10 @@ interface Props {
 const textOn = ([r, g, b]: number[]) => (r * 0.299 + g * 0.587 + b * 0.114 > 140 ? '#111' : '#fff');
 
 export default function Toolbar(p: Props) {
-  const [tableOpen, setTableOpen] = useState(false);
+  const [tableOpen, setTableOpen] = useState(false); // Expert Laboratory offen
+  const [expert, setExpertRaw] = useState(() => { try { return localStorage.getItem('cellsibar.expert') === '1'; } catch { return false; } });
+  const [more, setMore] = useState(false);
+  const setExpert = (v: boolean) => { setExpertRaw(v); try { localStorage.setItem('cellsibar.expert', v ? '1' : '0'); } catch { /* ignore */ } };
   const [snd, setSnd] = useState(soundOn());
   const [mus, setMus] = useState(musicOn());
   const root = useRef<HTMLDivElement>(null);
@@ -66,19 +69,18 @@ export default function Toolbar(p: Props) {
   const items = q
     ? ELEMENTS.filter((e) => !e.hidden && (e.key.toLowerCase().includes(q) || e.name.toLowerCase().includes(q) || e.desc.toLowerCase().includes(q))).sort((a, b) => Number(b.key.toLowerCase().startsWith(q) || b.name.toLowerCase().startsWith(q)) - Number(a.key.toLowerCase().startsWith(q) || a.name.toLowerCase().startsWith(q)) || byCommon(a, b)).slice(0, 80)
     : ELEMENTS.filter((e) => e.cat === p.tab && !e.hidden).sort(byCommon);
+  const LIMIT = 12; // Player Mode: nur die beliebtesten Stoffe je Kategorie, der Rest hinter „More“
+  const limited = !expert && !q && p.tab !== 'tools' && items.length > LIMIT && !more;
+  const shown = limited ? items.filter((e, i) => i < LIMIT || e.key === p.selected) : items;
   const cur = ELEMENTS.find((e) => e.key === p.selected);
   const recents = recent.map((k) => ELEMENTS.find((e) => e.key === k)).filter((e): e is (typeof ELEMENTS)[number] => !!e && !e.hidden);
   return (
-    <div ref={root} className="relative select-none bg-card/90 backdrop-blur-md">
-      {tableOpen && (
-        <div className="absolute bottom-full left-0 z-30 max-h-[70vh] w-screen max-w-[820px] overflow-y-auto border border-b-0 bg-card shadow-lg">
-          <PeriodicTable selected={p.selected} setSelected={(k) => { p.setSelected(k); setTableOpen(false); }} />
-        </div>
-      )}
+    <div ref={root} className="relative select-none rounded-t-2xl border-t border-white/10 bg-card/90 shadow-[0_-8px_24px_rgba(0,0,0,0.35)] backdrop-blur-md">
+      {tableOpen && <Lab selected={p.selected} setSelected={p.setSelected} logicCfg={p.logicCfg} setLogicCfg={p.setLogicCfg} expert={expert} setExpert={setExpert} onClose={() => setTableOpen(false)} />}
       <div className="flex items-center gap-1 overflow-x-auto px-1.5 pt-1">
-        <Mini title="Periodic table – all 118 elements (Esc closes)" onClick={() => setTableOpen((o) => !o)} active={tableOpen}><Atom className="h-3.5 w-3.5" /></Mini>
-        {CATEGORIES.map((c) => (
-          <button key={c.id} onClick={() => { setQuery(''); p.setTab(c.id); }}
+        <Mini title="Expert Laboratory: periodic table, physics tuning, logic gates" onClick={() => setTableOpen((o) => !o)} active={tableOpen}><FlaskConical className="h-3.5 w-3.5" /></Mini>
+        {CATEGORIES.filter((c) => expert || (c.id !== 'logic' && c.id !== 'nuclear')).map((c) => (
+          <button key={c.id} onClick={() => { setQuery(''); setMore(false); p.setTab(c.id); }}
             className={cn('cs-press cs-tab whitespace-nowrap rounded px-2.5 py-0.5 text-xs',
               !q && p.tab === c.id ? 'bg-primary text-primary-foreground font-medium' : 'text-muted-foreground hover:text-foreground')}>
             {c.label}
@@ -107,7 +109,7 @@ export default function Toolbar(p: Props) {
           <Mini title="Keyboard shortcuts and tips (? or H)" onClick={p.help}><span className="font-mono text-[11px] font-bold">?</span></Mini>
           <Mini title="Smaller brush ([)" onClick={() => p.setSize(p.size - 1)}>−</Mini>
           <input type="range" min={1} max={30} value={p.size} onChange={(e) => p.setSize(parseInt(e.target.value, 10))} title={`Brush size ${p.size} (mouse wheel, [ and ])`} className="h-1 w-16 shrink-0 accent-primary" />
-          <span className="w-5 text-center font-mono text-[10px] text-muted-foreground">{p.size}</span>
+          <span className="flex h-6 w-7 shrink-0 items-center justify-center" title="Brush preview"><span className="rounded-full border border-foreground/70 bg-foreground/20" style={{ width: Math.min(24, 3 + p.size * 0.7), height: Math.min(24, 3 + p.size * 0.7) }} /></span>
           <Mini title="Larger brush (])" onClick={() => p.setSize(p.size + 1)}>+</Mini>
           {VIEWS.map((v, i) => (
             <Mini key={v.id} title={`${v.title} (${i + 1})`} onClick={() => p.setView(v.id)} active={p.view === v.id}>
@@ -128,15 +130,18 @@ export default function Toolbar(p: Props) {
       )}
       <div className="flex flex-wrap gap-1 px-1.5 py-1">
         {q && items.length === 0 && <div className="px-1 py-0.5 text-[11px] text-muted-foreground">No material matches “{query}”.</div>}
-        {items.map((e) => (
+        {shown.map((e) => (
           <button key={e.key} onClick={() => p.setSelected(e.key)} title={p.locked?.has(e.key) ? `${e.name} – locked (finish missions to unlock)` : `${e.name} – ${e.desc}`}
             style={{ background: `rgb(${e.color.join(',')})`, color: textOn(e.color) }}
-            className={cn('cs-press cs-el rounded px-2 py-1 font-mono text-[11px] font-bold hover:scale-105',
+            className={cn('cs-press cs-el rounded-xl px-2.5 py-1 text-[11px] font-bold shadow-sm hover:scale-105', expert && 'font-mono rounded',
               p.locked?.has(e.key) ? 'opacity-25 grayscale' : p.selected === e.key ? 'cs-glow ring-2 ring-foreground scale-105' : 'opacity-85',
               p.hl?.includes(e.key) && !p.locked?.has(e.key) && 'ring-2 ring-yellow-400 animate-pulse')}>
-            {p.locked?.has(e.key) ? '🔒' : e.key}
+            {p.locked?.has(e.key) ? '🔒' : expert ? e.key : e.name}
           </button>
         ))}
+        {!expert && !q && p.tab !== 'tools' && items.length > LIMIT && (
+          <button onClick={() => setMore((m) => !m)} className="cs-press rounded-xl border border-dashed border-border px-2.5 py-1 text-[11px] text-muted-foreground hover:text-foreground">{more ? 'Fewer' : `More (${items.length - LIMIT})`}</button>
+        )}
         {p.tab === 'tools' && (
           <button onClick={() => p.setSize(1)} title="1-pixel brush"
             className={cn('rounded bg-foreground px-2 py-1 font-mono text-[11px] font-bold text-background', p.size === 1 && 'ring-2 ring-primary')}>
