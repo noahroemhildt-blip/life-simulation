@@ -40,6 +40,8 @@ export interface Controls {
   tool: Tool;
   /** Lupe auf 1× zurücksetzen */
   zoomReset?: boolean;
+  /** Zoomfaktor per Knopf, wird einmal im nächsten Bild angewendet */
+  zoomBy?: number;
   /** Einstellung des ausgewählten Logik-Bauteils, gilt für neu gemalte Pixel */
   logicRule?: Rule;
   size: number;
@@ -561,6 +563,7 @@ export default function SimCanvas({ controls, onStatus, onSize, onNotice, onFxAu
           .catch(() => onNotice('Export failed'));
       }
       if (c.zoomReset) { resetZoom(); c.zoomReset = false; }
+      if (c.zoomBy) { const r = canvas.getBoundingClientRect(); zoomAt(r.left + r.width / 2, r.top + r.height / 2, c.zoomBy, true); c.zoomBy = 0; }
       if (pointer.down && c.tool === 'brush') paintLine();
       const cur = T.paste ? 'copy' : c.tool === 'zoom' ? (zoom.z > 1 && pointer.down ? 'grabbing' : 'zoom-in') : 'crosshair';
       if (canvas.style.cursor !== cur) canvas.style.cursor = cur;

@@ -15,7 +15,7 @@ export default function Help({ onClose }: { onClose: () => void }) {
   }, [onClose]);
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-3" onPointerDown={onClose}>
-      <div onPointerDown={(e) => e.stopPropagation()} className="max-h-full w-full max-w-lg overflow-y-auto rounded-lg border border-border bg-popover p-4 text-xs text-popover-foreground shadow-xl">
+      <div onPointerDown={(e) => e.stopPropagation()} className="cs-pop max-h-full w-full max-w-lg overflow-y-auto rounded-lg border border-border bg-popover p-4 text-xs text-popover-foreground shadow-xl">
         <div className="mb-3 flex items-center justify-between">
           <div className="text-sm font-semibold">Keyboard shortcuts &amp; tips</div>
           <button onClick={onClose} className="rounded px-2 py-0.5 text-muted-foreground hover:bg-accent hover:text-foreground">Close (Esc)</button>
