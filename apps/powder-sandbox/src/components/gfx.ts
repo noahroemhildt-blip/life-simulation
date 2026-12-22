@@ -225,7 +225,8 @@ void main(){
     if (smoothable(oid)) {
       for (int c = 5; c < 11; c++) { if (c == 7 || c == 8) continue; int k = c; uint cid = id[k]; if (cid == oid || !smoothable(cid)) continue; float f = 0.0; for (int j = 0; j < 16; j++) if (id[j] == cid) f += wt[j]; f /= wsum; if (f > bs) { bs = f; best = k; } }
     }
-    float t = smoothstep(0.0, 0.1, bs - ownS);
+    vec2 dc = vec2(fr.x < 0.5 ? fr.x : fr.x - 1.0, fr.y < 0.5 ? fr.y : fr.y - 1.0);
+    float t = max(abs(dc.x), abs(dc.y)) < 0.3 ? 0.0 : smoothstep(0.0, 0.1, bs - ownS);
     ivec2 bc = clamp(i0 + ivec2((best & 3) - 1, (best >> 2) - 1), lo, hi), oc2 = clamp(i0 + ivec2((own & 3) - 1, (own >> 2) - 1), lo, hi);
     c = mix(texture(uScene, (vec2(oc2) + 0.5) / uWorldF).rgb, texture(uScene, (vec2(bc) + 0.5) / uWorldF).rgb, t);
   }
@@ -245,7 +246,7 @@ interface Target extends Tex { fb: WebGLFramebuffer }
 /** Auflösung der Zeichenfläche bei Formglättung: je Welt-Pixel k×k Bildpunkte (6, bei großen Welten 4, 3 oder 2) */
 export const smoothK = (w: number, h: number) => (w * h * 36 <= 4e6 ? 6 : w * h * 16 <= 9e6 ? 4 : w * h * 9 <= 9e6 ? 3 : 2);
 /** Weichzeichner-Breite (in Zellen) und Bonus für den eigenen Stoff je Stufe (leicht, stark): breiter = rundere Formen, Bonus erhält dünne Linien */
-export const SMOOTH = { sigmaL: 0.85, sigmaS: 1.05, biasL: 0.12, biasS: 0.05 };
+export const SMOOTH = { sigmaL: 0.6, sigmaS: 0.8, biasL: 0.0, biasS: 0.0 };
 
 export class Gfx {
   private gl: WebGL2RenderingContext;

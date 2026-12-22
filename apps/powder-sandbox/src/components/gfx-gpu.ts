@@ -210,7 +210,7 @@ fn smoothable(t: u32) -> bool { if (t == 0u) { return true; } let st = floor(tex
   if (u.night > 0.0) {
     // 4×4 Zellen, gaußgewichtet (siehe gfx.ts); u.night = Stufe (1 leicht, 2 stark), Breite und Bonus kommen aus den Konstanten unten
     let fr = tx - i; let i0 = vec2i(i); let hi = u.world - 1; let lo = vec2i(0);
-    let sg = select(1.05, 0.85, u.night < 1.5); let bias = select(0.05, 0.12, u.night < 1.5);
+    let sg = select(0.8, 0.6, u.night < 1.5); let bias = 0.0;
     var gx = array<f32, 4>(0.0, 0.0, 0.0, 0.0); var gy = array<f32, 4>(0.0, 0.0, 0.0, 0.0);
     for (var k = 0; k < 4; k++) { let dx = f32(k - 1) - fr.x; let dy = f32(k - 1) - fr.y; gx[k] = exp(-dx * dx / (2.0 * sg * sg)); gy[k] = exp(-dy * dy / (2.0 * sg * sg)); }
     var id = array<u32, 16>(0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u);
@@ -232,7 +232,8 @@ fn smoothable(t: u32) -> bool { if (t == 0u) { return true; } let st = floor(tex
         if (f > bs) { bs = f; best = k; }
       }
     }
-    let t = smoothstep(0.0, 0.1, bs - ownS);
+    let dc = vec2f(select(fr.x - 1.0, fr.x, fr.x < 0.5), select(fr.y - 1.0, fr.y, fr.y < 0.5));
+    let t = select(smoothstep(0.0, 0.1, bs - ownS), 0.0, max(abs(dc.x), abs(dc.y)) < 0.3);
     let bc = clamp(i0 + vec2i((best & 3) - 1, (best >> 2) - 1), lo, hi); let oc = clamp(i0 + vec2i((own & 3) - 1, (own >> 2) - 1), lo, hi);
     c = mix(textureSampleLevel(uScene, smp, (vec2f(oc) + 0.5) / u.worldF, 0.0).rgb, textureSampleLevel(uScene, smp, (vec2f(bc) + 0.5) / u.worldF, 0.0).rgb, t);
   }
