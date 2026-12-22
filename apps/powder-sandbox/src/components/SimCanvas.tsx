@@ -29,7 +29,7 @@ export type Tool = 'brush' | 'line' | 'circle' | 'zoom' | 'select';
 /** Ansicht: die drei Ansichten der Simulation plus Strömung (nur Grafik, die Simulation zeichnet dafür die Normalansicht) */
 export type ViewMode = View | 'flow';
 /** Grafik-Einstellungen (Effekte laufen auf der Grafikkarte, siehe gfx.ts) */
-export interface GfxSettings { fx: boolean; night: boolean; shake: boolean; /** Formglättung 0 aus, 1 leicht, 2 stark */ smooth: number }
+export interface GfxSettings { fx: boolean; night: boolean; shake: boolean; /** Formglättung 0 aus, 1 leicht; ohne Angabe automatisch (leicht bei kleiner Welt unter 240, sonst aus) */ smooth: number }
 const ZOOM_MAX = 12;
 
 /** Luft: Auto (GPU-Euler, sonst CPU) · GPU-Euler · klassische CPU-Luft · aus (kein Druck, kein Wind) */
@@ -353,7 +353,7 @@ export default function SimCanvas({ controls, onStatus, onSize, onNotice, onFxAu
       if (e.pointerType === 'touch' && fingers.has(e.pointerId)) {
         fingers.set(e.pointerId, { x: e.clientX, y: e.clientY });
         if (fingers.size >= 2) {
-          if (fingers.size === 2 && pinch) {
+          if (fingers.size === 2 && pinch && controls.current.tool === 'zoom') {
             const n = pinchNow();
             zoomAt(n.cx, n.cy, n.d / pinch.d, true);
             if (zoom.z > 1) { zoom.tx += n.cx - pinch.cx; zoom.ty += n.cy - pinch.cy; applyZoom(); }
@@ -395,7 +395,7 @@ export default function SimCanvas({ controls, onStatus, onSize, onNotice, onFxAu
     const onLeave = () => { if (!pointer.down && !T.paste) pointer.x = -1; }; // Einfüge-Vorschau bleibt an der letzten Stelle stehen, auch wenn der Mauszeiger zu den Knöpfen wandert
     const onWheel = (e: WheelEvent) => {
       e.preventDefault();
-      if (controls.current.tool === 'zoom' || e.ctrlKey) zoomAt(e.clientX, e.clientY, e.deltaY < 0 ? 1.25 : 0.8);
+      if (controls.current.tool === 'zoom') zoomAt(e.clientX, e.clientY, e.deltaY < 0 ? 1.25 : 0.8);
       else onSize(e.deltaY < 0 ? 1 : -1);
     };
     const noMenu = (e: Event) => e.preventDefault();
@@ -585,6 +585,7 @@ export default function SimCanvas({ controls, onStatus, onSize, onNotice, onFxAu
         }
       }
       const simView: View = c.view === 'flow' ? 'normal' : c.view;
+      sim.hazeStride = c.gfx.smooth ? 2 : 1; // ohne Formglättung bleibt Rechenzeit übrig: Glühen/Schleier jedes Bild statt jedes zweite
       sim.gpuHaze = !!gfx; // Gasschwaden und Glühen mischt dann die Grafikkarte (spart das Abtasten je Pixel auf der CPU)
       sim.render(img.data, simView);
       if (gfx && gpu?.lost && gfx instanceof GpuGfx) { /* Gerät weg: Erholung läuft, Bild bleibt kurz stehen */ }
