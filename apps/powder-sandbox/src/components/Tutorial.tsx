@@ -9,7 +9,7 @@ export const loadTutorial = (): number | 'off' => {
 const save = (v: number | 'done' | 'skip') => { try { localStorage.setItem(KEY, String(v)); } catch { /* ignore */ } };
 
 /** Kurze Karte oben links: ein Schritt nach dem anderen, der Fortschritt kommt aus der Weltmessung (Teile gelten der Reihe nach und bleiben erledigt) */
-export default function Tutorial({ step, setStep, ctx, notice }: { step: number; setStep: (s: number | 'off') => void; ctx: Ctx; notice: (m: string) => void }) {
+export default function Tutorial({ step, setStep, ctx, notice, setHl }: { step: number; setStep: (s: number | 'off') => void; ctx: Ctx; notice: (m: string) => void; setHl: (h: string[]) => void }) {
   const [latched, setLatched] = useState(0); // so viele Teile des aktuellen Schritts sind schon erledigt
   const stepRef = useRef(step);
   const s = STEPS[step];
@@ -21,6 +21,8 @@ export default function Tutorial({ step, setStep, ctx, notice }: { step: number;
     if (part && part.cur(ctx) >= part.goal) setLatched(latched + 1);
   }, [ctx, latched, s]);
   const done = !!s && latched >= s.parts.length;
+  // Knöpfe des aktuellen Teils hervorheben
+  useEffect(() => { setHl(s && !done ? s.parts[latched].hl : []); return () => setHl([]); }, [s, latched, done, setHl]);
   useEffect(() => {
     if (!done) return;
     const t = window.setTimeout(() => {

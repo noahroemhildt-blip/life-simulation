@@ -62,6 +62,15 @@ export default function App() {
   const noticeTimer = useRef(0);
   // ── Tutorial (nur Hinweise, kein Zwang) ──
   const [tut, setTut] = useState<number | 'off'>(() => loadTutorial());
+  const [hl, setHl] = useState<string[]>([]);
+  // Hervorhebung: Knöpfe mit data-tid, das in hl steht, bekommen data-hl (Zustand liegt im DOM, daher regelmäßig nachziehen – Kategorien und Stoffe erscheinen erst beim Umschalten)
+  useEffect(() => {
+    const apply = () => document.querySelectorAll('[data-tid]').forEach((el) => el.toggleAttribute('data-hl', hl.includes((el as HTMLElement).dataset.tid || '')));
+    apply();
+    if (!hl.length) return;
+    const t = window.setInterval(apply, 250);
+    return () => window.clearInterval(t);
+  }, [hl]);
   const tutRef = useRef(tut); tutRef.current = tut;
   const [counts, setCounts] = useState<Uint32Array>(() => new Uint32Array(ELEMENTS.length));
   const [events, setEvents] = useState<ReadonlySet<GameEvent>>(() => new Set());
@@ -221,7 +230,7 @@ export default function App() {
           <button onClick={() => act('cancel')} title="End paste mode (Esc)" className="rounded bg-primary px-2.5 py-0.5 font-medium text-primary-foreground">Done</button>
         </div>
       )}
-      {tut !== 'off' && <Tutorial key={tut} step={tut} setStep={setTut} ctx={tutCtx} notice={showNotice} />}
+      {tut !== 'off' && <Tutorial key={tut} setHl={setHl} step={tut} setStep={setTut} ctx={tutCtx} notice={showNotice} />}
       {helpOpen && <Help onClose={() => setHelpOpen(false)} onTutorial={() => { restartTutorial(); setEvents(new Set()); setTut(0); setHelpOpen(false); }} onUse={(k, c) => { setTab(c); pick(k); setHelpOpen(false); }} />}
       <input ref={fileRef} type="file" accept=".gz,.json,application/json,application/gzip" className="hidden" onChange={onFile} />
       <div className="flex min-h-0 flex-1">
