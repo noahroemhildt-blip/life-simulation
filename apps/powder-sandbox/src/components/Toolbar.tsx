@@ -146,7 +146,7 @@ export default function Toolbar(p: Props) {
         {shown.map((e) => (
           <button key={e.key} onClick={() => p.setSelected(e.key)} title={p.locked?.has(e.key) ? `${e.name} – locked (finish missions to unlock)` : `${e.name} – ${e.desc}`}
             style={{ background: `rgb(${e.color.join(',')})`, color: textOn(e.color) }}
-            className={cn('cs-press cs-el flex h-8 w-[4.5rem] shrink-0 items-center justify-center truncate rounded-xl px-1 text-[11px] font-bold shadow-sm hover:scale-105', expert && 'font-mono',
+            className={cn('cs-press cs-el flex h-6 shrink-0 items-center justify-center truncate px-1 text-[10px] font-bold hover:scale-105', expert ? 'w-9 rounded font-mono text-[11px]' : 'w-14 rounded-lg',
               p.locked?.has(e.key) ? 'opacity-25 grayscale' : p.selected === e.key ? 'cs-glow ring-2 ring-foreground scale-105' : 'opacity-85',
               p.hl?.includes(e.key) && !p.locked?.has(e.key) && 'ring-2 ring-yellow-400 animate-pulse')}>
             {p.locked?.has(e.key) ? '🔒' : expert ? e.key : e.name}
