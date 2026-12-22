@@ -487,7 +487,7 @@ export class Sim {
     this.chg[this.chk(i)] = 1;
     this.temp[i] = temp ?? e.temp;
     // Powder Toy: neue Flammen beginnen mit 120–169 Schritten Lebensdauer
-    this.life[i] = t === ID.FIRE ? 120 + ((rnd() * 50) | 0) : e.life ? Math.round(e.life * (0.6 + rnd() * 0.8)) : 0;
+    this.life[i] = t === ID.FIRE ? 60 + ((rnd() * 30) | 0) : e.life ? Math.round(e.life * (0.6 + rnd() * 0.8)) : 0;
     this.ctype[i] = 0;
     this.pvx[i] = 0; this.pvy[i] = 0;
     this.lat[i] = 0; this.wet[i] = 0; this.dmg[i] = 0;

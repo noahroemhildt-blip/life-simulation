@@ -6,15 +6,11 @@ import Help from './components/Help';
 import { Category } from './sim/elements';
 import { LOGIC_KINDS, Rule, defaultRule } from './sim/logic';
 import { parseSnapshotBytes, parseSnapshotFile, SaveError } from './sim/exportState';
-import { deleteKVPrefix, getKV, getSlot, gunzip } from './sim/store';
+import { getKV, getSlot, gunzip } from './sim/store';
 import { loadTune } from './sim/tuning';
 import { ELEMENTS } from './sim/elements';
-import StartScreen from './components/StartScreen';
-import GamePanel from './components/GamePanel';
-import ObjectiveCard from './components/ObjectiveCard';
-import { GameEvent, BUNDLES } from './game/missions';
-import { Mode, Profile, currentMission, currentProfileId, loadProfiles, newProfile, saveProfiles, setCurrentProfileId, unlockedSet } from './game/progress';
-import { CondInfo, complete, condParts, finishedMissions, recordEvent, worldStats } from './game/runner';
+import Tutorial, { loadTutorial, restartTutorial } from './components/Tutorial';
+import { Ctx, GameEvent, worldCounts } from './game/tutorial';
 
 // Physik-Regler (Zahnrad → Physics tuning): gespeicherte Werte vor dem ersten Schritt übernehmen
 loadTune();
@@ -31,7 +27,9 @@ function saveUi(slot: string, v: { selected?: string; tab?: string }) {
 
 export default function App() {
   // Pro Spieler und Modus: zuletzt gewähltes Material und Kategorie, zuletzt benutzte Stoffe, Welt (Autosave)
-  const initSlot = (() => { const l = loadProfiles(), id = currentProfileId(), p = l.find((x) => x.id === id); return p ? `${p.id}.${p.mode}` : ''; })();
+  // (Frühere Spielerprofile gibt es nicht mehr; der zuletzt benutzte Platz bleibt erhalten, damit Welt und Stoffauswahl nicht verloren gehen)
+  const SLOT = (() => { try { const id = localStorage.getItem('cellsibar.profile.current'); return id ? `${id}.sandbox` : 'local.sandbox'; } catch { return 'local.sandbox'; } })();
+  const initSlot = SLOT;
   const [tab, setTabRaw] = useState<Category>(() => (loadUi(initSlot).tab as Category) || 'powder');
   const [selected, setSelected] = useState(() => loadUi(initSlot).selected || 'SAND');
   const [logicCfg, setLogicCfg] = useState<Record<string, Rule>>(() => Object.fromEntries(LOGIC_KINDS.map((k) => [k, defaultRule(k)])));
@@ -62,48 +60,26 @@ export default function App() {
   const gfxRaw = gfx;
   const gfxEff = useMemo<GfxSettings>(() => ({ ...gfxRaw, smooth: gfxRaw.smooth === undefined || gfxRaw.smooth === null ? (Math.max(world.w, world.h) < 240 ? 1 : 0) : Math.min(1, gfxRaw.smooth) }), [gfxRaw, world]);
   const noticeTimer = useRef(0);
-  // ── Kampagne: Spielerprofile (lokal im Browser), Modus, Fortschritt ──
-  const [profiles, setProfiles] = useState<Profile[]>(() => loadProfiles());
-  const [curId, setCurId] = useState<string | null>(() => { const id = currentProfileId(); return id && loadProfiles().some((p) => p.id === id) ? id : null; });
-  const [mode, setMode] = useState<Mode>(() => loadProfiles().find((p) => p.id === currentProfileId())?.mode ?? 'campaign');
-  const [menuOpen, setMenuOpen] = useState(() => !currentProfileId() || !loadProfiles().some((p) => p.id === currentProfileId()));
-  const [gameOpen, setGameOpen] = useState(false);
+  // ── Tutorial (nur Hinweise, kein Zwang) ──
+  const [tut, setTut] = useState<number | 'off'>(() => loadTutorial());
+  const tutRef = useRef(tut); tutRef.current = tut;
+  const [counts, setCounts] = useState<Uint32Array>(() => new Uint32Array(ELEMENTS.length));
+  const [events, setEvents] = useState<ReadonlySet<GameEvent>>(() => new Set());
   const [expert, setExpertRaw] = useState(() => { try { return localStorage.getItem('cellsibar.expert') === '1'; } catch { return false; } });
   const setExpert = (v: boolean) => { setExpertRaw(v); try { localStorage.setItem('cellsibar.expert', v ? '1' : '0'); } catch { /* ignore */ } if (!v && controls.current.tool === 'select') setTool('brush'); };
-  const [parts, setParts] = useState<CondInfo[]>([]);
-  const profilesRef = useRef(profiles); profilesRef.current = profiles;
-  const curRef = useRef(curId); curRef.current = curId;
-  const modeRef = useRef(mode); modeRef.current = mode;
-  const profile = profiles.find((p) => p.id === curId) ?? null;
-  const campaign = mode === 'campaign' && !!profile;
-  /** Spielstand ändern und speichern (nur Kampagne verändert den Fortschritt) */
-  const commitProgress = useCallback((fn: (p: Profile) => void) => {
-    const list = profilesRef.current.map((p) => (p.id === curRef.current ? { ...p, progress: { ...p.progress, done: [...p.progress.done], bought: [...p.progress.bought], ev: [...p.progress.ev] } } : p));
-    const me = list.find((p) => p.id === curRef.current);
-    if (!me) return;
-    fn(me); profilesRef.current = list; setProfiles(list); saveProfiles(list);
-  }, []);
-  const slot = profile ? `${profile.id}.${mode}` : '';
+  const slot = SLOT;
   const slotRef = useRef(slot); slotRef.current = slot;
   const setTab = useCallback((c: Category) => { setTabRaw(c); saveUi(slotRef.current, { tab: c }); }, []);
-  const unlocked = useMemo(() => (campaign && profile ? unlockedSet(profile.progress) : null), [campaign, profile]);
-  const locked = useMemo<ReadonlySet<string> | null>(() => (unlocked ? new Set(ELEMENTS.filter((e) => !e.hidden && !unlocked.has(e.key)).map((e) => e.key)) : null), [unlocked]);
-  const mission = campaign && profile ? currentMission(profile.progress) : null;
-  const hl = mission?.need ?? [];
   const controls = useRef<Controls>({ airMode, selected, tool, size, paused, view, gfx: gfxEff, stepOnce: false, clear: false, exportReq: false, importSim: null, generate: null });
   const fileRef = useRef<HTMLInputElement>(null);
   const worldRef = useRef(world);
   worldRef.current = world;
 
-  useEffect(() => { Object.assign(controls.current, { airMode, selected, tool, size, paused, view, gfx: gfxEff, logicRule: logicCfg[selected], locked }); }, [airMode, selected, tool, size, paused, view, gfxEff, logicCfg, locked]);
+  useEffect(() => { Object.assign(controls.current, { airMode, selected, tool, size, paused, view, gfx: gfxEff, logicRule: logicCfg[selected] }); }, [airMode, selected, tool, size, paused, view, gfxEff, logicCfg]);
 
   const setSize = useCallback((n: number) => setSizeState(Math.max(1, Math.min(30, n))), []);
   const bumpSize = useCallback((d: number) => setSizeState((s) => Math.max(1, Math.min(30, s + d))), []);
-  const setViewG = useCallback((v: ViewMode) => {
-    setView(v);
-    const ev = v === 'heat' ? 'view_heat' : v === 'pressure' ? 'view_pressure' : v === 'flow' ? 'view_wind' : null;
-    if (ev) controls.current.gameEvent?.(ev);
-  }, []);
+  const setViewG = useCallback((v: ViewMode) => setView(v), []);
   const step = () => { setPaused(true); controls.current.paused = true; controls.current.stepOnce = true; };
   const clear = () => { controls.current.clear = true; };
   // Generate a world from the seed field (empty = random seed); the seed that was used is shown in the status line
@@ -140,36 +116,15 @@ export default function App() {
       applyLoaded(sim, skipped, r.name);
     } catch (err) { throw new Error(err instanceof SaveError ? err.message : 'Save could not be read'); }
   };
-  const pick = useCallback((k: string) => {
-    if (locked?.has(k)) { showNoticeRef.current(`${ELEMENTS.find((e) => e.key === k)?.name ?? k} is locked – finish missions or buy research (🏆) to unlock it`); return; }
-    setSelected(k); saveUi(slotRef.current, { selected: k });
-  }, [locked]);
+  const pick = useCallback((k: string) => { setSelected(k); saveUi(slotRef.current, { selected: k }); }, []);
   const showNoticeRef = useRef<(m: string) => void>(() => {});
-  // Die Welt wird ca. zweimal pro Sekunde vermessen: erledigte Aufgaben verbuchen, Anzeige der Teilziele aktualisieren
+  // Die Welt wird ca. zweimal pro Sekunde vermessen, solange das Tutorial läuft
   useEffect(() => {
-    controls.current.gameEvent = (e: GameEvent) => { if (modeRef.current === 'campaign' && curRef.current) { const me = profilesRef.current.find((p) => p.id === curRef.current); if (me && recordEvent({ ...me.progress, ev: [...me.progress.ev] }, e)) commitProgress((p) => { recordEvent(p.progress, e); }); } };
-    controls.current.gameTick = (sim) => {
-      if (modeRef.current !== 'campaign' || !curRef.current) return;
-      const me = profilesRef.current.find((p) => p.id === curRef.current);
-      if (!me) return;
-      const st = worldStats(sim);
-      const done = finishedMissions(me.progress, st);
-      if (done.length) {
-        const before = unlockedSet(me.progress);
-        commitProgress((p) => { for (const m of done) complete(p.progress, m); });
-        const after = unlockedSet(profilesRef.current.find((p) => p.id === curRef.current)!.progress);
-        const fresh = [...after].filter((k) => !before.has(k)).map((k) => ELEMENTS.find((e) => e.key === k)?.name ?? k);
-        showNoticeRef.current(`Mission done: ${done.map((m) => m.title).join(', ')} · +${done.reduce((a, m) => a + m.rp, 0)} RP${fresh.length ? ` · unlocked: ${fresh.slice(0, 6).join(', ')}${fresh.length > 6 ? ` +${fresh.length - 6}` : ''}` : ''}`);
-      }
-      const cur = currentMission(profilesRef.current.find((p) => p.id === curRef.current)!.progress);
-      setParts(cur ? condParts(cur.cond, st, new Set(profilesRef.current.find((p) => p.id === curRef.current)!.progress.ev)) : []);
-    };
+    controls.current.gameEvent = (e: GameEvent) => { setEvents((o) => (o.has(e) ? o : new Set(o).add(e))); };
+    controls.current.gameTick = (sim) => { if (tutRef.current !== 'off') setCounts(worldCounts(sim)); };
     return () => { controls.current.gameEvent = null; controls.current.gameTick = null; };
-  }, [commitProgress]);
-  // Das gewählte Material muss freigeschaltet sein
-  useEffect(() => { if (locked?.has(selected)) setSelected('SAND'); }, [locked, selected]);
-  const buy = (id: string) => commitProgress((p) => { const b = BUNDLES.find((x) => x.id === id); if (b && !p.progress.bought.includes(id) && p.progress.rp - p.progress.spent >= b.cost) { p.progress.bought.push(id); p.progress.spent += b.cost; } });
-  /** Welt dieses Spielers und Modus aus dem Browser holen; ohne Autosave beginnt (beim Wechsel) eine leere Welt */
+  }, []);
+  /** Welt aus dem Browser holen (Autosave) */
   const loadWorld = async (sl: string, emptyIfNone: boolean) => {
     try {
       const r = await getKV(`world.${sl}`);
@@ -179,24 +134,16 @@ export default function App() {
       setWorld({ w: sim.w, h: sim.h });
     } catch { if (emptyIfNone) controls.current.clear = true; }
   };
-  const saveWorld = (force?: boolean) => { const sl = slotRef.current; if (sl && (force === true || !menuOpenRef.current)) controls.current.api?.saveAuto(`world.${sl}`).catch(() => {}); };
-  const menuOpenRef = useRef(menuOpen); menuOpenRef.current = menuOpen;
+  const saveWorld = (force?: boolean) => { const sl = slotRef.current; if (sl) controls.current.api?.saveAuto(`world.${sl}`).catch(() => {}); };
   useEffect(() => {
     const t = window.setInterval(() => saveWorld(), 15000);
     const vis = () => { if (document.visibilityState === 'hidden') saveWorld(); };
     const onHide = () => saveWorld(); window.addEventListener('pagehide', onHide); document.addEventListener('visibilitychange', vis);
-    const first = window.setTimeout(() => { if (slotRef.current && !menuOpenRef.current) loadWorld(slotRef.current, false); }, 400);
+    const first = window.setTimeout(() => { if (slotRef.current) loadWorld(slotRef.current, false); }, 400);
     return () => { window.clearInterval(t); window.clearTimeout(first); window.removeEventListener('pagehide', onHide); document.removeEventListener('visibilitychange', vis); };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
-  const play = (id: string, m: Mode) => {
-    const next = `${id}.${m}`;
-    if (slotRef.current && slotRef.current !== next) saveWorld(true); // Welt des bisherigen Spielers/Modus sichern (der Schnappschuss entsteht sofort)
-    if (slotRef.current !== next || menuOpenRef.current) { const u = loadUi(next); setSelected(u.selected || 'SAND'); setTabRaw((u.tab as Category) || 'powder'); if (slotRef.current !== next) loadWorld(next, true); }
-    setCurId(id); setCurrentProfileId(id); setMode(m); setMenuOpen(false); setGameOpen(false);
-    commitProgressFor(id, (p) => { p.mode = m; });
-  };
-  const commitProgressFor = (id: string, fn: (p: Profile) => void) => { curRef.current = id; commitProgress(fn); };
+  const tutCtx = useMemo<Ctx>(() => ({ counts, tool, size, selected, paused, view, ev: events }), [counts, tool, size, selected, paused, view, events]);
   const act = (a: NonNullable<Controls['selAct']>) => { controls.current.selAct = a; };
   const undo = () => { controls.current.undoReq = true; };
   const redo = () => { controls.current.redoReq = true; };
@@ -224,7 +171,6 @@ export default function App() {
         if (m[k]) { e.preventDefault(); if (!e.repeat || k === 'z' || k === 'y') m[k](); }
         return;
       }
-      if (k === 't' && campaign) { setGameOpen((o) => !o); return; }
       if (k === '?' || k === 'h') { setHelpOpen((o) => !o); return; }
       if (k === '/') { e.preventDefault(); document.getElementById('el-search')?.focus(); return; }
       if (k === 'escape') { act('cancel'); return; }
@@ -255,7 +201,7 @@ export default function App() {
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [bumpSize, seed, campaign]);
+  }, [bumpSize, seed]);
 
   const pr = status.probe;
   return (
@@ -275,23 +221,16 @@ export default function App() {
           <button onClick={() => act('cancel')} title="End paste mode (Esc)" className="rounded bg-primary px-2.5 py-0.5 font-medium text-primary-foreground">Done</button>
         </div>
       )}
-      {menuOpen && (
-        <StartScreen profiles={profiles} onPlay={play}
-          onCreate={(name) => { const np = newProfile(name); const l = [...profilesRef.current, np]; profilesRef.current = l; setProfiles(l); saveProfiles(l); return np.id; }}
-          onDelete={(id) => { deleteKVPrefix(`world.${id}.`).catch(() => {}); for (const m of ['campaign', 'sandbox']) { try { localStorage.removeItem(uiKey(`${id}.${m}`)); localStorage.removeItem(`cellsibar.recent.${id}.${m}`); } catch { /* ignore */ } } const l = profilesRef.current.filter((p) => p.id !== id); profilesRef.current = l; setProfiles(l); saveProfiles(l); if (curRef.current === id) { setCurId(null); setCurrentProfileId(null); } }} />
-      )}
-      {campaign && !menuOpen && !gameOpen && <ObjectiveCard mission={mission} parts={parts} onOpen={() => setGameOpen(true)} />}
-      {campaign && profile && gameOpen && <GamePanel progress={profile.progress} onBuy={buy} onClose={() => setGameOpen(false)} onMenu={() => { setGameOpen(false); setMenuOpen(true); }} />}
-      {!campaign && profile && !menuOpen && <button onClick={() => setMenuOpen(true)} className="fixed right-20 top-1.5 z-10 rounded bg-black/60 px-2 py-0.5 text-[10px] text-white/70 hover:text-white">Sandbox · menu</button>}
-      {helpOpen && <Help onClose={() => setHelpOpen(false)} />}
+      {tut !== 'off' && <Tutorial key={tut} step={tut} setStep={setTut} ctx={tutCtx} notice={showNotice} />}
+      {helpOpen && <Help onClose={() => setHelpOpen(false)} onTutorial={() => { restartTutorial(); setEvents(new Set()); setTut(0); setHelpOpen(false); }} onUse={(k, c) => { setTab(c); pick(k); setHelpOpen(false); }} />}
       <input ref={fileRef} type="file" accept=".gz,.json,application/json,application/gzip" className="hidden" onChange={onFile} />
       <div className="flex min-h-0 flex-1">
         <SimCanvas controls={controls} onStatus={setStatus} onSize={bumpSize} onNotice={showNotice}
           onFxAutoOff={() => { setGfx({ fx: false }); showNotice('Graphics effects turned off to keep the frame rate (V turns them back on)'); }} />
-        <SideBar expert={expert} status={status} act={act} undo={undo} redo={redo} airMode={airMode} setAirMode={setAirMode} controls={controls} loadSlot={loadSlot} exportSave={exportSave} importSave={importSave} notice={showNotice} openGame={campaign ? () => setGameOpen(true) : undefined}
+        <SideBar expert={expert} status={status} act={act} undo={undo} redo={redo} airMode={airMode} setAirMode={setAirMode} controls={controls} loadSlot={loadSlot} exportSave={exportSave} importSave={importSave} notice={showNotice}
           tool={tool} setTool={setTool} clear={clear} seed={seed} setSeed={setSeed} generate={generate} world={world} applyWorld={applyWorld} gfx={gfxEff} setGfx={setGfx} />
       </div>
-      <Toolbar expert={expert} setExpert={setExpert} key={slot} zoomBy={(f) => { controls.current.zoomBy = f; }} recentKey={`cellsibar.recent.${slot || 'x'}`} tool={tool} setTool={setTool} resetZoom={() => { controls.current.zoomReset = true; }} tab={tab} setTab={setTab} selected={selected} setSelected={pick} locked={locked} hl={hl}
+      <Toolbar expert={expert} setExpert={setExpert} key={slot} zoomBy={(f) => { controls.current.zoomBy = f; }} recentKey={`cellsibar.recent.${slot || 'x'}`} tool={tool} setTool={setTool} resetZoom={() => { controls.current.zoomReset = true; }} tab={tab} setTab={setTab} selected={selected} setSelected={pick}
         logicCfg={logicCfg} setLogicCfg={(k, r) => setLogicCfg((c) => ({ ...c, [k]: r }))}
         size={size} setSize={setSize} paused={paused} togglePause={() => setPaused((p) => !p)}
         step={step} exportSave={exportSave} importSave={importSave} help={() => setHelpOpen(true)} view={view} setView={setViewG} />

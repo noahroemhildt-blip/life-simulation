@@ -1,12 +1,12 @@
 // Feuer 1:1 nach dem Powder Toy (FIRE.cpp, WATR.cpp, CO2.cpp, COAL.cpp, WOOD.cpp, Simulation.cpp): Zündung im 5×5-Umfeld mit (F + 10·Druck)/1000,
-// Brennstoff wird selbst zur Flamme, Lebensdauer 120–169 / 180–259, bei Ende < 352 °C Rauch, Wasser/CO₂ löschen, Luft zieht Flamme hoch (Auftrieb −0,1), Kohle brennt langsam.
+// Brennstoff wird selbst zur Flamme, Lebensdauer 60–89 / 180–259, bei Ende < 352 °C Rauch, Wasser/CO₂ löschen, Luft zieht Flamme hoch (Auftrieb −0,1), Kohle brennt langsam.
 // Aufruf: node feuer-luft.cjs <build-dir>   (MESS=1: nur Werte ausgeben)
 let seed = 99; Math.random = () => { seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0; return seed / 4294967296; };
 const dir = process.argv[2]; const { Sim, CELL } = require(dir + '/engine.js'); const { ID } = require(dir + '/elements.js'); const { FLAM } = require(dir + '/fire.js');
 const W = 200, H = 140;
 const box = () => { const s = new Sim(W, H); for (let x = 0; x < W; x++) { s.paint(x, H - 1, 0, 'WALL'); s.paint(x, 0, 0, 'WALL'); } for (let y = 0; y < H; y++) { s.paint(0, y, 0, 'WALL'); s.paint(W - 1, y, 0, 'WALL'); } return s; };
 const count = (s, t) => { let n = 0; for (let i = 0; i < W * H; i++) if (s.type[i] === t) n++; return n; };
-// A) Lebensdauer: eine einzelne Flamme (kein Brennstoff) lebt 120–169 Schritte, danach Rauch (kälter als 352 °C), Rauch 250–269 Schritte
+// A) Lebensdauer: eine einzelne Flamme (kein Brennstoff) lebt 60–89 Schritte, danach Rauch (kälter als 352 °C), Rauch 250–269 Schritte
 const lifeSpan = () => {
   const out = []; let smoke = 0;
   for (let k = 0; k < 8; k++) {
@@ -54,7 +54,7 @@ console.log(`Lebensdauer ${ls.min}…${ls.max}, Rauch danach ${ls.smoke} · Holz
 if (process.env.MESS) process.exit(0);
 const ok = (c, m) => console.log((c ? 'OK  ' : 'FEHLER ') + m);
 ok(FLAM[ID.WOOD] === 20 && FLAM[ID.GAS] === 600 && FLAM[ID.NITR] === 1000, `Flammbarkeit wie im Powder Toy: Holz ${FLAM[ID.WOOD]}, Methan ${FLAM[ID.GAS]}, Nitroglyzerin ${FLAM[ID.NITR]}`);
-ok(ls.min >= 120 && ls.max <= 175 && ls.smoke > 0, `Flamme lebt 120–169 Schritte (gemessen ${ls.min}…${ls.max}) und wird danach Rauch (${ls.smoke} Rauchpixel)`);
+ok(ls.min >= 60 && ls.max <= 95 && ls.smoke > 0, `Flamme lebt 60–89 Schritte (gemessen ${ls.min}…${ls.max}) und wird danach Rauch (${ls.smoke} Rauchpixel)`);
 ok(ig > 0.005 && ig < 0.06, `Zündung ≈ F/1000 je Schritt: ${r(ig)} (Holz F = 20 → 0,02)`);
 ok(wf.burnt >= 120 && wf.peak > 30, `Holzstapel brennt: ${wf.burnt} Holzpixel brannten ab, Spitze ${wf.peak} Flammen`);
 ok(wf.ash === 0, `kein Ascherest wie im Powder Toy (${wf.ash} Asche)`);
