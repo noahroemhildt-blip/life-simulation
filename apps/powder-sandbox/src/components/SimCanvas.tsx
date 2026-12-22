@@ -29,7 +29,7 @@ export type Tool = 'brush' | 'line' | 'circle' | 'zoom' | 'select';
 /** Ansicht: die drei Ansichten der Simulation plus Strömung (nur Grafik, die Simulation zeichnet dafür die Normalansicht) */
 export type ViewMode = View | 'flow';
 /** Grafik-Einstellungen (Effekte laufen auf der Grafikkarte, siehe gfx.ts) */
-export interface GfxSettings { fx: boolean; night: boolean; shake: boolean }
+export interface GfxSettings { fx: boolean; night: boolean; shake: boolean; /** Formglättung 0 aus, 1 leicht, 2 stark */ smooth: number }
 const ZOOM_MAX = 12;
 
 /** Luft: Auto (GPU-Euler, sonst CPU) · GPU-Euler · klassische CPU-Luft · aus (kein Druck, kein Wind) */
