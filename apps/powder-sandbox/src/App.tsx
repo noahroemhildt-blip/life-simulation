@@ -41,7 +41,7 @@ export default function App() {
   const [view, setView] = useState<ViewMode>('normal');
   // Grafik-Einstellungen bleiben im Browser gespeichert
   const [gfx, setGfxState] = useState<GfxSettings>(() => {
-    const d: GfxSettings = { fx: true, night: false, shake: true, smooth: 1 };
+    const d: GfxSettings = { fx: true, night: false, shake: true, smooth: 2 };
     try { return { ...d, ...JSON.parse(localStorage.getItem('cellsibar.gfx') || '{}') }; } catch { return d; }
   });
   const setGfx = useCallback((p: Partial<GfxSettings>) => setGfxState((g) => {

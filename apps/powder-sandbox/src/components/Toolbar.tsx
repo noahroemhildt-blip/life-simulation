@@ -79,9 +79,9 @@ export default function Toolbar(p: Props) {
   const cur = ELEMENTS.find((e) => e.key === p.selected);
   const recents = recent.map((k) => ELEMENTS.find((e) => e.key === k)).filter((e): e is (typeof ELEMENTS)[number] => !!e && !e.hidden);
   return (
-    <div ref={root} className="relative select-none rounded-t-2xl border-t border-white/10 bg-card/90 shadow-[0_-8px_24px_rgba(0,0,0,0.35)] backdrop-blur-md">
+    <div ref={root} className="relative bg-card select-none">
       {tableOpen && expert && (
-        <div className="cs-pop absolute bottom-full left-0 z-30 max-h-[70vh] w-screen max-w-[820px] overflow-y-auto rounded-tr-2xl border border-b-0 bg-card shadow-lg">
+        <div className="absolute bottom-full left-0 z-30 max-h-[70vh] w-screen max-w-[820px] overflow-y-auto border border-b-0 bg-card shadow-lg">
           <PeriodicTable selected={p.selected} setSelected={(k) => { p.setSelected(k); setTableOpen(false); }} />
         </div>
       )}
@@ -94,7 +94,7 @@ export default function Toolbar(p: Props) {
         {expert && <Mini title="Periodic table – all 118 elements (Esc closes)" onClick={() => setTableOpen((o) => !o)} active={tableOpen}><Atom className="h-3.5 w-3.5" /></Mini>}
         {CATEGORIES.filter(catShown).map((c) => (
           <button key={c.id} onClick={() => { setQuery(''); p.setTab(c.id); }}
-            className={cn('cs-press cs-tab whitespace-nowrap rounded px-2.5 py-0.5 text-xs',
+            className={cn('cs-press whitespace-nowrap rounded px-2.5 py-0.5 text-xs',
               !q && p.tab === c.id ? 'bg-primary text-primary-foreground font-medium' : 'text-muted-foreground hover:text-foreground')}>
             {c.label}
           </button>
@@ -122,7 +122,7 @@ export default function Toolbar(p: Props) {
           <Mini title="Keyboard shortcuts and tips (? or H)" onClick={p.help}><span className="font-mono text-[11px] font-bold">?</span></Mini>
           <Mini title="Smaller brush ([)" onClick={() => p.setSize(p.size - 1)}>−</Mini>
           <input type="range" min={1} max={30} value={p.size} onChange={(e) => p.setSize(parseInt(e.target.value, 10))} title={`Brush size ${p.size} (mouse wheel, [ and ])`} className="h-1 w-16 shrink-0 accent-primary" />
-          <span className="flex h-6 w-7 shrink-0 items-center justify-center" title="Brush preview"><span className="rounded-full border border-foreground/70 bg-foreground/20" style={{ width: Math.min(24, 3 + p.size * 0.7), height: Math.min(24, 3 + p.size * 0.7) }} /></span>
+          <span className="w-5 text-center font-mono text-[10px] text-muted-foreground">{p.size}</span>
           <Mini title="Larger brush (])" onClick={() => p.setSize(p.size + 1)}>+</Mini>
           {VIEWS.map((v, i) => (
             <Mini key={v.id} title={`${v.title} (${i + 1})`} onClick={() => p.setView(v.id)} active={p.view === v.id}>
@@ -137,7 +137,7 @@ export default function Toolbar(p: Props) {
           {recents.map((e) => (
             <button key={e.key} onClick={() => p.setSelected(e.key)} title={`${e.name} – ${e.desc}`}
               style={{ background: `rgb(${e.color.join(',')})`, color: textOn(e.color) }}
-              className={cn('w-12 shrink-0 truncate rounded px-1 py-0.5 text-center font-mono text-[10px] font-bold', p.selected === e.key ? 'ring-2 ring-foreground' : 'opacity-80 hover:opacity-100')}>{e.key}</button>
+              className={cn('shrink-0 rounded px-1.5 py-0.5 font-mono text-[10px] font-bold', p.selected === e.key ? 'ring-2 ring-foreground' : 'opacity-80 hover:opacity-100')}>{e.key}</button>
           ))}
         </div>
       )}
@@ -146,10 +146,10 @@ export default function Toolbar(p: Props) {
         {shown.map((e) => (
           <button key={e.key} onClick={() => p.setSelected(e.key)} title={p.locked?.has(e.key) ? `${e.name} – locked (finish missions to unlock)` : `${e.name} – ${e.desc}`}
             style={{ background: `rgb(${e.color.join(',')})`, color: textOn(e.color) }}
-            className={cn('cs-press cs-el flex h-6 shrink-0 items-center justify-center truncate px-1 text-[10px] font-bold hover:scale-105', expert ? 'w-9 rounded font-mono text-[11px]' : 'w-14 rounded-lg',
+            className={cn('cs-press rounded px-2 py-1 font-mono text-[11px] font-bold hover:scale-105',
               p.locked?.has(e.key) ? 'opacity-25 grayscale' : p.selected === e.key ? 'cs-glow ring-2 ring-foreground scale-105' : 'opacity-85',
               p.hl?.includes(e.key) && !p.locked?.has(e.key) && 'ring-2 ring-yellow-400 animate-pulse')}>
-            {p.locked?.has(e.key) ? '🔒' : expert ? e.key : e.name}
+            {p.locked?.has(e.key) ? '🔒' : e.key}
           </button>
         ))}
         {p.tab === 'tools' && (
