@@ -19,6 +19,8 @@ export interface GfxOptions {
   night: boolean;
   /** Bildwackeln bei starken Druckstößen */
   shake: boolean;
+  /** Formglättung: 0 = aus, 1 = leicht, 2 = stark (rundet Pixelecken, nur mit Grafikkarte) */
+  smooth?: number;
   view: 'normal' | 'heat' | 'pressure' | 'flow';
   /** Lupe (CSS-Vergrößerung): bei Vergrößerung wird nächster Nachbar statt weicher Kanten genutzt */
   zoom: number;
@@ -195,13 +197,32 @@ void main(){
 
 /** Bildschirm: scharfe Pixel-Skalierung, Farbabstimmung, Vignette, Bildwackeln */
 const FS_FINAL = COMMON + `
-uniform sampler2D uScene; uniform vec2 uCanvas; uniform vec2 uWorldF; uniform float uScale; uniform float uTime; uniform int uFx; uniform vec2 uShake;
+uniform sampler2D uScene; uniform usampler2D uType; uniform sampler2D uProp; uniform ivec2 uWorld; uniform float uSmooth;
+uniform vec2 uCanvas; uniform vec2 uWorldF; uniform float uScale; uniform float uTime; uniform int uFx; uniform vec2 uShake;
+// Formglättung: Ecken werden zu Kurven, Treppen zu Linien (Idee wie bei den Pixelart-Vergrößerern Scale2x/xBR, aber auf den Stoff-Nummern statt auf den Farben:
+// für jeden Bildpunkt zählt, welcher Stoff in den vier umliegenden Zellmitten am stärksten vertreten ist; der eigene Stoff bekommt einen Bonus uSmooth,
+// damit dünne Linien und gerade Kanten erhalten bleiben). Nur Feststoffe, Pulver, Flüssigkeiten und leere Zellen; Gase und Feuer bleiben weich.
+bool smoothable(uint t){ if (t == 0u) return true; float st = floor(texelFetch(uProp, ivec2(int(t), 0), 0).r * 255.0 + 0.5); return st == 1.0 || st == 2.0 || st == 4.0; }
 void main(){
   vec2 suv = gl_FragCoord.xy / uCanvas; suv.y = 1.0 - suv.y;
   vec2 uv = suv + uShake / uWorldF;
   // scharfe bilineare Skalierung: Pixel bleiben eckig, nur die Kante wird geglättet
   vec2 tx = uv * uWorldF - 0.5; vec2 i = floor(tx); vec2 f = clamp((tx - i - 0.5) * uScale + 0.5, 0.0, 1.0);
   vec3 c = texture(uScene, (i + f + 0.5) / uWorldF).rgb;
+  if (uSmooth > 0.0) {
+    vec2 fr = tx - i; ivec2 i0 = ivec2(i), lo = ivec2(0), hi = uWorld - 1;
+    ivec2 p[4]; p[0] = clamp(i0, lo, hi); p[1] = clamp(i0 + ivec2(1, 0), lo, hi); p[2] = clamp(i0 + ivec2(0, 1), lo, hi); p[3] = clamp(i0 + ivec2(1, 1), lo, hi);
+    uint id[4]; float w[4];
+    for (int k = 0; k < 4; k++) id[k] = texelFetch(uType, p[k], 0).r;
+    w[0] = (1.0 - fr.x) * (1.0 - fr.y); w[1] = fr.x * (1.0 - fr.y); w[2] = (1.0 - fr.x) * fr.y; w[3] = fr.x * fr.y;
+    int own = 0; for (int k = 1; k < 4; k++) if (w[k] > w[own]) own = k;
+    float sc[4];
+    for (int k = 0; k < 4; k++) { sc[k] = 0.0; for (int j = 0; j < 4; j++) if (id[j] == id[k]) sc[k] += w[j]; }
+    int best = own; float ownS = sc[own] + uSmooth, bs = ownS;
+    if (smoothable(id[own])) for (int k = 0; k < 4; k++) if (id[k] != id[own] && smoothable(id[k]) && sc[k] > bs) { best = k; bs = sc[k]; }
+    float t = smoothstep(0.0, 0.18, bs - ownS);
+    c = mix(texture(uScene, (vec2(p[own]) + 0.5) / uWorldF).rgb, texture(uScene, (vec2(p[best]) + 0.5) / uWorldF).rgb, t);
+  }
   if (uFx == 1) {
     // Farbabstimmung: leichte S-Kurve und etwas mehr Sättigung, Vignette
     float l = dot(c, vec3(0.299, 0.587, 0.114)); c = mix(vec3(l), c, 1.07);
@@ -214,6 +235,11 @@ void main(){
 
 interface Tex { t: WebGLTexture; w: number; h: number }
 interface Target extends Tex { fb: WebGLFramebuffer }
+
+/** Auflösung der Zeichenfläche bei Formglättung: je Welt-Pixel k×k Bildpunkte (6, bei großen Welten 4, 3 oder 2) */
+export const smoothK = (w: number, h: number) => (w * h * 36 <= 4e6 ? 6 : w * h * 16 <= 9e6 ? 4 : w * h * 9 <= 9e6 ? 3 : 2);
+/** Bonus für den eigenen Stoff je Stufe (aus, leicht, stark): kleiner = rundere Ecken */
+export const SMOOTH_BIAS = [0, 0.12, 0.02];
 
 export class Gfx {
   private gl: WebGL2RenderingContext;
@@ -257,7 +283,7 @@ export class Gfx {
     mk('down', FS_DOWN, ['uSrc', 'uSize']);
     mk('light', FS_LIGHT, ['uPrev', 'uEmit', 'uType', 'uProp', 'uWorld', 'uSize']);
     mk('scene', FS_SCENE, ['uColor', 'uType', 'uProp', 'uDepth', 'uTemp', 'uBloomA', 'uBloomB', 'uLight', 'uVx', 'uVy', 'uWorld', 'uTime', 'uNight', 'uFx', 'uView']);
-    mk('final', FS_FINAL, ['uScene', 'uCanvas', 'uWorldF', 'uScale', 'uTime', 'uFx', 'uShake']);
+    mk('final', FS_FINAL, ['uScene', 'uType', 'uProp', 'uWorld', 'uSmooth', 'uCanvas', 'uWorldF', 'uScale', 'uTime', 'uFx', 'uShake']);
     // Stofftabelle: R = Zustand, G = Eigenleuchten, B = Texturklasse
     const pd = new Uint8Array(256 * 4);
     E.forEach((e, i) => {
@@ -327,8 +353,8 @@ export class Gfx {
    * Zeichenpuffer in fester Vielfacher der Weltgröße (Effekte an: 2×, aus: 1× wie früher); die Vergrößerung auf den Bildschirm
    * übernimmt der Browser (pixelgenau). So kostet die Grafik auf großen und hochauflösenden Bildschirmen nicht mehr.
    */
-  private fit(canvas: HTMLCanvasElement, w: number, h: number, fx: boolean) {
-    const k = fx ? 2 : 1;
+  private fit(canvas: HTMLCanvasElement, w: number, h: number, fx: boolean, smooth = 0) {
+    const k = smooth ? smoothK(w, h) : fx ? 2 : 1;
     if (canvas.width !== w * k || canvas.height !== h * k) { canvas.width = w * k; canvas.height = h * k; }
   }
 
@@ -342,7 +368,8 @@ export class Gfx {
     // Gasschwaden und Glühen: kleine Puffer nur hochladen, wenn render() sie neu berechnet hat
     const haze = sim.gpuHaze && (opt.view === 'normal' || opt.view === 'flow');
     if (haze && sim.hazeVer !== this.hazeVer) { this.hazeVer = sim.hazeVer; this.upload(this.gas, gl.RGBA, gl.FLOAT, sim.gas); this.upload(this.glow, gl.RGB, gl.FLOAT, sim.glow); }
-    if (fx || haze) this.upload(this.type, gl.RED_INTEGER, gl.UNSIGNED_SHORT, sim.type);
+    const smooth = (opt.view === 'normal' || opt.view === 'flow') ? (opt.smooth ?? 0) : 0;
+    if (fx || haze || smooth) this.upload(this.type, gl.RED_INTEGER, gl.UNSIGNED_SHORT, sim.type);
     this.draw('compose', this.comp, w, h, (u) => {
       this.bind(0, this.color, u.uColor); this.bind(1, this.type, u.uType); this.bind(2, this.prop, u.uProp); this.bind(3, this.gas, u.uGas); this.bind(4, this.glow, u.uGlow);
       gl.uniform2i(u.uWorld, w, h); gl.uniform2f(u.uG, sim.gw, sim.gh); gl.uniform1i(u.uHaze, haze ? 1 : 0);
@@ -384,10 +411,11 @@ export class Gfx {
       sx = (Math.random() * 2 - 1) * this.shakeAmp; sy = (Math.random() * 2 - 1) * this.shakeAmp;
     } else this.shakeAmp = 0;
     const cv = gl.canvas as HTMLCanvasElement;
-    this.fit(cv, w, h, fx);
+    this.fit(cv, w, h, fx, smooth);
     const scale = (cv.width / w) * Math.max(1, opt.zoom);
     this.draw('final', null, cv.width, cv.height, (u) => {
-      this.bind(0, this.scene, u.uScene);
+      this.bind(0, this.scene, u.uScene); this.bind(1, this.type, u.uType); this.bind(2, this.prop, u.uProp);
+      gl.uniform2i(u.uWorld, w, h); gl.uniform1f(u.uSmooth, SMOOTH_BIAS[smooth] ?? 0);
       gl.uniform2f(u.uCanvas, cv.width, cv.height); gl.uniform2f(u.uWorldF, w, h); gl.uniform1f(u.uScale, scale); gl.uniform1f(u.uTime, time);
       gl.uniform1i(u.uFx, fx ? 1 : 0); gl.uniform2f(u.uShake, sx, sy);
     });

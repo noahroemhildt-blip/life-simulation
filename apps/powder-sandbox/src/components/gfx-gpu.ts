@@ -10,7 +10,7 @@ import { ELEMENTS as E } from '../sim/elements';
 import { STATE, S_ENERGY, S_NONE } from '../sim/engine';
 import type { Sim } from '../sim/engine';
 import type { GfxOptions } from './gfx';
-import { EMIT, MAT, MAT_NONE } from './gfx';
+import { EMIT, MAT, MAT_NONE, SMOOTH_BIAS, smoothK } from './gfx';
 import { buildAirPipes } from './airgpu';
 import type { AirPipes } from './airgpu';
 
@@ -198,11 +198,29 @@ fn openAt(p: vec2i) -> f32 {
 const FS_FINAL = HEAD + /* wgsl */ `
 @group(0) @binding(1) var uScene: texture_2d<f32>;
 @group(0) @binding(2) var smp: sampler;
+@group(0) @binding(3) var uType: texture_2d<u32>;
+@group(0) @binding(4) var uProp: texture_2d<f32>;
+fn smoothable(t: u32) -> bool { if (t == 0u) { return true; } let st = floor(textureLoad(uProp, vec2i(i32(t), 0), 0).r * 255.0 + 0.5); return st == 1.0 || st == 2.0 || st == 4.0; }
+// Formglättung (siehe gfx.ts): u.night trägt hier den Bonus des eigenen Stoffs, 0 = aus
 @fragment fn fs(@builtin(position) fpos: vec4f) -> @location(0) vec4f {
   let suv = fpos.xy / u.canvas;
   let uv = suv + u.shake / u.worldF;
   let tx = uv * u.worldF - 0.5; let i = floor(tx); let f = clamp((tx - i - 0.5) * u.scale + 0.5, vec2f(0.0), vec2f(1.0));
   var c = textureSampleLevel(uScene, smp, (i + f + 0.5) / u.worldF, 0.0).rgb;
+  if (u.night > 0.0) {
+    let fr = tx - i; let i0 = vec2i(i); let hi = u.world - 1; let lo = vec2i(0);
+    var p = array<vec2i, 4>(clamp(i0, lo, hi), clamp(i0 + vec2i(1, 0), lo, hi), clamp(i0 + vec2i(0, 1), lo, hi), clamp(i0 + vec2i(1, 1), lo, hi));
+    var id = array<u32, 4>(0u, 0u, 0u, 0u); var w = array<f32, 4>(0.0, 0.0, 0.0, 0.0);
+    for (var k = 0; k < 4; k++) { id[k] = textureLoad(uType, p[k], 0).r; }
+    w[0] = (1.0 - fr.x) * (1.0 - fr.y); w[1] = fr.x * (1.0 - fr.y); w[2] = (1.0 - fr.x) * fr.y; w[3] = fr.x * fr.y;
+    var own = 0; for (var k = 1; k < 4; k++) { if (w[k] > w[own]) { own = k; } }
+    var sc = array<f32, 4>(0.0, 0.0, 0.0, 0.0);
+    for (var k = 0; k < 4; k++) { for (var j = 0; j < 4; j++) { if (id[j] == id[k]) { sc[k] += w[j]; } } }
+    var best = own; let ownS = sc[own] + u.night; var bs = ownS;
+    if (smoothable(id[own])) { for (var k = 0; k < 4; k++) { if (id[k] != id[own] && smoothable(id[k]) && sc[k] > bs) { best = k; bs = sc[k]; } } }
+    let t = smoothstep(0.0, 0.18, bs - ownS);
+    c = mix(textureSampleLevel(uScene, smp, (vec2f(p[own]) + 0.5) / u.worldF, 0.0).rgb, textureSampleLevel(uScene, smp, (vec2f(p[best]) + 0.5) / u.worldF, 0.0).rgb, t);
+  }
   if (u.fx == 1) {
     let l = dot(c, vec3f(0.299, 0.587, 0.114)); c = mix(vec3f(l), c, 1.07);
     c = mix(c, c * c * (3.0 - 2.0 * c), 0.18);
@@ -368,7 +386,8 @@ export class GpuGfx {
       for (let i = 0; i < n; i++) { o[i * 4] = g[i * 3]; o[i * 4 + 1] = g[i * 3 + 1]; o[i * 4 + 2] = g[i * 3 + 2]; }
       this.up(this.glow, o, 16);
     }
-    if (fx || haze) this.up(this.type, sim.type, 2);
+    const smooth = (opt.view === 'normal' || opt.view === 'flow') ? (opt.smooth ?? 0) : 0;
+    if (fx || haze || smooth) this.up(this.type, sim.type, 2);
     const enc = this.d.createCommandEncoder();
     const base = (d: DataView) => { d.setInt32(0, w, true); d.setInt32(4, h, true); d.setFloat32(16, sim.gw, true); d.setFloat32(20, sim.gh, true); d.setFloat32(60, time, true); d.setInt32(68, fx ? 1 : 0, true); d.setInt32(76, haze ? 1 : 0, true); };
     this.pass(enc, 'compose', this.comp.v, [this.color.v, this.type.v, this.propV, this.gas.v, this.glow.v], base);
@@ -401,10 +420,11 @@ export class GpuGfx {
       this.shakeAmp *= 0.86; if (this.shakeAmp < 0.05) this.shakeAmp = 0;
       sx = (Math.random() * 2 - 1) * this.shakeAmp; sy = (Math.random() * 2 - 1) * this.shakeAmp;
     } else this.shakeAmp = 0;
-    const cv = this.cx.canvas as HTMLCanvasElement, k = fx ? 2 : 1;
+    const cv = this.cx.canvas as HTMLCanvasElement, k = smooth ? smoothK(w, h) : fx ? 2 : 1;
     if (cv.width !== w * k || cv.height !== h * k) { cv.width = w * k; cv.height = h * k; }
     const scale = (cv.width / w) * Math.max(1, opt.zoom);
-    this.pass(enc, 'final', (this.shot ? this.shot.t : this.cx.getCurrentTexture()).createView(), [this.scene.v, this.smp], (d) => {
+    this.pass(enc, 'final', (this.shot ? this.shot.t : this.cx.getCurrentTexture()).createView(), [this.scene.v, this.smp, this.type.v, this.propV], (d) => {
+      d.setInt32(0, w, true); d.setInt32(4, h, true); d.setFloat32(64, SMOOTH_BIAS[smooth] ?? 0, true);
       d.setFloat32(32, cv.width, true); d.setFloat32(36, cv.height, true); d.setFloat32(40, w, true); d.setFloat32(44, h, true);
       d.setFloat32(48, sx, true); d.setFloat32(52, sy, true); d.setFloat32(56, scale, true); d.setFloat32(60, time, true); d.setInt32(68, fx ? 1 : 0, true);
     });
