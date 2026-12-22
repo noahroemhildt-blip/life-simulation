@@ -163,11 +163,11 @@ Quelle: `FIRE.cpp`, `WATR.cpp`, `CO2.cpp`, `O2.cpp`, `H2.cpp`, `COAL.cpp`, `SMKE
 - **Wände/Poren:** Wandkarte (`block`) und Pulver-/Flüssigkeitsanteile je Zelle werden jedes Bild hochgeladen; frei gewordene Zellen starten als Umgebungsluft.
 - Browser-Prüfung (Software-GPU): geschlossener Raum Überdruck ≈ 0,7–0,8 atm bei +300 K (ideal 1,0 minus Wärmeverlust), offener Raum gleicht aus, Pulverexplosion stabil (0 ungültige Werte, 51 Teilschritte, 1400 °C).
 
-## Campaign, missions and players
-- **Start screen**: pick or create a local player (stored in the browser, `cellsibar.profiles.v1`), then **Campaign** or **Sandbox** (everything unlocked, never changes progress). No cloud login: a real account would need Zite auth plus a progress table.
-- **Campaign**: 7 chapters, 28 missions (chapter 1 is the tutorial: sand, water, steam, ice, copy/paste). Missions are measured from the running world (`src/game/runner.ts`) about twice a second. Rewards: Research Points (RP) and new materials. Chapters open once enough missions of the previous one are done.
-- **Locked materials** are greyed with a lock, cannot be painted or picked. Research bundles (🏆 → Research) unlock whole groups for RP. Ranks come from total RP.
-- Data lives in `src/game/missions.ts`; `tests/checks/spiel.cjs` proves every mission order is solvable and every palette element reachable. Hotkey T opens the mission book.
+## Sandbox, tutorial and handbook
+- **No start screen, no campaign, no players**: the game opens directly in the sandbox (everything available, the simple mode shows 8 popular materials per category). Save slot: the last used profile's `<id>.sandbox` slot if present (keeps old worlds), else `local.sandbox`.
+- **Tutorial** (`src/game/tutorial.ts`, `components/Tutorial.tsx`): 8 short steps in the top-left card – three reactions (oil + fire, water + lava, gunpowder + fire; measured by pixel counts, parts count one after another and stay done) and five tools (line, brush size, undo, pause, heat view). Progress/skip state in `localStorage` `cellsibar.tutorial`; Skip button; restart in the handbook. Measuring runs about twice a second only while the tutorial is active.
+- **Handbook** (`components/Help.tsx`, key H or ?): table of contents with jump links, chapters (start, drawing, materials, physics, selection, saving, settings, reactions), keyboard shortcuts and a searchable **material lexicon** generated from `ELEMENTS` (key, state, melt/boil, description, Use button).
+- **Zoom** only works while the magnifier tool is active (wheel, pinch). Fire (`FIRE`) lives 60–89 frames.
 
 ## Simple and expert mode, glow
 - **Expert button** (bottom bar, saved in the browser): off = short list of popular materials (8 per category, rest behind "More"), no periodic table, no select/copy/paste block; on = everything as before. All material buttons have one fixed size. Campaign shows a hidden category as soon as one of its materials is unlocked.

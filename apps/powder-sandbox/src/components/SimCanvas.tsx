@@ -2,7 +2,7 @@ import { soundSample, soundStart } from './sound';
 import { Rule } from '../sim/logic';
 import { useEffect, useRef, useState } from 'react';
 import { Sim, View, airCfg } from '../sim/engine';
-import type { GameEvent } from '../game/missions';
+import type { GameEvent } from '../game/tutorial';
 import { buildSnapshot, downloadSnapshot, resetExportMemory, snapshotBytes } from '../sim/exportState';
 import { History } from '../sim/history';
 import { Clip, copyRect, eraseRect, flipH, flipV, packClip, rotate, stamp } from '../sim/clipboard';
@@ -64,7 +64,6 @@ export interface Controls {
   /** Vorlage zum Einfügen (Einfügemodus mit Vorschau) */
   pasteClip?: Clip | null;
   /** Kampagne: gesperrte Stoffe (werden nicht gemalt); null = alles frei (Sandbox) */
-  locked?: ReadonlySet<string> | null;
   /** Kampagne: wird ca. zweimal pro Sekunde mit der laufenden Welt aufgerufen */
   gameTick?: ((sim: Sim) => void) | null;
   /** Kampagne: Ereignisse (Einfügen, Rückgängig, Zoom, …) */
@@ -286,7 +285,6 @@ export default function SimCanvas({ controls, onStatus, onSize, onNotice, onFxAu
     const paintLine = () => {
       const c = controls.current;
       const key = pointer.button === 2 ? 'ERAS' : c.selected;
-      if (c.locked?.has(key)) { pointer.lx = pointer.x; pointer.ly = pointer.y; return; }
       const r = c.size - 1;
       const dx = pointer.x - pointer.lx, dy = pointer.y - pointer.ly;
       const steps = Math.max(1, Math.abs(dx), Math.abs(dy));
@@ -299,14 +297,12 @@ export default function SimCanvas({ controls, onStatus, onSize, onNotice, onFxAu
     /** Linie von (x0,y0) nach (x1,y1) mit der aktuellen Pinselgröße */
     const stampLine = (x0: number, y0: number, x1: number, y1: number, key: string) => {
       const c = controls.current, r = c.size - 1, dx = x1 - x0, dy = y1 - y0, n = Math.max(1, Math.abs(dx), Math.abs(dy));
-      if (c.locked?.has(key)) return;
       sim.resetPipe();
       for (let k = 0; k <= n; k++) sim.paint(Math.round(x0 + (dx * k) / n), Math.round(y0 + (dy * k) / n), r, key, { dx, dy }, c.logicRule);
     };
     /** Kreis um (cx,cy) mit Radius R: Umfang mit Pinselgröße, mit Shift gefüllte Scheibe */
     const stampCircle = (cx: number, cy: number, R: number, key: string, filled: boolean) => {
       const c = controls.current, r = c.size - 1;
-      if (c.locked?.has(key)) return;
       sim.resetPipe();
       if (filled) {
         for (let y = -R; y <= R; y++) for (let x = -R; x <= R; x++) if (x * x + y * y <= R * R + R) sim.paint(cx + x, cy + y, 0, key, { dx: 1, dy: 0 }, c.logicRule);
