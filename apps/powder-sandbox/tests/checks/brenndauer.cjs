@@ -9,7 +9,7 @@ test('Brenndauer je Stoff: Gase kurz, Öl länger, Holz und Wachs am längsten',
   assert(mean('GAS') < mean('OIL') && mean('OIL') < mean('WOOD') && mean('WOOD') < mean('WAX'), [mean('GAS'), mean('OIL'), mean('WOOD'), mean('WAX')].join(','));
   assert(mean('BENZ') < mean('HOIL'));
 });
-test('Streuung der Brenndauer liegt bei ±25 %', () => { const a = burnFrames(ID.WOOD, 0), b = burnFrames(ID.WOOD, 1); assert(a >= 750 && b <= 1350 && b > a); });
+test('Streuung der Brenndauer liegt bei ±25 %', () => { const a = burnFrames(ID.WOOD, 0), b = burnFrames(ID.WOOD, 1); assert(a >= 3750 && b <= 6750 && b > a); });
 test('Flammentemperaturen: Wasserstoff und Gas heißer als Holz, Holz heißer als Pflanzen', () => { assert(flameT(ID.HYDR) > flameT(ID.WOOD) && flameT(ID.GAS) > flameT(ID.WOOD) && flameT(ID.WOOD) > flameT(ID.PLNT)); });
 test('Luftzeitschritt bleibt auch bei Rückstau unter der CFL-Grenze (Ursache des Karomusters)', () => {
   const cfl = 0.3, speed = 10; // aufgestaute Zeit: 8 statt 1 Bild

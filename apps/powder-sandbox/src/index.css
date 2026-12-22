@@ -94,3 +94,7 @@
   .cs-el { min-height: 44px; min-width: 44px; font-size: 13px; }
   .cs-tab { min-height: 40px; padding-left: 0.9rem; padding-right: 0.9rem; }
 }
+
+/* Tutorial: der verlangte Knopf blinkt gelb */
+[data-hl] { outline: 2px solid #facc15; outline-offset: 1px; animation: cs-hl 1s ease-in-out infinite; position: relative; z-index: 1; }
+@keyframes cs-hl { 50% { outline-color: rgba(250, 204, 21, 0.2); box-shadow: 0 0 8px 2px rgba(250, 204, 21, 0.7); } }
