@@ -47,7 +47,9 @@ const BURN_T: Record<string, number> = {
   GAS: 80, PROP: 90, BUTN: 90, HYDR: 120, ETHA: 130, ACET: 90, BENZ: 100, OIL: 260, HOIL: 340, TAR: 420, GLYC: 300, HONY: 200, WAX: 520,
   WOOD: 420, TREE: 380, TBUD: 420, PLNT: 200, DPLT: 160, ALGA: 150, INSL: 220, PLST: 300, ASPH: 380, DUST: 40, PHOS: 160, SULF: 200, GRPH: 600, SILA: 180,
 };
-export const burnFrames = (sid: number, rnd: number) => { const e = E[sid]; return Math.round((BURN_T[e.key] ?? 140 + (1 - Math.min(1, e.flammable ?? 0.3)) * 240) * (0.75 + rnd * 0.5)); };
+/** Alle Brenndauern ×2,5: Stoffe brannten vorher zu schnell ab (Öl, Holz, …) */
+export const BURN_SCALE = 2.5;
+export const burnFrames = (sid: number, rnd: number) => { const e = E[sid]; return Math.round((BURN_T[e.key] ?? 140 + (1 - Math.min(1, e.flammable ?? 0.3)) * 240) * BURN_SCALE * (0.75 + rnd * 0.5)); };
 export const flameT = (sid: number) => { const e = E[sid]; return FLAME_T[e.key] ?? Math.round(700 + (e.flammable ?? 0.3) * 500); };
 
 export const fireMethods = {
