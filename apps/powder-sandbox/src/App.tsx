@@ -39,7 +39,7 @@ export default function App() {
   const [view, setView] = useState<ViewMode>('normal');
   // Grafik-Einstellungen bleiben im Browser gespeichert
   const [gfx, setGfxState] = useState<GfxSettings>(() => {
-    const d: GfxSettings = { fx: true, night: false, shake: true, smooth: 2 };
+    const d: GfxSettings = { fx: true, night: false, shake: true, smooth: undefined as unknown as number };
     try { return { ...d, ...JSON.parse(localStorage.getItem('cellsibar.gfx') || '{}') }; } catch { return d; }
   });
   const setGfx = useCallback((p: Partial<GfxSettings>) => setGfxState((g) => {
@@ -56,6 +56,9 @@ export default function App() {
   const [helpOpen, setHelpOpen] = useState(false);
   /** Aktuelle Weltgröße; folgt auch einem Import (Format und Auflösung passen sich dann automatisch an) */
   const [world, setWorld] = useState({ w: WORLD_W, h: WORLD_H });
+  // Formglättung: gespeicherte Wahl, sonst automatisch (Welt kleiner als 240 → leicht, größer → aus)
+  const gfxRaw = gfx;
+  const gfxEff = useMemo<GfxSettings>(() => ({ ...gfxRaw, smooth: gfxRaw.smooth === undefined || gfxRaw.smooth === null ? (Math.max(world.w, world.h) < 240 ? 1 : 0) : Math.min(1, gfxRaw.smooth) }), [gfxRaw, world]);
   const noticeTimer = useRef(0);
   // ── Tutorial (nur Hinweise, kein Zwang) ──
   const [tut, setTut] = useState<number | 'off'>(() => loadTutorial());
@@ -67,12 +70,12 @@ export default function App() {
   const slot = SLOT;
   const slotRef = useRef(slot); slotRef.current = slot;
   const setTab = useCallback((c: Category) => { setTabRaw(c); saveUi(slotRef.current, { tab: c }); }, []);
-  const controls = useRef<Controls>({ airMode, selected, tool, size, paused, view, gfx, stepOnce: false, clear: false, exportReq: false, importSim: null, generate: null });
+  const controls = useRef<Controls>({ airMode, selected, tool, size, paused, view, gfx: gfxEff, stepOnce: false, clear: false, exportReq: false, importSim: null, generate: null });
   const fileRef = useRef<HTMLInputElement>(null);
   const worldRef = useRef(world);
   worldRef.current = world;
 
-  useEffect(() => { Object.assign(controls.current, { airMode, selected, tool, size, paused, view, gfx, logicRule: logicCfg[selected] }); }, [airMode, selected, tool, size, paused, view, gfx, logicCfg]);
+  useEffect(() => { Object.assign(controls.current, { airMode, selected, tool, size, paused, view, gfx: gfxEff, logicRule: logicCfg[selected] }); }, [airMode, selected, tool, size, paused, view, gfxEff, logicCfg]);
 
   const setSize = useCallback((n: number) => setSizeState(Math.max(1, Math.min(30, n))), []);
   const bumpSize = useCallback((d: number) => setSizeState((s) => Math.max(1, Math.min(30, s + d))), []);
@@ -225,7 +228,7 @@ export default function App() {
         <SimCanvas controls={controls} onStatus={setStatus} onSize={bumpSize} onNotice={showNotice}
           onFxAutoOff={() => { setGfx({ fx: false }); showNotice('Graphics effects turned off to keep the frame rate (V turns them back on)'); }} />
         <SideBar expert={expert} status={status} act={act} undo={undo} redo={redo} airMode={airMode} setAirMode={setAirMode} controls={controls} loadSlot={loadSlot} exportSave={exportSave} importSave={importSave} notice={showNotice}
-          tool={tool} setTool={setTool} clear={clear} seed={seed} setSeed={setSeed} generate={generate} world={world} applyWorld={applyWorld} gfx={gfx} setGfx={setGfx} />
+          tool={tool} setTool={setTool} clear={clear} seed={seed} setSeed={setSeed} generate={generate} world={world} applyWorld={applyWorld} gfx={gfxEff} setGfx={setGfx} />
       </div>
       <Toolbar expert={expert} setExpert={setExpert} key={slot} zoomBy={(f) => { controls.current.zoomBy = f; }} recentKey={`cellsibar.recent.${slot || 'x'}`} tool={tool} setTool={setTool} resetZoom={() => { controls.current.zoomReset = true; }} tab={tab} setTab={setTab} selected={selected} setSelected={pick}
         logicCfg={logicCfg} setLogicCfg={(k, r) => setLogicCfg((c) => ({ ...c, [k]: r }))}

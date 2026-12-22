@@ -342,7 +342,7 @@ export class Sim {
   gas: Float32Array; gasTmp: Float32Array;
   /** Render-Beschleunigung: Glow/Gas-Blur nur jeden 2. Frame; gedehnte Flags je Puffer-Zelle zeigen, wo überhaupt etwas zu sehen ist */
   /** true = Gasschleier und Glühen mischt die Grafikkarte (gfx.ts); render() lässt dann das Abtasten je Pixel weg und zählt hazeVer hoch, wenn die kleinen Puffer neu sind */
-  gpuHaze = false; hazeVer = 0; hazeT: Uint8Array | null = null; glowLive = true; glowDirty = true; gasLive = true;
+  hazeStride = 2; gpuHaze = false; hazeVer = 0; hazeT: Uint8Array | null = null; glowLive = true; glowDirty = true; gasLive = true;
   renderN = 0; ldep: Uint8Array = new Uint8Array(0); glowD: Uint8Array = new Uint8Array(0); gasD: Uint8Array = new Uint8Array(0); glowF: Uint8Array = new Uint8Array(0); gasF: Uint8Array = new Uint8Array(0); out32: Uint32Array | null = null; out32Buf: ArrayBufferLike | null = null;
   frame = 0;
   /** Aktive 16×16-Blöcke (leere Blöcke werden nicht simuliert) */

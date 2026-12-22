@@ -160,7 +160,7 @@ function WorldSettings({ world, gfx, setGfx, onClose, onApply, air, setAir, airN
       </div>
       <div className="mb-0.5 text-[10px] uppercase tracking-wide text-muted-foreground">Smooth shapes</div>
       <div className="mb-1 flex gap-1" title="Rounds pixel corners into curves and staircases into straight lines (graphics card only; larger image, a bit slower)">
-        {['Off', 'Light', 'Strong'].map((label, k) => <button key={label} onClick={() => setGfx({ smooth: k })} className={chip((gfx.smooth ?? 0) === k)}>{label}</button>)}
+        {['Off', 'Light'].map((label, k) => <button key={label} onClick={() => setGfx({ smooth: k })} className={chip((gfx.smooth ?? 0) === k)}>{label}</button>)}
       </div>
       <div className="mb-3 text-[10px] text-muted-foreground">Rounds pixel corners and staircases. Works best zoomed in.</div>
       <SoundSettings />
