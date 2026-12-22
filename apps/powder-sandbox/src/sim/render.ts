@@ -177,7 +177,7 @@ export const renderMethods = {
     const { type, temp, shade, life, w } = this;
     const n = type.length;
     const hz = this.gpuHaze && view === 'normal';
-    if (view === 'normal' && (this.renderN++ & 1) === 0) { this.updateHaze(); if (hz) this.hazeVer++; else this.updateRenderFlags(); }
+    if (view === 'normal' && (this.renderN++ % this.hazeStride) === 0) { this.updateHaze(); if (hz) this.hazeVer++; else this.updateRenderFlags(); }
     else if (hz && this.hazeVer === 0) this.hazeVer = 1;
     const gc = [0, 0, 0], gs = [0, 0, 0, 0], fs = [0, 0, 0, 0];
     const PL = Math.log1p(MAX_P);
