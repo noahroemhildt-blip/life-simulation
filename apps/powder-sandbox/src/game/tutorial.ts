@@ -21,9 +21,9 @@ const flag = (label: string, hl: string[], f: (c: Ctx) => boolean): Part => ({ l
 
 /** Teile eines Schritts gelten der Reihe nach (ein Teil zählt erst, wenn der davor erledigt war) und bleiben dann erledigt */
 export const STEPS: Step[] = [
-  { id: 'oil', title: '1 · Fire burns oil', text: 'Pick Liquid → Oil and draw a puddle, then pick Gas → Fire and touch it. Watch the flames and the smoke.', parts: [have('OIL', 1000), have('FIRE', 10)] },
-  { id: 'lava', title: '2 · Water meets lava', text: 'Draw Lava (Liquid), then pour Water on it. The water flashes to steam and the lava cools into rock.', parts: [have('LAVA', 500), have('WATR', 200)] },
-  { id: 'gunp', title: '3 · Gunpowder explodes', text: 'Draw a heap of Gunpowder (Explosive), then ignite it with Fire. Hint: a Fuse leads the flame to it from a distance.', parts: [have('GUNP', 100), have('FIRE', 20)] },
+  { id: 'oil', title: '1 · Fire burns oil', text: 'Pick Liquid → Oil and draw a puddle, then pick Gas → Fire and touch it. Watch the flames and the smoke.', parts: [have('OIL', 5000), have('FIRE', 10)] },
+  { id: 'lava', title: '2 · Water meets lava', text: 'Draw Lava (Liquid), then pour Water on it. The water flashes to steam and the lava cools into rock.', parts: [have('LAVA', 5000), have('WATR', 2000)] },
+  { id: 'gunp', title: '3 · Gunpowder explodes', text: 'Draw a heap of Gunpowder (Explosive), then ignite it with Fire. Hint: a Fuse leads the flame to it from a distance.', parts: [have('GUNP', 2000), have('FIRE', 20)] },
   { id: 'line', title: '4 · Straight lines', text: 'Pick the Line tool (L) at the right bar: drag from the start to the end. Circle (O) works the same.', parts: [flag('Line tool selected', ['tool:line'], (c) => c.tool === 'line')] },
   { id: 'size', title: '5 · Brush size', text: 'Make the brush bigger: mouse wheel or the keys [ and ]. The number sits in the bottom bar.', parts: [{ label: 'Brush size', goal: 10, cur: (c) => c.size, hl: ['size'] }] },
   { id: 'undo', title: '6 · Undo', text: 'Draw something and take it back with Ctrl+Z (or the arrow button at the right bar). Ctrl+Y brings it back.', parts: [flag('Undo used', ['undo'], (c) => c.ev.has('undo'))] },
