@@ -40,7 +40,7 @@ export default function SideBar(p: Props) {
   const [lib, setLib] = useState(false);
   const st = p.status;
   return (
-    <div data-sidebar className="relative flex w-16 shrink-0 select-none flex-col items-center gap-1 rounded-l-2xl border-l border-white/10 bg-card/90 px-1 py-1.5 shadow-[-8px_0_24px_rgba(0,0,0,0.3)] backdrop-blur-md">
+    <div data-sidebar className="relative flex w-16 shrink-0 select-none flex-col items-center gap-1 bg-card px-1 py-1.5">
       {p.openGame && <Mini title="Missions and research (T)" onClick={p.openGame}><Trophy className="h-3.5 w-3.5" /></Mini>}
       <Mini title="Normal (B): free brush" onClick={() => p.setTool('brush')} active={p.tool === 'brush'}><Brush className="h-3.5 w-3.5" /></Mini>
       <Mini title="Line (L): drag from start to end · right button erases" onClick={() => p.setTool('line')} active={p.tool === 'line'}><Minus className="h-3.5 w-3.5 -rotate-45" /></Mini>

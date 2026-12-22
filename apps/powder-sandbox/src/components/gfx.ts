@@ -197,7 +197,7 @@ void main(){
 
 /** Bildschirm: scharfe Pixel-Skalierung, Farbabstimmung, Vignette, Bildwackeln */
 const FS_FINAL = COMMON + `
-uniform sampler2D uScene; uniform usampler2D uType; uniform sampler2D uProp; uniform ivec2 uWorld; uniform float uSmooth;
+uniform sampler2D uScene; uniform usampler2D uType; uniform sampler2D uProp; uniform ivec2 uWorld; uniform float uSmooth; uniform float uSigmaL, uSigmaS, uBiasL, uBiasS;
 uniform vec2 uCanvas; uniform vec2 uWorldF; uniform float uScale; uniform float uTime; uniform int uFx; uniform vec2 uShake;
 // Formglättung: Ecken werden zu Kurven, Treppen zu Linien (Idee wie bei den Pixelart-Vergrößerern Scale2x/xBR, aber auf den Stoff-Nummern statt auf den Farben:
 // für jeden Bildpunkt zählt, welcher Stoff in den vier umliegenden Zellmitten am stärksten vertreten ist; der eigene Stoff bekommt einen Bonus uSmooth,
@@ -210,18 +210,25 @@ void main(){
   vec2 tx = uv * uWorldF - 0.5; vec2 i = floor(tx); vec2 f = clamp((tx - i - 0.5) * uScale + 0.5, 0.0, 1.0);
   vec3 c = texture(uScene, (i + f + 0.5) / uWorldF).rgb;
   if (uSmooth > 0.0) {
+    // 4×4 Zellen um den Punkt, gaußgewichtet: je Stoff entsteht ein weiches Feld, die Kante liegt dort, wo ein anderer Stoff überwiegt
     vec2 fr = tx - i; ivec2 i0 = ivec2(i), lo = ivec2(0), hi = uWorld - 1;
-    ivec2 p[4]; p[0] = clamp(i0, lo, hi); p[1] = clamp(i0 + ivec2(1, 0), lo, hi); p[2] = clamp(i0 + ivec2(0, 1), lo, hi); p[3] = clamp(i0 + ivec2(1, 1), lo, hi);
-    uint id[4]; float w[4];
-    for (int k = 0; k < 4; k++) id[k] = texelFetch(uType, p[k], 0).r;
-    w[0] = (1.0 - fr.x) * (1.0 - fr.y); w[1] = fr.x * (1.0 - fr.y); w[2] = (1.0 - fr.x) * fr.y; w[3] = fr.x * fr.y;
-    int own = 0; for (int k = 1; k < 4; k++) if (w[k] > w[own]) own = k;
-    float sc[4];
-    for (int k = 0; k < 4; k++) { sc[k] = 0.0; for (int j = 0; j < 4; j++) if (id[j] == id[k]) sc[k] += w[j]; }
-    int best = own; float ownS = sc[own] + uSmooth, bs = ownS;
-    if (smoothable(id[own])) for (int k = 0; k < 4; k++) if (id[k] != id[own] && smoothable(id[k]) && sc[k] > bs) { best = k; bs = sc[k]; }
-    float t = smoothstep(0.0, 0.18, bs - ownS);
-    c = mix(texture(uScene, (vec2(p[own]) + 0.5) / uWorldF).rgb, texture(uScene, (vec2(p[best]) + 0.5) / uWorldF).rgb, t);
+    float sg = uSmooth < 1.5 ? uSigmaL : uSigmaS, bias = uSmooth < 1.5 ? uBiasL : uBiasS;
+    float gx[4], gy[4];
+    for (int k = 0; k < 4; k++) { float dx = float(k - 1) - fr.x, dy = float(k - 1) - fr.y; gx[k] = exp(-dx * dx / (2.0 * sg * sg)); gy[k] = exp(-dy * dy / (2.0 * sg * sg)); }
+    uint id[16]; float wt[16]; float wsum = 0.0;
+    for (int k = 0; k < 16; k++) { int cx = k & 3, cy = k >> 2; id[k] = texelFetch(uType, clamp(i0 + ivec2(cx - 1, cy - 1), lo, hi), 0).r; wt[k] = gx[cx] * gy[cy]; wsum += wt[k]; }
+    // Eigentümer: nächste Zellmitte (eine der vier mittleren)
+    ivec2 oc = ivec2(fr.x < 0.5 ? 1 : 2, fr.y < 0.5 ? 1 : 2); int own = oc.y * 4 + oc.x;
+    uint oid = id[own]; float ownF = 0.0;
+    for (int k = 0; k < 16; k++) if (id[k] == oid) ownF += wt[k];
+    float ownS = ownF / wsum + bias, bs = ownS; int best = own;
+    if (smoothable(oid)) {
+      for (int c = 5; c < 11; c++) { if (c == 7 || c == 8) continue; int k = c; uint cid = id[k]; if (cid == oid || !smoothable(cid)) continue; float f = 0.0; for (int j = 0; j < 16; j++) if (id[j] == cid) f += wt[j]; f /= wsum; if (f > bs) { bs = f; best = k; } }
+    }
+    vec2 dc = vec2(fr.x < 0.5 ? fr.x : fr.x - 1.0, fr.y < 0.5 ? fr.y : fr.y - 1.0);
+    float t = max(abs(dc.x), abs(dc.y)) < 0.3 ? 0.0 : smoothstep(0.0, 0.1, bs - ownS);
+    ivec2 bc = clamp(i0 + ivec2((best & 3) - 1, (best >> 2) - 1), lo, hi), oc2 = clamp(i0 + ivec2((own & 3) - 1, (own >> 2) - 1), lo, hi);
+    c = mix(texture(uScene, (vec2(oc2) + 0.5) / uWorldF).rgb, texture(uScene, (vec2(bc) + 0.5) / uWorldF).rgb, t);
   }
   if (uFx == 1) {
     // Farbabstimmung: leichte S-Kurve und etwas mehr Sättigung, Vignette
@@ -238,8 +245,8 @@ interface Target extends Tex { fb: WebGLFramebuffer }
 
 /** Auflösung der Zeichenfläche bei Formglättung: je Welt-Pixel k×k Bildpunkte (6, bei großen Welten 4, 3 oder 2) */
 export const smoothK = (w: number, h: number) => (w * h * 36 <= 4e6 ? 6 : w * h * 16 <= 9e6 ? 4 : w * h * 9 <= 9e6 ? 3 : 2);
-/** Bonus für den eigenen Stoff je Stufe (aus, leicht, stark): kleiner = rundere Ecken */
-export const SMOOTH_BIAS = [0, 0.12, 0.02];
+/** Weichzeichner-Breite (in Zellen) und Bonus für den eigenen Stoff je Stufe (leicht, stark): breiter = rundere Formen, Bonus erhält dünne Linien */
+export const SMOOTH = { sigmaL: 0.6, sigmaS: 0.8, biasL: 0.0, biasS: 0.0 };
 
 export class Gfx {
   private gl: WebGL2RenderingContext;
@@ -283,7 +290,7 @@ export class Gfx {
     mk('down', FS_DOWN, ['uSrc', 'uSize']);
     mk('light', FS_LIGHT, ['uPrev', 'uEmit', 'uType', 'uProp', 'uWorld', 'uSize']);
     mk('scene', FS_SCENE, ['uColor', 'uType', 'uProp', 'uDepth', 'uTemp', 'uBloomA', 'uBloomB', 'uLight', 'uVx', 'uVy', 'uWorld', 'uTime', 'uNight', 'uFx', 'uView']);
-    mk('final', FS_FINAL, ['uScene', 'uType', 'uProp', 'uWorld', 'uSmooth', 'uCanvas', 'uWorldF', 'uScale', 'uTime', 'uFx', 'uShake']);
+    mk('final', FS_FINAL, ['uScene', 'uType', 'uProp', 'uWorld', 'uSmooth', 'uSigmaL', 'uSigmaS', 'uBiasL', 'uBiasS', 'uCanvas', 'uWorldF', 'uScale', 'uTime', 'uFx', 'uShake']);
     // Stofftabelle: R = Zustand, G = Eigenleuchten, B = Texturklasse
     const pd = new Uint8Array(256 * 4);
     E.forEach((e, i) => {
@@ -415,7 +422,7 @@ export class Gfx {
     const scale = (cv.width / w) * Math.max(1, opt.zoom);
     this.draw('final', null, cv.width, cv.height, (u) => {
       this.bind(0, this.scene, u.uScene); this.bind(1, this.type, u.uType); this.bind(2, this.prop, u.uProp);
-      gl.uniform2i(u.uWorld, w, h); gl.uniform1f(u.uSmooth, SMOOTH_BIAS[smooth] ?? 0);
+      gl.uniform2i(u.uWorld, w, h); gl.uniform1f(u.uSmooth, smooth); gl.uniform1f(u.uSigmaL, SMOOTH.sigmaL); gl.uniform1f(u.uSigmaS, SMOOTH.sigmaS); gl.uniform1f(u.uBiasL, SMOOTH.biasL); gl.uniform1f(u.uBiasS, SMOOTH.biasS);
       gl.uniform2f(u.uCanvas, cv.width, cv.height); gl.uniform2f(u.uWorldF, w, h); gl.uniform1f(u.uScale, scale); gl.uniform1f(u.uTime, time);
       gl.uniform1i(u.uFx, fx ? 1 : 0); gl.uniform2f(u.uShake, sx, sy);
     });
