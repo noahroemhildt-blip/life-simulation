@@ -342,6 +342,8 @@ export class Sim {
   gas: Float32Array; gasTmp: Float32Array;
   /** Render-Beschleunigung: Glow/Gas-Blur nur jeden 2. Frame; gedehnte Flags je Puffer-Zelle zeigen, wo überhaupt etwas zu sehen ist */
   /** true = Gasschleier und Glühen mischt die Grafikkarte (gfx.ts); render() lässt dann das Abtasten je Pixel weg und zählt hazeVer hoch, wenn die kleinen Puffer neu sind */
+  /** Durchlässige Weltränder (Einstellungen): Stoff, der aus der Welt hinausbewegt würde, verschwindet; sonst stößt er am Rand an. Standard: alles undurchlässig */
+  openEdges = { floor: false, walls: false, ceil: false };
   hazeStride = 2; gpuHaze = false; hazeVer = 0; hazeT: Uint8Array | null = null; glowLive = true; glowDirty = true; gasLive = true;
   renderN = 0; ldep: Uint8Array = new Uint8Array(0); glowD: Uint8Array = new Uint8Array(0); gasD: Uint8Array = new Uint8Array(0); glowF: Uint8Array = new Uint8Array(0); gasF: Uint8Array = new Uint8Array(0); out32: Uint32Array | null = null; out32Buf: ArrayBufferLike | null = null;
   frame = 0;
@@ -874,6 +876,8 @@ export class Sim {
 
   /** Darf Teilchen a in Zelle b? Konsistente Dichte-Regel: schwer sinkt, leicht steigt. */
   canMove(a: number, b: number, dir: number) {
+    // Außerhalb der Welt (unter dem Boden / über der Decke): nur bei durchlässigem Rand (dann verschwindet der Stoff), sonst Wand
+    if (b < 0 || b >= this.type.length) return b < 0 ? this.openEdges.ceil : this.openEdges.floor;
     if (this.ew[b] && !this.ewOpen[b]) return false;
     const tb = this.type[b];
     const sa = STATE[this.type[a]];
@@ -963,7 +967,12 @@ export class Sim {
 
   tryMove(i: number, x: number, y: number, dx: number, dy: number) {
     const nx = x + dx, ny = y + dy;
-    if (nx < 0 || ny < 0 || nx >= this.w || ny >= this.h) { this.type[i] = 0; return i; } // offener Rand: Teilchen verlässt die Welt
+    if (nx < 0 || ny < 0 || nx >= this.w || ny >= this.h) {
+      // Rand: geschlossen (Standard) = Wand; offen = Teilchen verlässt die Welt
+      const o = this.openEdges;
+      if (!(ny >= this.h ? o.floor : ny < 0 ? o.ceil : o.walls)) return -1;
+      this.type[i] = 0; return i;
+    }
     const j = ny * this.w + nx;
     if (!this.canMove(i, j, dy)) return -1;
     this.swap(i, j);
@@ -1508,7 +1517,14 @@ export class Sim {
       fx += sx; fy += sy;
       const nx = Math.floor(fx), ny = Math.floor(fy);
       if (nx === cx && ny === cy) continue;
-      if (nx < 0 || ny < 0 || nx >= this.w || ny >= this.h) { this.type[cur] = 0; return true; }
+      if (nx < 0 || ny < 0 || nx >= this.w || ny >= this.h) {
+        // über den Weltrand: durchlässiger Rand = Teilchen verlässt die Welt, sonst bleibt es an der Wand stehen
+        const o = this.openEdges, xo = nx < 0 || nx >= this.w, yo = ny < 0 || ny >= this.h;
+        if ((xo && o.walls) || (yo && (ny < 0 ? o.ceil : o.floor))) { this.type[cur] = 0; return true; }
+        if (xo) this.pvx[cur] = 0;
+        if (yo) this.pvy[cur] = 0;
+        break;
+      }
       const j = ny * this.w + nx;
       if (!this.canMove(cur, j, Math.sign(ny - cy))) {
         const tj = this.type[j], sj = STATE[tj], sc = STATE[this.type[cur]];

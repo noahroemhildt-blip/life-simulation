@@ -50,6 +50,9 @@ export default function App() {
   // Luftart bleibt im Browser gespeichert
   const [airMode, setAirModeState] = useState<AirMode>(() => { try { const m = localStorage.getItem('cellsibar.air'); return m === 'gpu' || m === 'cpu' || m === 'off' ? m : 'auto'; } catch { return 'auto'; } });
   const setAirMode = useCallback((m: AirMode) => { setAirModeState(m); try { localStorage.setItem('cellsibar.air', m); } catch { /* ignore */ } }, []);
+  // Weltränder: standardmäßig undurchlässig; gespeichert im Browser
+  const [edges, setEdgesState] = useState<{ floor: boolean; walls: boolean; ceil: boolean }>(() => { try { return { floor: false, walls: false, ceil: false, ...JSON.parse(localStorage.getItem('cellsibar.edges') || '{}') }; } catch { return { floor: false, walls: false, ceil: false }; } });
+  const setEdges = useCallback((p: Partial<{ floor: boolean; walls: boolean; ceil: boolean }>) => setEdgesState((e) => { const n = { ...e, ...p }; try { localStorage.setItem('cellsibar.edges', JSON.stringify(n)); } catch { /* ignore */ } return n; }), []);
   const [seed, setSeed] = useState('');
   const [status, setStatus] = useState<Status>({ fps: 0, count: 0, probe: null, undo: 0, redo: 0, sel: false, clip: false, pasting: false });
   const [notice, setNotice] = useState('');
@@ -75,7 +78,7 @@ export default function App() {
   const worldRef = useRef(world);
   worldRef.current = world;
 
-  useEffect(() => { Object.assign(controls.current, { airMode, selected, tool, size, paused, view, gfx: gfxEff, logicRule: logicCfg[selected] }); }, [airMode, selected, tool, size, paused, view, gfxEff, logicCfg]);
+  useEffect(() => { Object.assign(controls.current, { edges, airMode, selected, tool, size, paused, view, gfx: gfxEff, logicRule: logicCfg[selected] }); }, [edges, airMode, selected, tool, size, paused, view, gfxEff, logicCfg]);
 
   const setSize = useCallback((n: number) => setSizeState(Math.max(1, Math.min(30, n))), []);
   const bumpSize = useCallback((d: number) => setSizeState((s) => Math.max(1, Math.min(30, s + d))), []);
@@ -228,7 +231,7 @@ export default function App() {
         <SimCanvas controls={controls} onStatus={setStatus} onSize={bumpSize} onNotice={showNotice}
           onFxAutoOff={() => { setGfx({ fx: false }); showNotice('Graphics effects turned off to keep the frame rate (V turns them back on)'); }} />
         <SideBar expert={expert} status={status} act={act} undo={undo} redo={redo} airMode={airMode} setAirMode={setAirMode} controls={controls} loadSlot={loadSlot} exportSave={exportSave} importSave={importSave} notice={showNotice}
-          tool={tool} setTool={setTool} clear={clear} seed={seed} setSeed={setSeed} generate={generate} world={world} applyWorld={applyWorld} gfx={gfxEff} setGfx={setGfx} />
+          tool={tool} setTool={setTool} clear={clear} seed={seed} setSeed={setSeed} generate={generate} world={world} applyWorld={applyWorld} gfx={gfxEff} setGfx={setGfx} edges={edges} setEdges={setEdges} />
       </div>
       <Toolbar expert={expert} setExpert={setExpert} key={slot} zoomBy={(f) => { controls.current.zoomBy = f; }} recentKey={`cellsibar.recent.${slot || 'x'}`} tool={tool} setTool={setTool} resetZoom={() => { controls.current.zoomReset = true; }} tab={tab} setTab={setTab} selected={selected} setSelected={pick}
         logicCfg={logicCfg} setLogicCfg={(k, r) => setLogicCfg((c) => ({ ...c, [k]: r }))}

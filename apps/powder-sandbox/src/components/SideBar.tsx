@@ -8,6 +8,7 @@ import TuningPanel from './TuningPanel';
 import { musicOn, setMusic, setSound, soundOn, soundStart } from './sound';
 import { CUSTOM, FORMATS, MAX_PIXELS, MAX_SIDE, MIN_SIDE, RESOLUTIONS, Size, clampSize, describeSize, sizeFor } from '../sim/worldformat';
 
+type Edges = { floor: boolean; walls: boolean; ceil: boolean };
 interface Props {
   /** Experten-Modus: Auswahl/Kopieren/Einfügen und alle Werkzeuge sichtbar (im normalen Modus ausgeblendet) */
   expert: boolean;
@@ -20,6 +21,8 @@ interface Props {
   applyWorld: (w: number, h: number) => void;
   /** Grafik-Einstellungen (Effekte, Nacht, Bildwackeln) */
   gfx: GfxSettings; setGfx: (g: Partial<GfxSettings>) => void;
+  /** Durchlässige Weltränder */
+  edges: Edges; setEdges: (e: Partial<Edges>) => void;
   /** Bearbeitung: Rückgängig/Wiederholen, Auswahl, Zwischenablage, Bibliothek */
   status: Status;
   act: (a: NonNullable<Controls['selAct']>) => void;
@@ -64,7 +67,7 @@ export default function SideBar(p: Props) {
       <div className="mt-auto" />
       <Mini title="Settings: graphics, world format, resolution and physics tuning" onClick={() => setOpen((o) => !o)} active={open}><Settings className="h-3.5 w-3.5" /></Mini>
       {lib && <Library controls={p.controls} onClose={() => setLib(false)} loadSlot={p.loadSlot} exportSave={p.exportSave} importSave={p.importSave} notice={p.notice} hasSel={!!st.sel} hasClip={!!st.clip} />}
-      {open && <WorldSettings air={p.airMode} setAir={p.setAirMode} airNow={st.air} world={p.world} gfx={p.gfx} setGfx={p.setGfx} onClose={() => setOpen(false)} onApply={(w, h) => { p.applyWorld(w, h); setOpen(false); }} />}
+      {open && <WorldSettings edges={p.edges} setEdges={p.setEdges} air={p.airMode} setAir={p.setAirMode} airNow={st.air} world={p.world} gfx={p.gfx} setGfx={p.setGfx} onClose={() => setOpen(false)} onApply={(w, h) => { p.applyWorld(w, h); setOpen(false); }} />}
     </div>
   );
 }
@@ -94,7 +97,7 @@ function SoundSettings() {
   );
 }
 
-function WorldSettings({ world, gfx, setGfx, onClose, onApply, air, setAir, airNow }: { air: AirMode; setAir: (m: AirMode) => void; airNow?: 'gpu' | 'cpu' | 'off'; world: Size; gfx: GfxSettings; setGfx: (g: Partial<GfxSettings>) => void; onClose: () => void; onApply: (w: number, h: number) => void }) {
+function WorldSettings({ edges, setEdges, world, gfx, setGfx, onClose, onApply, air, setAir, airNow }: { edges: Edges; setEdges: (e: Partial<Edges>) => void; air: AirMode; setAir: (m: AirMode) => void; airNow?: 'gpu' | 'cpu' | 'off'; world: Size; gfx: GfxSettings; setGfx: (g: Partial<GfxSettings>) => void; onClose: () => void; onApply: (w: number, h: number) => void }) {
   const ref = useRef<HTMLDivElement>(null);
   const start = describeSize(world.w, world.h);
   const [fmt, setFmt] = useState(start.fmt);
@@ -167,6 +170,16 @@ function WorldSettings({ world, gfx, setGfx, onClose, onApply, air, setAir, airN
       </>}
       {tab === 'world' && <>
       <div className="mb-1 font-medium">World settings</div>
+      <div className="mb-0.5 text-[10px] uppercase tracking-wide text-muted-foreground">Edges (closed = nothing leaves the world)</div>
+      <div className="mb-2 flex flex-col gap-1">
+        {([['floor', 'Floor'], ['walls', 'Side walls'], ['ceil', 'Ceiling']] as const).map(([k, label]) => (
+          <div key={k} className="flex items-center gap-1">
+            <span className="w-16 text-[11px]">{label}</span>
+            <button onClick={() => setEdges({ [k]: false })} className={chip(!edges[k])}>Closed</button>
+            <button onClick={() => setEdges({ [k]: true })} className={chip(edges[k])} title="Whatever moves across this edge leaves the world">Open</button>
+          </div>
+        ))}
+      </div>
       <div className="mb-0.5 text-[10px] uppercase tracking-wide text-muted-foreground">Format</div>
       <div className="mb-2 flex flex-wrap gap-1">
         {FORMATS.map((f) => <button key={f.id} onClick={() => { setFmt(f.id); setConfirm(false); }} className={chip(fmt === f.id)}>{f.label}</button>)}
