@@ -480,7 +480,12 @@ export class GasField {
           for (let q = 0; q < 4; q++) {
             const dx = ix + (q & 1), dy = iy + (q >> 1), wgt = ((q & 1) ? tx : 1 - tx) * ((q >> 1) ? ty : 1 - ty), part = move * wgt;
             if (part <= 0) continue;
-            if (dx < 0 || dy < 0 || dx >= gw || dy >= gh) continue; // offener Weltrand: Gas verlässt die Welt
+            if (dx < 0 || dy < 0 || dx >= gw || dy >= gh) {
+              // durchlässiger Weltrand: Gas verlässt die Welt; geschlossener Rand: es bleibt in der Zelle
+              const oe = sim.openEdges;
+              if ((dx < 0 || dx >= gw) ? oe.walls : dy < 0 ? oe.ceil : oe.floor) continue;
+              n4[c] += part; tacc[c] += part * T; continue;
+            }
             const d = dy * gw + dx;
             if (occ[d]) { n4[c] += part; tacc[c] += part * T; } else { n4[d] += part; tacc[d] += part * T; }
           }

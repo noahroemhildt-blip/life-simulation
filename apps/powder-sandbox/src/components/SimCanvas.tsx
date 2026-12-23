@@ -65,6 +65,8 @@ export interface Controls {
   pasteClip?: Clip | null;
   /** Kampagne: gesperrte Stoffe (werden nicht gemalt); null = alles frei (Sandbox) */
   /** Kampagne: wird ca. zweimal pro Sekunde mit der laufenden Welt aufgerufen */
+  /** Durchlässige Weltränder (Boden, Seitenwände, Decke) */
+  edges?: { floor: boolean; walls: boolean; ceil: boolean };
   gameTick?: ((sim: Sim) => void) | null;
   /** Kampagne: Ereignisse (Einfügen, Rückgängig, Zoom, …) */
   gameEvent?: ((e: GameEvent) => void) | null;
@@ -581,6 +583,7 @@ export default function SimCanvas({ controls, onStatus, onSize, onNotice, onFxAu
         }
       }
       const simView: View = c.view === 'flow' ? 'normal' : c.view;
+      if (c.edges) sim.openEdges = c.edges;
       sim.hazeStride = c.gfx.smooth ? 2 : 1; // ohne Formglättung bleibt Rechenzeit übrig: Glühen/Schleier jedes Bild statt jedes zweite
       sim.gpuHaze = !!gfx; // Gasschwaden und Glühen mischt dann die Grafikkarte (spart das Abtasten je Pixel auf der CPU)
       sim.render(img.data, simView);
