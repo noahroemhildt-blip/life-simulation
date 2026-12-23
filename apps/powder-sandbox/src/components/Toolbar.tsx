@@ -93,7 +93,7 @@ export default function Toolbar(p: Props) {
         </button>
         {expert && <Mini title="Periodic table – all 118 elements (Esc closes)" onClick={() => setTableOpen((o) => !o)} active={tableOpen}><Atom className="h-3.5 w-3.5" /></Mini>}
         {CATEGORIES.filter(catShown).map((c) => (
-          <button key={c.id} onClick={() => { setQuery(''); p.setTab(c.id); }}
+          <button key={c.id} data-tid={`cat:${c.id}`} onClick={() => { setQuery(''); p.setTab(c.id); }}
             className={cn('cs-press whitespace-nowrap rounded px-2.5 py-0.5 text-xs',
               !q && p.tab === c.id ? 'bg-primary text-primary-foreground font-medium' : 'text-muted-foreground hover:text-foreground')}>
             {c.label}
@@ -113,19 +113,19 @@ export default function Toolbar(p: Props) {
           <Mini title={mus ? 'Music on (click to turn off)' : 'Music off (click to turn on)'} onClick={() => { soundStart(); setMusic(!mus); setMus(!mus); }} active={mus}>
             <Music className={mus ? 'h-3.5 w-3.5' : 'h-3.5 w-3.5 opacity-40'} />
           </Mini>
-          <Mini title="Pause (Space)" onClick={p.togglePause} active={p.paused}>
+          <Mini tid="pause" title="Pause (Space)" onClick={p.togglePause} active={p.paused}>
             {p.paused ? <Play className="h-3.5 w-3.5" /> : <Pause className="h-3.5 w-3.5" />}
           </Mini>
           <Mini title="Single step (F)" onClick={p.step}><SkipForward className="h-3.5 w-3.5" /></Mini>
           <Mini title="Export save (E) – pauses the simulation" onClick={p.exportSave}><Download className="h-3.5 w-3.5" /></Mini>
           <Mini title="Import save (I)" onClick={p.importSave}><Upload className="h-3.5 w-3.5" /></Mini>
           <Mini title="Keyboard shortcuts and tips (? or H)" onClick={p.help}><span className="font-mono text-[11px] font-bold">?</span></Mini>
-          <Mini title="Smaller brush ([)" onClick={() => p.setSize(p.size - 1)}>−</Mini>
-          <input type="range" min={1} max={30} value={p.size} onChange={(e) => p.setSize(parseInt(e.target.value, 10))} title={`Brush size ${p.size} (mouse wheel, [ and ])`} className="h-1 w-16 shrink-0 accent-primary" />
+          <Mini tid="size" title="Smaller brush ([" onClick={() => p.setSize(p.size - 1)}>−</Mini>
+          <input data-tid="size" type="range" min={1} max={30} value={p.size} onChange={(e) => p.setSize(parseInt(e.target.value, 10))} title={`Brush size ${p.size} (mouse wheel, [ and ])`} className="h-1 w-16 shrink-0 accent-primary" />
           <span className="w-5 text-center font-mono text-[10px] text-muted-foreground">{p.size}</span>
-          <Mini title="Larger brush (])" onClick={() => p.setSize(p.size + 1)}>+</Mini>
+          <Mini tid="size" title="Larger brush (])" onClick={() => p.setSize(p.size + 1)}>+</Mini>
           {VIEWS.map((v, i) => (
-            <Mini key={v.id} title={`${v.title} (${i + 1})`} onClick={() => p.setView(v.id)} active={p.view === v.id}>
+            <Mini key={v.id} tid={`view:${v.id}`} title={`${v.title} (${i + 1})`} onClick={() => p.setView(v.id)} active={p.view === v.id}>
               <span className="font-mono text-[10px]">{v.label}</span>
             </Mini>
           ))}
@@ -144,7 +144,7 @@ export default function Toolbar(p: Props) {
       <div className="flex flex-wrap gap-1 px-1.5 py-1">
         {q && items.length === 0 && <div className="px-1 py-0.5 text-[11px] text-muted-foreground">No material matches “{query}”.</div>}
         {shown.map((e) => (
-          <button key={e.key} onClick={() => p.setSelected(e.key)} title={p.locked?.has(e.key) ? `${e.name} – locked (finish missions to unlock)` : `${e.name} – ${e.desc}`}
+          <button key={e.key} data-tid={e.key} onClick={() => p.setSelected(e.key)} title={p.locked?.has(e.key) ? `${e.name} – locked (finish missions to unlock)` : `${e.name} – ${e.desc}`}
             style={{ background: `rgb(${e.color.join(',')})`, color: textOn(e.color) }}
             className={cn('cs-press rounded px-2 py-1 font-mono text-[11px] font-bold hover:scale-105',
               p.locked?.has(e.key) ? 'opacity-25 grayscale' : p.selected === e.key ? 'cs-glow ring-2 ring-foreground scale-105' : 'opacity-85',
