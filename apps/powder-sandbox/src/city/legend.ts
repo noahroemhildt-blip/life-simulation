@@ -5,8 +5,8 @@
  * `key` ist der endgültige Stoff der Stadtpalette, `fallback` ein vorhandener Stoff, solange der City-Stoff noch nicht in elements.ts steht.
  */
 export const SCALE = {
-  /** Geschosshöhe: 1 px Decke + 3 px lichte Höhe (Tür 2 px hoch, 1 px Sturz) */
-  storey: 4, clear: 3, slab: 1, wall: 1,
+  /** Geschosshöhe: 1 px Decke + 4 px lichte Höhe (Tür 2 px hoch) */
+  storey: 5, clear: 4, slab: 1, wall: 1,
   door: { w: 1, h: 2 }, windowH: 1, parapet: 1,
   /** Straßen: Fahrbahn zweispurig 8 px, Hauptstraße 16 px, Gehweg je 2 px, Bordstein 1 px */
   lane2: 8, lane4: 16, sidewalk: 2,
@@ -39,6 +39,9 @@ export const LEGEND: Record<string, Mat> = {
   'c': { key: 'CARP', fallback: 'PLST', name: 'carpet', color: [90, 60, 110], burn: 'mid' },
   'l': { key: 'FLOR', fallback: 'WOOD', name: 'parquet / planks', color: [175, 130, 80], burn: 'high' },
   // Einrichtung
+  'o': { key: 'LITE', fallback: 'GLAS', name: 'ceiling light', color: [250, 240, 170], burn: 'none' },
+  'I': { key: 'CERA', fallback: 'BRCK', name: 'sanitary ceramic', color: [235, 238, 240], burn: 'none' },
+  'v': { key: 'SCRN', fallback: 'GLAS', name: 'screen / TV', color: [70, 110, 150], burn: 'low' },
   'F': { key: 'FURN', fallback: 'WOOD', name: 'furniture', color: [135, 95, 55], burn: 'high' },
   's': { key: 'FABR', fallback: 'WOOD', name: 'upholstery / textile', color: [190, 80, 90], burn: 'mid' },
   'p': { key: 'PAPR', fallback: 'WOOD', name: 'paper / files', color: [235, 235, 220], burn: 'high' },

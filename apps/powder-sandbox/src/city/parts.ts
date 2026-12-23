@@ -18,31 +18,41 @@ const mk = (id: string, group: Group, name: string, rows: string[], extra: Parti
 /** Rechteck aus einem Zeichen */
 const fill = (w: number, h: number, c: string) => Array.from({ length: h }, () => c.repeat(w));
 
-// ───────────────────────── Raumvorlagen (lichte Höhe 3, Breite 4–8) ─────────────────────────
+// ───────────────────────── Raumvorlagen (lichte Höhe 4, Breite 6–14) ─────────────────────────
+// Seitenschnitt: Zeile 3 steht auf dem Fußboden. Lampen (o) hängen an der Decke, Bilder/Tafeln (p) an der Wand.
+const room = (id: string, name: string, use: string, rows: string[], fire: [number, number]) => mk(id, 'room', name, rows, { use, fire });
 export const ROOMS: Part[] = [
-  mk('living7', 'room', 'Living room', ['.......', 'bF...e.', 'bF.sssF'], { use: 'living', fire: [0.25, 0.6] }),
-  mk('living6', 'room', 'Living room small', ['......', 'bF..e.', 'bF.ssF'], { use: 'living', fire: [0.25, 0.6] }),
-  mk('bedroom6', 'room', 'Bedroom', ['......', 'F.....', 'F.mmmF'], { use: 'living', fire: [0.2, 0.5] }),
-  mk('bedroom5', 'room', 'Bedroom small', ['.....', 'F....', 'FmmmF'], { use: 'living', fire: [0.2, 0.5] }),
-  mk('kitchen5', 'room', 'Kitchen', ['.....', 'kk.Fk', 'kkFFk'], { use: 'living', fire: [0.3, 0.6] }),
-  mk('bath4', 'room', 'Bathroom', ['....', '....', 'k..k'], { use: 'wet', fire: [0, 0.2] }),
-  mk('hall4', 'room', 'Corridor', ['....', 'ss..', 'F...'], { use: 'hall', fire: [0, 0.4] }),
-  mk('office8', 'room', 'Open-plan office', ['........', 'Fp..Fp..', 'FeF.FeF.'], { use: 'office', fire: [0.2, 0.4] }),
-  mk('office6', 'room', 'Office (open, small)', ['......', 'Fp..Fp', 'FeF.Fe'], { use: 'office', fire: [0.2, 0.45] }),
-  mk('office5', 'room', 'Single office', ['.....', 'bF...', 'pFe.F'], { use: 'office', fire: [0.25, 0.5] }),
-  mk('meeting6', 'room', 'Meeting room', ['......', '......', 's.FF.s'], { use: 'office', fire: [0.1, 0.35] }),
-  mk('archive5', 'room', 'Archive', ['ppppp', 'ppppp', 'bbbbb'], { use: 'office', fire: [0.9, 1] }),
-  mk('server6', 'room', 'Server room', ['eeH.ee', 'eeH.ee', 'eeH.ee'], { use: 'tech', fire: [0.5, 0.7] }),
-  mk('tech6', 'room', 'Plant room', ['QqQqQq', 'Hge.eO', 'HgeOeO'], { use: 'tech', fire: [0.1, 0.5] }),
-  mk('store8', 'room', 'Warehouse bay', ['xxxx.xx.', 'xYxx.xp.', 'xxxx.xx.'], { use: 'store', fire: [0.6, 0.85] }),
-  mk('store6', 'room', 'Warehouse bay narrow', ['xxx.xx', 'xYx.xp', 'xxx.xx'], { use: 'store', fire: [0.6, 0.85] }),
-  mk('gasstore6', 'room', 'Gas cylinder store', ['gg.gg.', 'gg.gg.'], { use: 'store', fire: [0, 0.1] }),
-  mk('shop8', 'room', 'Shop floor', ['........', 'FsFs.FYF', 'FsFs.FYF'], { use: 'shop', fire: [0.5, 0.8] }),
-  mk('shop6', 'room', 'Shop floor small', ['......', 'FsF.FY', 'FsF.FY'], { use: 'shop', fire: [0.4, 0.8] }),
-  mk('checkout5', 'room', 'Checkout', ['.....', '..e..', 'FeF.F'], { use: 'shop', fire: [0.2, 0.5] }),
-  mk('cloth8', 'room', 'Clothing department', ['s.s.s.s.', 'sFsFsFsF', 'sFsFsFsF'], { use: 'shop', fire: [0.6, 0.9] }),
-  mk('lobby8', 'room', 'Lobby', ['........', '........', 'F..ss..F'], { use: 'hall', fire: [0, 0.2] }),
-  mk('empty5', 'room', 'Empty room', ['.....', '.....', '.....'], { use: 'hall', fire: [0, 0] }),
+  // Wohnen
+  room('living12', 'Living room (sofa, TV, bookcase, plant)', 'living', ['....o...o...', 'bb.pp...vv.n', 'bbs.....FF.n', 'bbssssF.FFFn'], [0.25, 0.6]),
+  room('living9', 'Living room small', 'living', ['...o.....', 'bb.pp.vv.', 'bbs...FF.', 'bbsssFFFF'], [0.25, 0.6]),
+  room('bedroom10', 'Bedroom (wardrobe, double bed, night stand)', 'living', ['...o...o..', 'FF.....pp.', 'FF.F.....o', 'FF.FmmmmmF'], [0.2, 0.5]),
+  room('bedroom7', 'Child room (shelf, bed, desk)', 'living', ['..o....', 'bb..pp.', 'bb.F..o', 'bbFFmmF'], [0.2, 0.5]),
+  room('kitchen9', 'Kitchen (fridge, cabinets, hood, table)', 'living', ['..o...o..', 'kFFkF....', 'kk.....FF', 'kkFkF.sFF'], [0.3, 0.6]),
+  room('bath7', 'Bathroom (tub, toilet, mirror)', 'living', ['..o....', '.GG....', '.....I.', 'IIII.II'], [0, 0.1]),
+  // Flur, Eingang
+  room('corridor8', 'Corridor (coat rack, plant, bench)', 'hall', ['..o...o.', '.pp.pp..', 'n......n', 'n.FFF..n'], [0, 0.4]),
+  room('lobby14', 'Lobby (reception desk, sofas, plants)', 'hall', ['...o....o...o.', '.n..pppp..vv.n', '.n.FFFe..s...n', 'nnFFFFF.ssss.n'], [0, 0.35]),
+  // Büro
+  room('office_open14', 'Open-plan office (desks, monitors, chairs)', 'office', ['..o....o....o.', '.v...v...v...p', 'FFFs.FFFs.FFF.', 'F.Fs.F.Fs.F.F.'], [0.2, 0.4]),
+  room('office_open10', 'Open-plan office small', 'office', ['..o....o..', '.v...v..pp', 'FFFs.FFF..', 'F.Fs.F.F..'], [0.2, 0.4]),
+  room('office_boss10', 'Manager office (bookcase, desk, plant)', 'office', ['...o....o.', 'bb.pp..v.n', 'bb..sFFF.n', 'bb..sF.F.n'], [0.25, 0.5]),
+  room('meeting12', 'Meeting room (long table, chairs, screen, board)', 'office', ['...o....o...', '.pppp...vv..', 'sFFFFFFFFFFs', 's.F......F.s'], [0.1, 0.35]),
+  room('reception10', 'Reception (desk, seating)', 'office', ['...o....o.', '.pppp..n..', '..FFe..s.n', '..FFF.sss.'], [0.1, 0.4]),
+  room('breakroom9', 'Break room (coffee machine, table)', 'office', ['..o...o..', 'kkk.pp...', 'kkk...sFF', 'kkk...sF.'], [0.15, 0.4]),
+  room('copy6', 'Copy room (printers, paper)', 'office', ['..o...', '.pp...', 'kkk.p.', 'kkkFp.'], [0.2, 0.5]),
+  room('archive9', 'Archive (shelving, files, books)', 'office', ['FpbpFbpbF', 'FpppFbbpF', 'FbpbFpbpF', 'FpbpFbppF'], [0.8, 1]),
+  room('wc8', 'Toilets (stalls, washbasins, mirror)', 'office', ['..o...o.', '.GG..GG.', 'I..I..I.', 'II.II.II'], [0, 0.05]),
+  // Technik
+  room('server9', 'Server room (racks, ducts)', 'tech', ['HHHHHHHHH', 'ee.ee.ee.', 'ev.ev.ev.', 'ee.ee.ee.'], [0.5, 0.7]),
+  room('plant10', 'Plant room (pipes, boiler, tank)', 'tech', ['qqqqqqqqqq', 'HHH.gg.OO.', 'HHH.gg.OOe', 'HHHegg.OOe'], [0.1, 0.5]),
+  // Lager und Laden
+  room('store10', 'Warehouse bay (pallets, crates)', 'store', ['xxxx.xxxx.', 'xYxx.xpxx.', 'xxxx.xxYx.', 'xxxx.xxxx.'], [0.6, 0.85]),
+  room('store7', 'Warehouse bay narrow', 'store', ['xxx.xxx', 'xYx.xpx', 'xxx.xxx', 'xxx.xxx'], [0.6, 0.85]),
+  room('gasstore6', 'Gas cylinder store', 'store', ['gg.gg.', 'gg.gg.'], [0, 0.1]),
+  room('shop12', 'Shop floor (shelves with goods)', 'shop', ['..o...o...o.', 'FYF..sYs.FsF', 'FsF..sFs.FYF', 'FFF..FFF.FFF'], [0.5, 0.8]),
+  room('shop9', 'Shop floor small', 'shop', ['..o...o..', 'FYFs.FsF.', 'FsF..FYF.', 'FFF..FFF.'], [0.4, 0.8]),
+  room('checkout8', 'Checkout (counter, till, screen)', 'shop', ['..o...o.', '...vv...', 'FFFe..s.', 'F.F...s.'], [0.2, 0.5]),
+  room('cloth10', 'Clothing department (racks)', 'shop', ['..o...o..o', '.s..s..s..', 'ss.ss.ss.F', 'sF.sF.sF.F'], [0.6, 0.9]),
 ];
 
 // ───────────────────────── Fahrzeuge ─────────────────────────
@@ -53,16 +63,18 @@ export const VEHICLES: Part[] = [
 ];
 
 // ───────────────────────── Treppen, Schächte ─────────────────────────
-// Treppen: 45°-Läufe, 1 px dick, ein Geschoss hoch (4 px: Deckenzeile plus 3 lichte Zeilen)
-export const STAIRS: Part[] = [
-  mk('stair_r_conc', 'stair', 'Concrete stair (rising right)', ['...#.', '..#..', '.#...', '#....']),
-  mk('stair_l_conc', 'stair', 'Concrete stair (rising left)', ['.#...', '..#..', '...#.', '....#']),
-  mk('stair_r_wood', 'stair', 'Timber stair (rising right)', ['...T.', '..T..', '.T...', 'T....']),
-  mk('stair_l_wood', 'stair', 'Timber stair (rising left)', ['.T...', '..T..', '...T.', '....T']),
-];
+// Treppenhaus je Geschoss: 8 breit (Wände 1 px), Deckenzeile oben (Zeile 0) + 4 lichte Zeilen. Ein Lauf 45° (1 px Stufe), Podest am Kopf,
+// Öffnung in der Decke über dem Lauf; das nächste Geschoss läuft gespiegelt weiter (Wendeltreppe im Schnitt).
+export const stairCell = (rise: 'r' | 'l', mat = '#'): Part => {
+  const rows = ['#....###', '#...M..#', '#..M...#', '#.M....#', '#M.....#'].map((r) => r.replace(/M/g, mat));
+  const p = rise === 'r' ? rows : rows.map((r) => r.split('').reverse().join(''));
+  return mk(`stairwell_${rise}${mat === 'T' ? '_wood' : ''}`, 'stair', `Stairwell cell, flight rising ${rise === 'r' ? 'right' : 'left'} (1 storey)`, p);
+};
+export const STAIRS: Part[] = [stairCell('r'), stairCell('l'), stairCell('r', 'T'), stairCell('l', 'T')];
+/** Aufzugsschacht je Geschoss: Wände 1 px, Seil in der Mitte, Stahltür 2 px; unten Kabine */
 export const SHAFTS: Part[] = [
-  mk('elevator', 'shaft', 'Elevator shaft (per storey)', ['#..#', '#..#', '#..d', '#..d']),
-  mk('elevator_top', 'shaft', 'Elevator machine room', ['####', '#ee#', '#ee#', '####']),
+  mk('elevator', 'shaft', 'Elevator shaft (per storey, cable, steel door)', ['#...#', '#.Z.#', '#.Z.#', '#.Z.d', '#.Z.d']),
+  mk('elevator_car', 'shaft', 'Elevator shaft with cabin', ['#...#', '#.Z.#', '#.Z.#', '#AAAd', '#A.Ad']),
   mk('duct', 'shaft', 'Service shaft (cables, pipes)', ['#qQ#', '#qQ#', '#qQ#', '#qQ#']),
 ];
 

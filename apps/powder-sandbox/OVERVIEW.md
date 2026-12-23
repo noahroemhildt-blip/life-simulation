@@ -182,7 +182,7 @@ Quelle: `FIRE.cpp`, `WATR.cpp`, `CO2.cpp`, `O2.cpp`, `H2.cpp`, `COAL.cpp`, `SMKE
 - The canvas is rendered 6× the world (4×/3×/2× for large worlds, `smoothK`) so the curves have room; this costs some GPU time. The simulation is unchanged, the cursor and selection stay pixel exact. WebGL2 version tested for shape in a headless browser; the WebGPU version is the same maths in WGSL but could not be run here.
 
 ## City Destroy – Bauteil-Modelle (`src/city/`, noch nicht im Spiel eingebunden)
-- **Maßstab 1 px = 1 m:** Geschoss 4 px (1 Decke + 3 Licht), Tür 1×2, Wände 1 px, Fahrspur 4 px, Gehweg 2 px.
-- `legend.ts`: Zeichen → Stadtstoff (`key`), vorläufiges vorhandenes Element (`fallback`), Farbe, Brennbarkeit. `parts.ts`: 65 Textraster-Bauteile (Räume, Fahrzeuge, Treppen, Schächte, Dächer, Balkone, Läden, Straßen, Brücken, Park, Tankstelle, Kirche, Schornstein, Wasserturm, U-Bahn, Halle, Rampen).
+- **Maßstab 1 px = 1 m:** Geschoss 5 px (1 Decke + 4 Licht), Tür 1×2, Wände 1 px, Fahrspur 4 px, Gehweg 2 px.
+- `legend.ts`: Zeichen → Stadtstoff (`key`), vorläufiges vorhandenes Element (`fallback`), Farbe, Brennbarkeit. `parts.ts`: 68 Textraster-Bauteile (25 detaillierte Raumvorlagen: Wohnen, Büros, Technik, Lager, Laden; Treppenhaus-Zellen mit Lauf, Podest und Deckenöffnung; Aufzugsschacht mit Seil und Kabine) (Räume, Fahrzeuge, Treppen, Schächte, Dächer, Balkone, Läden, Straßen, Brücken, Park, Tankstelle, Kirche, Schornstein, Wasserturm, U-Bahn, Halle, Rampen).
 - `types.ts`: 8 Rezepte (Altbau, Plattenbau, Büro, Glasturm, Lager, Parkhaus, Kaufhaus, Misch). `assemble.ts`: `assemble(recipe, seed)` baut daraus deterministisch ein Gebäude (Skelett, Kern, Räume, Dach).
 - Test: `tests/checks/stadt-modelle.cjs` (Raster, Legende, Determinismus, Fundament, keine schwebenden Teile, Brennstoffanteil).

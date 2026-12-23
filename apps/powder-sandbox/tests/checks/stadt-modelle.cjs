@@ -23,12 +23,12 @@ for (const r of RECIPES) {
     chk(tag, b.rows);
     if (b.rows.length !== b.h || b.rows[0].length !== b.w) bad(tag + ': Maße');
     if (hash(b) !== hash(assemble(r, seed))) bad(tag + ': nicht deterministisch');
-    if (b.w > 80 || b.h > 260) bad(`${tag}: zu groß ${b.w}×${b.h}`);
-    const solid = b.rows.reduce((a, row) => a + [...row].filter((c) => c !== '.' && c !== ' ').length, 0);
+    if (b.w > 130 || b.h > 300) bad(`${tag}: zu groß ${b.w}×${b.h}`);
+    const solid = b.rows.reduce((a, row) => a + [...row].filter((c) => c !== "." && c !== " ").length, 0);
     const burn = b.rows.reduce((a, row) => a + [...row].filter((c) => BURN.has(c)).length, 0);
     if (!(solid > b.w * 3)) bad(tag + ': fast leer');
     // Fundament: unterste Zeile ist am Boden durchgehend fest (mind. 60 %)
-    const last = b.rows[b.rows.length - 1]; const sol = [...last].filter((c) => c !== '.' && c !== ' ').length;
+    const last = b.rows[b.rows.length - 1]; const sol = [...last].filter((c) => c !== "." && c !== " ").length;
     if (sol < b.w * 0.6) bad(`${tag}: Fundament lückenhaft (${sol}/${b.w})`);
     // keine schwebenden Teile: alles muss mit dem Boden zusammenhängen (8er-Nachbarschaft, ohne Fenster/Luft)
     const W = b.w, H = b.h, seen = new Uint8Array(W * H), st = [];
