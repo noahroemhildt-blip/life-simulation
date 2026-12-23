@@ -4,12 +4,15 @@ import { cn } from '@project/components/lib/utils';
 import { AirMode, Controls, GfxSettings, Status, Tool } from './SimCanvas';
 import Library from './Library';
 import Mini from './Mini';
+import Worlds, { WorldsApi } from './Worlds';
 import TuningPanel from './TuningPanel';
 import { musicOn, setMusic, setSound, soundOn, soundStart } from './sound';
 import { CUSTOM, FORMATS, MAX_PIXELS, MAX_SIDE, MIN_SIDE, RESOLUTIONS, Size, clampSize, describeSize, sizeFor } from '../sim/worldformat';
 
 type Edges = { floor: boolean; walls: boolean; ceil: boolean };
 interface Props {
+  /** Welten verwalten (Einstellungen → Worlds) */
+  worlds: WorldsApi;
   /** Experten-Modus: Auswahl/Kopieren/Einfügen und alle Werkzeuge sichtbar (im normalen Modus ausgeblendet) */
   expert: boolean;
   tool: Tool; setTool: (t: Tool) => void;
@@ -67,7 +70,7 @@ export default function SideBar(p: Props) {
       <div className="mt-auto" />
       <Mini title="Settings: graphics, world format, resolution and physics tuning" onClick={() => setOpen((o) => !o)} active={open}><Settings className="h-3.5 w-3.5" /></Mini>
       {lib && <Library controls={p.controls} onClose={() => setLib(false)} loadSlot={p.loadSlot} exportSave={p.exportSave} importSave={p.importSave} notice={p.notice} hasSel={!!st.sel} hasClip={!!st.clip} />}
-      {open && <WorldSettings edges={p.edges} setEdges={p.setEdges} air={p.airMode} setAir={p.setAirMode} airNow={st.air} world={p.world} gfx={p.gfx} setGfx={p.setGfx} onClose={() => setOpen(false)} onApply={(w, h) => { p.applyWorld(w, h); setOpen(false); }} />}
+      {open && <WorldSettings worlds={p.worlds} edges={p.edges} setEdges={p.setEdges} air={p.airMode} setAir={p.setAirMode} airNow={st.air} world={p.world} gfx={p.gfx} setGfx={p.setGfx} onClose={() => setOpen(false)} onApply={(w, h) => { p.applyWorld(w, h); setOpen(false); }} />}
     </div>
   );
 }
@@ -97,7 +100,7 @@ function SoundSettings() {
   );
 }
 
-function WorldSettings({ edges, setEdges, world, gfx, setGfx, onClose, onApply, air, setAir, airNow }: { edges: Edges; setEdges: (e: Partial<Edges>) => void; air: AirMode; setAir: (m: AirMode) => void; airNow?: 'gpu' | 'cpu' | 'off'; world: Size; gfx: GfxSettings; setGfx: (g: Partial<GfxSettings>) => void; onClose: () => void; onApply: (w: number, h: number) => void }) {
+function WorldSettings({ worlds, edges, setEdges, world, gfx, setGfx, onClose, onApply, air, setAir, airNow }: { worlds: WorldsApi; edges: Edges; setEdges: (e: Partial<Edges>) => void; air: AirMode; setAir: (m: AirMode) => void; airNow?: 'gpu' | 'cpu' | 'off'; world: Size; gfx: GfxSettings; setGfx: (g: Partial<GfxSettings>) => void; onClose: () => void; onApply: (w: number, h: number) => void }) {
   const ref = useRef<HTMLDivElement>(null);
   const start = describeSize(world.w, world.h);
   const [fmt, setFmt] = useState(start.fmt);
@@ -105,7 +108,7 @@ function WorldSettings({ edges, setEdges, world, gfx, setGfx, onClose, onApply, 
   const [cw, setCw] = useState(String(world.w));
   const [ch, setCh] = useState(String(world.h));
   const [confirm, setConfirm] = useState(false);
-  const [tab, setTab] = useState<'graphics' | 'world' | 'air' | 'physics'>('graphics');
+  const [tab, setTab] = useState<'graphics' | 'worlds' | 'world' | 'air' | 'physics'>('graphics');
 
   // Nach einem Import (neue Weltgröße) zeigt das Fenster sofort das erkannte Format und die Auflösung
   useEffect(() => {
@@ -137,10 +140,11 @@ function WorldSettings({ edges, setEdges, world, gfx, setGfx, onClose, onApply, 
   return (
     <div ref={ref} className={cn('absolute bottom-1 right-full z-20 mr-1 max-h-[calc(100%-0.5rem)] overflow-y-auto rounded border border-border bg-popover p-2.5 text-xs text-popover-foreground shadow-lg', tab === 'physics' || tab === 'air' ? 'w-72' : 'w-64')}>
       <div className="mb-2 flex gap-1">
-        {([['graphics', 'Graphics', 'Effects, night, screen shake'], ['world', 'World', 'Format and resolution'], ['air', 'Air', 'Air engine, pressure and wind'], ['physics', 'Physics', 'Physics sliders for testing']] as const).map(([id, label, hint]) => (
+        {([['graphics', 'Graphics', 'Effects, night, screen shake'], ['worlds', 'Worlds', 'Manage and delete saved worlds'], ['world', 'World', 'Format and resolution'], ['air', 'Air', 'Air engine, pressure and wind'], ['physics', 'Physics', 'Physics sliders for testing']] as const).map(([id, label, hint]) => (
           <button key={id} onClick={() => setTab(id)} title={hint} className={cn(chip(tab === id), 'flex-1')}>{label}</button>
         ))}
       </div>
+      {tab === 'worlds' && <Worlds api={worlds} />}
       {tab === 'physics' && <TuningPanel />}
       {tab === 'air' && <AirSettings air={air} setAir={setAir} airNow={airNow} />}
       {tab === 'graphics' && <>

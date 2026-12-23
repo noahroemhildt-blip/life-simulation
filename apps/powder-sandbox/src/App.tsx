@@ -3,10 +3,11 @@ import SimCanvas, { AirMode, Controls, GfxSettings, Status, Tool, ViewMode, WORL
 import SideBar from './components/SideBar';
 import Toolbar from './components/Toolbar';
 import Help from './components/Help';
+import type { WorldsApi } from './components/Worlds';
 import { Category } from './sim/elements';
 import { LOGIC_KINDS, Rule, defaultRule } from './sim/logic';
 import { parseSnapshotBytes, parseSnapshotFile, SaveError } from './sim/exportState';
-import { getKV, getSlot, gunzip } from './sim/store';
+import { deleteKVPrefix, getKV, getSlot, gunzip } from './sim/store';
 import { loadTune } from './sim/tuning';
 import { ELEMENTS } from './sim/elements';
 import Tutorial, { loadTutorial, restartTutorial } from './components/Tutorial';
@@ -16,6 +17,15 @@ import { Ctx, GameEvent, worldCounts } from './game/tutorial';
 loadTune();
 
 const uiKey = (slot: string) => `cellsibar.ui.${slot}`;
+interface WorldList { list: { id: string; name: string }[]; cur: string }
+const WORLDS_KEY = 'cellsibar.worlds.v1';
+/** Welten-Liste; beim ersten Start wird der bisherige Speicherplatz (früheres Profil oder 'local') zu „World 1“ */
+function loadWorlds(legacy: string): WorldList {
+  try { const o = JSON.parse(localStorage.getItem(WORLDS_KEY) || 'null'); if (o && Array.isArray(o.list) && o.list.length && o.list.some((w: { id: string }) => w.id === o.cur)) return o; } catch { /* ignore */ }
+  const id = legacy.replace(/\.sandbox$/, '');
+  return { list: [{ id, name: 'World 1' }], cur: id };
+}
+const saveWorlds = (w: WorldList) => { try { localStorage.setItem(WORLDS_KEY, JSON.stringify(w)); } catch { /* ignore */ } };
 function loadUi(slot: string): { selected?: string; tab?: string } {
   if (!slot) return {};
   try { const o = JSON.parse(localStorage.getItem(uiKey(slot)) || '{}'); return { selected: typeof o.selected === 'string' ? o.selected : undefined, tab: typeof o.tab === 'string' ? o.tab : undefined }; } catch { return {}; }
@@ -29,7 +39,9 @@ export default function App() {
   // Pro Spieler und Modus: zuletzt gewähltes Material und Kategorie, zuletzt benutzte Stoffe, Welt (Autosave)
   // (Frühere Spielerprofile gibt es nicht mehr; der zuletzt benutzte Platz bleibt erhalten, damit Welt und Stoffauswahl nicht verloren gehen)
   const SLOT = (() => { try { const id = localStorage.getItem('cellsibar.profile.current'); return id ? `${id}.sandbox` : 'local.sandbox'; } catch { return 'local.sandbox'; } })();
-  const initSlot = SLOT;
+  const [wl, setWlState] = useState<WorldList>(() => loadWorlds(SLOT));
+  const wlRef = useRef(wl); wlRef.current = wl;
+  const initSlot = `${wl.cur}.sandbox`;
   const [tab, setTabRaw] = useState<Category>(() => (loadUi(initSlot).tab as Category) || 'powder');
   const [selected, setSelected] = useState(() => loadUi(initSlot).selected || 'SAND');
   const [logicCfg, setLogicCfg] = useState<Record<string, Rule>>(() => Object.fromEntries(LOGIC_KINDS.map((k) => [k, defaultRule(k)])));
@@ -79,7 +91,7 @@ export default function App() {
   const [events, setEvents] = useState<ReadonlySet<GameEvent>>(() => new Set());
   const [expert, setExpertRaw] = useState(() => { try { return localStorage.getItem('cellsibar.expert') === '1'; } catch { return false; } });
   const setExpert = (v: boolean) => { setExpertRaw(v); try { localStorage.setItem('cellsibar.expert', v ? '1' : '0'); } catch { /* ignore */ } if (!v && controls.current.tool === 'select') setTool('brush'); };
-  const slot = SLOT;
+  const slot = `${wl.cur}.sandbox`;
   const slotRef = useRef(slot); slotRef.current = slot;
   const setTab = useCallback((c: Category) => { setTabRaw(c); saveUi(slotRef.current, { tab: c }); }, []);
   const controls = useRef<Controls>({ airMode, selected, tool, size, paused, view, gfx: gfxEff, stepOnce: false, clear: false, exportReq: false, importSim: null, generate: null });
@@ -156,6 +168,25 @@ export default function App() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
   const tutCtx = useMemo<Ctx>(() => ({ counts, tool, size, selected, paused, view, ev: events }), [counts, tool, size, selected, paused, view, events]);
+  // ── Welten verwalten: mehrere Spielstände (je eine Autosave-Welt), neu anlegen, wechseln, umbenennen, löschen ──
+  const commitWl = (n: WorldList) => { wlRef.current = n; setWlState(n); saveWorlds(n); };
+  const enter = (id: string) => { const sl = `${id}.sandbox`; slotRef.current = sl; const u = loadUi(sl); setSelected(u.selected || 'SAND'); setTabRaw((u.tab as Category) || 'powder'); loadWorld(sl, true); };
+  const dropData = (id: string) => { deleteKVPrefix(`world.${id}.sandbox`).catch(() => {}); try { localStorage.removeItem(uiKey(`${id}.sandbox`)); localStorage.removeItem(`cellsibar.recent.${id}.sandbox`); } catch { /* ignore */ } };
+  const worldsApi: WorldsApi = {
+    list: wl.list, cur: wl.cur,
+    switchTo: (id) => { if (id === wlRef.current.cur) return; saveWorld(true); commitWl({ ...wlRef.current, cur: id }); enter(id); showNotice(`World: ${wlRef.current.list.find((w) => w.id === id)?.name ?? ''}`); },
+    create: () => { saveWorld(true); const id = `w${Date.now().toString(36)}`; const name = `World ${wlRef.current.list.length + 1}`; commitWl({ list: [...wlRef.current.list, { id, name }], cur: id }); enter(id); showNotice(`New world: ${name}`); },
+    rename: (id, name) => { const n = name.trim().slice(0, 30); if (n) commitWl({ ...wlRef.current, list: wlRef.current.list.map((w) => (w.id === id ? { ...w, name: n } : w)) }); },
+    remove: (id) => {
+      const l = wlRef.current;
+      if (l.list.length <= 1) { worldsApi.wipe(); return; }
+      const rest = l.list.filter((w) => w.id !== id); let cur = l.cur;
+      if (id === cur) { cur = rest[0].id; enter(cur); }
+      commitWl({ list: rest, cur }); dropData(id); showNotice('World deleted');
+    },
+    /** Aktuelle Welt leeren und ihren gespeicherten Stand löschen */
+    wipe: () => { controls.current.clear = true; deleteKVPrefix(`world.${slotRef.current}`).catch(() => {}); showNotice('Current world cleared and its save deleted'); },
+  };
   const act = (a: NonNullable<Controls['selAct']>) => { controls.current.selAct = a; };
   const undo = () => { controls.current.undoReq = true; };
   const redo = () => { controls.current.redoReq = true; };
@@ -239,7 +270,7 @@ export default function App() {
       <div className="flex min-h-0 flex-1">
         <SimCanvas controls={controls} onStatus={setStatus} onSize={bumpSize} onNotice={showNotice}
           onFxAutoOff={() => { setGfx({ fx: false }); showNotice('Graphics effects turned off to keep the frame rate (V turns them back on)'); }} />
-        <SideBar expert={expert} status={status} act={act} undo={undo} redo={redo} airMode={airMode} setAirMode={setAirMode} controls={controls} loadSlot={loadSlot} exportSave={exportSave} importSave={importSave} notice={showNotice}
+        <SideBar expert={expert} status={status} act={act} undo={undo} redo={redo} airMode={airMode} setAirMode={setAirMode} controls={controls} loadSlot={loadSlot} exportSave={exportSave} importSave={importSave} notice={showNotice} worlds={worldsApi}
           tool={tool} setTool={setTool} clear={clear} seed={seed} setSeed={setSeed} generate={generate} world={world} applyWorld={applyWorld} gfx={gfxEff} setGfx={setGfx} edges={edges} setEdges={setEdges} />
       </div>
       <Toolbar expert={expert} setExpert={setExpert} key={slot} zoomBy={(f) => { controls.current.zoomBy = f; }} recentKey={`cellsibar.recent.${slot || 'x'}`} tool={tool} setTool={setTool} resetZoom={() => { controls.current.zoomReset = true; }} tab={tab} setTab={setTab} selected={selected} setSelected={pick}
