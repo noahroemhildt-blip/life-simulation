@@ -43,12 +43,12 @@ export default function SideBar(p: Props) {
   return (
     <div data-sidebar className="relative flex w-16 shrink-0 select-none flex-col items-center gap-1 bg-card px-1 py-1.5">
       <Mini title="Normal (B): free brush" onClick={() => p.setTool('brush')} active={p.tool === 'brush'}><Brush className="h-3.5 w-3.5" /></Mini>
-      <Mini title="Line (L): drag from start to end · right button erases" onClick={() => p.setTool('line')} active={p.tool === 'line'}><Minus className="h-3.5 w-3.5 -rotate-45" /></Mini>
+      <Mini tid="tool:line" title="Line (L): drag from start to end · right button erases" onClick={() => p.setTool('line')} active={p.tool === 'line'}><Minus className="h-3.5 w-3.5 -rotate-45" /></Mini>
       <Mini title="Circle (O): drag from centre to edge · Shift = filled · right button erases" onClick={() => p.setTool('circle')} active={p.tool === 'circle'}><Circle className="h-3.5 w-3.5" /></Mini>
       {p.expert && <Mini title="Select (S): drag a rectangle · Ctrl+C copy · Ctrl+X cut · Delete erases · Ctrl+V paste" onClick={() => p.setTool('select')} active={p.tool === 'select'}><BoxSelect className="h-3.5 w-3.5" /></Mini>}
       <div className="my-0.5 h-px w-6 bg-border" />
       <div className="flex flex-wrap justify-center gap-1">
-        <Mini title={`Undo (Ctrl+Z) · ${st.undo ?? 0} step(s) left`} onClick={p.undo}><Undo2 className={cn('h-3.5 w-3.5', !st.undo && 'opacity-40')} /></Mini>
+        <Mini tid="undo" title={`Undo (Ctrl+Z) · ${st.undo ?? 0} step(s) left`} onClick={p.undo}><Undo2 className={cn('h-3.5 w-3.5', !st.undo && 'opacity-40')} /></Mini>
         <Mini title={`Redo (Ctrl+Y / Ctrl+Shift+Z) · ${st.redo ?? 0} step(s)`} onClick={p.redo}><Redo2 className={cn('h-3.5 w-3.5', !st.redo && 'opacity-40')} /></Mini>
         {p.expert && <Mini title="Copy selection (Ctrl+C)" onClick={() => p.act('copy')}><Copy className={cn('h-3.5 w-3.5', !st.sel && 'opacity-40')} /></Mini>}
         {p.expert && <Mini title="Cut selection (Ctrl+X)" onClick={() => p.act('cut')}><Scissors className={cn('h-3.5 w-3.5', !st.sel && 'opacity-40')} /></Mini>}

@@ -169,6 +169,7 @@ Quelle: `FIRE.cpp`, `WATR.cpp`, `CO2.cpp`, `O2.cpp`, `H2.cpp`, `COAL.cpp`, `SMKE
 - **Handbook** (`components/Help.tsx`, key H or ?): table of contents with jump links, chapters (start, drawing, materials, physics, selection, saving, settings, reactions), keyboard shortcuts and a searchable **material lexicon** generated from `ELEMENTS` (key, state, melt/boil, description, Use button).
 - **World edges** (gear → World → Edges; `Sim.openEdges`, `localStorage` `cellsibar.edges`): floor, side walls and ceiling are **closed by default** (matter and diffuse gas stop at the edge; before, the edge was open by accident for falling matter). Open = whatever crosses the edge leaves the world. Air/pressure edges are unchanged (open).
 - **Zoom** only works while the magnifier tool is active (wheel, pinch). Loose fire (`FIRE`) lives 60–89 frames; fuels burn 2.5× longer than before (`BURN_SCALE` in fire.ts).
+- **Zoom** only works while the magnifier tool is active (wheel, pinch). Loose fire (`FIRE`) lives 60–89 frames; fuels burn 2.5× longer, long burners (base ≥ 200 frames: oil, wood, wax, tar…) another 5× (`BURN_SCALE`, `BURN_LONG` in fire.ts). Tutorial buttons blink yellow (`data-tid` → `data-hl`).
 
 ## Simple and expert mode, glow
 - **Expert button** (bottom bar, saved in the browser): off = short list of popular materials (8 per category, rest behind "More"), no periodic table, no select/copy/paste block; on = everything as before. All material buttons have one fixed size. Campaign shows a hidden category as soon as one of its materials is unlocked.
