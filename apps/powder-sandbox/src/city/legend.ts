@@ -5,8 +5,8 @@
  * `key` ist der endgültige Stoff der Stadtpalette, `fallback` ein vorhandener Stoff, solange der City-Stoff noch nicht in elements.ts steht.
  */
 export const SCALE = {
-  /** Geschosshöhe: 1 px Decke + 3 px lichte Höhe (Tür 2 px hoch, 1 px Sturz) */
-  storey: 4, clear: 3, slab: 1, wall: 1,
+  /** Geschosshöhe: 1 px Decke + 4 px lichte Höhe (Tür 2 px hoch) */
+  storey: 5, clear: 4, slab: 1, wall: 1,
   door: { w: 1, h: 2 }, windowH: 1, parapet: 1,
   /** Straßen: Fahrbahn zweispurig 8 px, Hauptstraße 16 px, Gehweg je 2 px, Bordstein 1 px */
   lane2: 8, lane4: 16, sidewalk: 2,
@@ -39,6 +39,22 @@ export const LEGEND: Record<string, Mat> = {
   'c': { key: 'CARP', fallback: 'PLST', name: 'carpet', color: [90, 60, 110], burn: 'mid' },
   'l': { key: 'FLOR', fallback: 'WOOD', name: 'parquet / planks', color: [175, 130, 80], burn: 'high' },
   // Einrichtung
+  'o': { key: 'LITE', fallback: 'GLAS', name: 'ceiling light', color: [250, 240, 170], burn: 'none' },
+  'I': { key: 'CERA', fallback: 'BRCK', name: 'sanitary ceramic', color: [235, 238, 240], burn: 'none' },
+  'v': { key: 'SCRN', fallback: 'GLAS', name: 'screen / TV', color: [70, 110, 150], burn: 'low' },
+  // Möbel-Texturen (je eigenes Material, damit Sofa, Regal, Schreibtisch usw. scharf unterscheidbar sind)
+  '1': { key: 'UPH1', fallback: 'WOOD', name: 'sofa frame / dark blue upholstery', color: [40, 70, 130], burn: 'mid' },
+  '2': { key: 'UPH2', fallback: 'WOOD', name: 'light blue cushion', color: [95, 140, 210], burn: 'mid' },
+  '3': { key: 'UPH3', fallback: 'WOOD', name: 'orange chair fabric', color: [205, 95, 50], burn: 'mid' },
+  '4': { key: 'WDRK', fallback: 'WOOD', name: 'dark wood (desk, wardrobe, shelf sides)', color: [95, 60, 35], burn: 'high' },
+  '5': { key: 'WDLT', fallback: 'WOOD', name: 'light wood (boards, tables)', color: [205, 165, 110], burn: 'high' },
+  '6': { key: 'BKRD', fallback: 'WOOD', name: 'red books', color: [175, 40, 45], burn: 'high' },
+  '7': { key: 'BKBL', fallback: 'WOOD', name: 'blue books', color: [50, 85, 165], burn: 'high' },
+  '8': { key: 'BKGN', fallback: 'WOOD', name: 'green books', color: [60, 135, 75], burn: 'high' },
+  '9': { key: 'STLF', fallback: 'STEL', name: 'steel furniture frame / legs', color: [160, 170, 180], burn: 'none' },
+  '0': { key: 'LINE', fallback: 'WOOD', name: 'white linen / paper board', color: [240, 240, 232], burn: 'mid' },
+  '=': { key: 'BLCK', fallback: 'PLST', name: 'black bezel / plastic', color: [30, 32, 38], burn: 'low' },
+  '*': { key: 'POT', fallback: 'BRCK', name: 'clay pot', color: [185, 100, 60], burn: 'none' },
   'F': { key: 'FURN', fallback: 'WOOD', name: 'furniture', color: [135, 95, 55], burn: 'high' },
   's': { key: 'FABR', fallback: 'WOOD', name: 'upholstery / textile', color: [190, 80, 90], burn: 'mid' },
   'p': { key: 'PAPR', fallback: 'WOOD', name: 'paper / files', color: [235, 235, 220], burn: 'high' },

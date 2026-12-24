@@ -2,7 +2,7 @@
  * City Destroy – Modelle aller Bauteile (Seitenschnitt, 1 px = 1 m, Wände und Decken 1 px dick).
  * Raster: Zeile 0 oben. Zeichen siehe legend.ts. Raumvorlagen enthalten nur die lichte Höhe (3 Zeilen); der Fußboden ist die Decke darunter.
  */
-export type Group = 'room' | 'stair' | 'shaft' | 'roof' | 'balcony' | 'shop' | 'park' | 'bridge' | 'street' | 'special' | 'vehicle' | 'hall';
+export type Group = 'room' | 'stair' | 'shaft' | 'roof' | 'balcony' | 'shop' | 'park' | 'bridge' | 'street' | 'special' | 'vehicle' | 'hall' | 'furniture';
 export interface Part {
   id: string; group: Group; name: string; w: number; h: number; rows: string[];
   /** Nutzung/Raumart, steuert die Auswahl im Generator */
@@ -13,37 +13,56 @@ export interface Part {
   fire?: [number, number];
   /** Zeile, in der die Geländeoberfläche liegt (Zeilen darunter liegen unter der Erde); nur bei Bauteilen, die ins Gelände reichen */
   ground?: number;
+  /** Möbel-Platzierungen (relativ zur Rasterecke) für die hochaufgelöste Darstellung */
+  props?: Placement[];
 }
+import { SPRITES, compose, resolve, rowOf, Item, Placement } from './furniture';
 const mk = (id: string, group: Group, name: string, rows: string[], extra: Partial<Part> = {}): Part => ({ id, group, name, w: rows[0].length, h: rows.length, rows, ...extra });
 /** Rechteck aus einem Zeichen */
 const fill = (w: number, h: number, c: string) => Array.from({ length: h }, () => c.repeat(w));
 
-// ───────────────────────── Raumvorlagen (lichte Höhe 3, Breite 4–8) ─────────────────────────
+// ───────────────────────── Raumvorlagen (lichte Höhe 4, aus Möbel-Sprites zusammengesetzt, siehe furniture.ts) ─────────────────────────
+const room = (id: string, name: string, use: string, w: number, items: Item[], fire: [number, number]) => {
+  let rows = compose(w, items), cut = 0;
+  if (use === 'store') { while (rows.length > 1 && !/[^.]/.test(rows[0])) { rows = rows.slice(1); cut++; } } // Lagerräume: leere Kopfzeile weg, damit gestapelte Regale ohne Lücke aufeinanderstehen
+  return mk(id, 'room', name, rows, { use, fire, props: resolve(items).filter((p) => p.name !== 'rows' && p.name !== 'clight').map((p) => ({ ...p, y: p.y - cut })) });
+};
 export const ROOMS: Part[] = [
-  mk('living7', 'room', 'Living room', ['.......', 'bF...e.', 'bF.sssF'], { use: 'living', fire: [0.25, 0.6] }),
-  mk('living6', 'room', 'Living room small', ['......', 'bF..e.', 'bF.ssF'], { use: 'living', fire: [0.25, 0.6] }),
-  mk('bedroom6', 'room', 'Bedroom', ['......', 'F.....', 'F.mmmF'], { use: 'living', fire: [0.2, 0.5] }),
-  mk('bedroom5', 'room', 'Bedroom small', ['.....', 'F....', 'FmmmF'], { use: 'living', fire: [0.2, 0.5] }),
-  mk('kitchen5', 'room', 'Kitchen', ['.....', 'kk.Fk', 'kkFFk'], { use: 'living', fire: [0.3, 0.6] }),
-  mk('bath4', 'room', 'Bathroom', ['....', '....', 'k..k'], { use: 'wet', fire: [0, 0.2] }),
-  mk('hall4', 'room', 'Corridor', ['....', 'ss..', 'F...'], { use: 'hall', fire: [0, 0.4] }),
-  mk('office8', 'room', 'Open-plan office', ['........', 'Fp..Fp..', 'FeF.FeF.'], { use: 'office', fire: [0.2, 0.4] }),
-  mk('office6', 'room', 'Office (open, small)', ['......', 'Fp..Fp', 'FeF.Fe'], { use: 'office', fire: [0.2, 0.45] }),
-  mk('office5', 'room', 'Single office', ['.....', 'bF...', 'pFe.F'], { use: 'office', fire: [0.25, 0.5] }),
-  mk('meeting6', 'room', 'Meeting room', ['......', '......', 's.FF.s'], { use: 'office', fire: [0.1, 0.35] }),
-  mk('archive5', 'room', 'Archive', ['ppppp', 'ppppp', 'bbbbb'], { use: 'office', fire: [0.9, 1] }),
-  mk('server6', 'room', 'Server room', ['eeH.ee', 'eeH.ee', 'eeH.ee'], { use: 'tech', fire: [0.5, 0.7] }),
-  mk('tech6', 'room', 'Plant room', ['QqQqQq', 'Hge.eO', 'HgeOeO'], { use: 'tech', fire: [0.1, 0.5] }),
-  mk('store8', 'room', 'Warehouse bay', ['xxxx.xx.', 'xYxx.xp.', 'xxxx.xx.'], { use: 'store', fire: [0.6, 0.85] }),
-  mk('store6', 'room', 'Warehouse bay narrow', ['xxx.xx', 'xYx.xp', 'xxx.xx'], { use: 'store', fire: [0.6, 0.85] }),
-  mk('gasstore6', 'room', 'Gas cylinder store', ['gg.gg.', 'gg.gg.'], { use: 'store', fire: [0, 0.1] }),
-  mk('shop8', 'room', 'Shop floor', ['........', 'FsFs.FYF', 'FsFs.FYF'], { use: 'shop', fire: [0.5, 0.8] }),
-  mk('shop6', 'room', 'Shop floor small', ['......', 'FsF.FY', 'FsF.FY'], { use: 'shop', fire: [0.4, 0.8] }),
-  mk('checkout5', 'room', 'Checkout', ['.....', '..e..', 'FeF.F'], { use: 'shop', fire: [0.2, 0.5] }),
-  mk('cloth8', 'room', 'Clothing department', ['s.s.s.s.', 'sFsFsFsF', 'sFsFsFsF'], { use: 'shop', fire: [0.6, 0.9] }),
-  mk('lobby8', 'room', 'Lobby', ['........', '........', 'F..ss..F'], { use: 'hall', fire: [0, 0.2] }),
-  mk('empty5', 'room', 'Empty room', ['.....', '.....', '.....'], { use: 'hall', fire: [0, 0] }),
+  // Wohnen
+  room('living12', 'Living room (bookcase, sofa)', 'living', 12, [['bookshelf5', 0], ['sofa7', 5], ['clight', 8, 0]], [0.25, 0.6]),
+  room('living9', 'Living room (TV unit, armchair)', 'living', 9, [['tvbench5', 0], ['tv5', 0, 0], ['armchair4', 5], ['clight', 7, 0]], [0.25, 0.6]),
+  room('bedroom13', 'Bedroom (wardrobe, bed, night stand)', 'living', 13, [['wardrobe3', 0], ['bed8', 3], ['nightstand2', 11], ['clight', 12, 1], ['clight', 6, 0]], [0.2, 0.5]),
+  room('kidroom10', 'Child room (desk, chair, shelf)', 'living', 10, [['monitor3', 1], ['desk5', 0], ['chair3', 5], ['bookshelf3', 7], ['clight', 5, 0]], [0.2, 0.5]),
+  room('kitchen10', 'Kitchen (fridge, cabinets, table)', 'living', 10, [['fridge2', 0], ['wallcab4', 2, 0], ['cabinet4', 2], ['ktable4', 6], ['clight', 6, 0]], [0.3, 0.6]),
+  room('bath8', 'Bathroom (tub, toilet, mirror)', 'living', 8, [['tub5', 0], ['toilet3', 5], ['mirror2', 5, 0], ['clight', 2, 0]], [0, 0.05]),
+  // Flur, Eingang
+  room('corridor8', 'Corridor (plant, bench, picture)', 'hall', 8, [['plant3', 0], ['bench4', 3], ['picture3', 3, 0], ['plant1', 7], ['clight', 7, 0]], [0, 0.4]),
+  room('lobby14', 'Lobby (plant, reception desk, armchair)', 'hall', 14, [['plant3', 0], ['recdesk7', 3], ['armchair4', 10], ['clight', 5, 0], ['clight', 12, 0]], [0, 0.35]),
+  // Büro
+  room('office_open16', 'Open-plan office (2 workstations)', 'office', 16, [['desk5', 0], ['monitor3', 1], ['chair3', 5], ['desk5', 8], ['monitor3', 9], ['chair3', 13], ['clight', 4, 0], ['clight', 12, 0]], [0.2, 0.4]),
+  room('office_open10', 'Workstation with file cabinet', 'office', 10, [['desk5', 0], ['monitor3', 1], ['chair3', 5], ['filecab2', 8], ['clight', 4, 0]], [0.2, 0.4]),
+  room('office_boss16', 'Manager office (bookcase, plant, desk)', 'office', 16, [['bookshelf5', 0], ['plant3', 5], ['desk5', 8], ['monitor3', 9], ['chair3', 13], ['clight', 4, 0]], [0.25, 0.5]),
+  room('meeting14', 'Meeting room (long table, board)', 'office', 14, [['chair3', 0], ['conftable8', 3], ['chair3', 11], ['board5', 3, 0], ['clight', 9, 0]], [0.1, 0.35]),
+  room('reception10', 'Reception (desk, plant)', 'office', 10, [['recdesk7', 0], ['plant3', 7], ['clight', 4, 0]], [0.1, 0.4]),
+  room('breakroom11', 'Break room (coffee, fridge, table)', 'office', 11, [['cabinet4', 0], ['coffee2', 1, 0], ['fridge2', 4], ['ktable4', 7], ['clight', 6, 0]], [0.15, 0.4]),
+  room('copy8', 'Copy room (copier, cabinet, plant)', 'office', 8, [['copier4', 0], ['filecab2', 5], ['plant1', 7], ['clight', 4, 0]], [0.2, 0.5]),
+  room('nook6', 'Office nook (plant, cabinet)', 'office', 6, [['plant3', 0], ['filecab2', 4], ['clight', 3, 0]], [0.1, 0.3]),
+  room('archive10', 'Archive (shelving with files)', 'office', 10, [['files5', 0], ['files5', 5]], [0.8, 1]),
+  room('wc11', 'Toilets (stalls, washbasin, mirror)', 'office', 11, [['toilet3', 0], ['divider3', 3], ['toilet3', 4], ['divider3', 7], ['sink3', 8], ['mirror2', 9, 0], ['clight', 5, 0]], [0, 0.05]),
+  // Technik
+  room('server11', 'Server room (racks, duct)', 'tech', 11, [[rowOf('H', 11), 0, 0], ['rack3', 0], ['rack3', 4], ['rack3', 8]], [0.4, 0.7]),
+  room('plant12', 'Plant room (pipes, air handler, tanks)', 'tech', 12, [[rowOf('q', 12), 0, 0], ['hvac3', 0], ['gcyl2', 4], ['oiltank3', 7], ['elbox2', 10]], [0.1, 0.5]),
+  // Lager und Laden
+  room('store10', 'Warehouse bay (racks with goods)', 'store', 10, [['shelf5', 0], ['shelf5', 5]], [0.6, 0.85]),
+  room('store8', 'Warehouse bay (rack, crates)', 'store', 8, [['shelf5', 0], ['crate3', 5]], [0.5, 0.85]),
+  room('gasstore6', 'Gas cylinder store', 'store', 6, [['gcyl2', 0], ['gcyl2', 3]], [0, 0.1]),
+  room('shop11', 'Shop floor (two shelf units)', 'shop', 11, [['shelf5', 0], ['shelf5', 6], ['clight', 5, 0]], [0.5, 0.8]),
+  room('shop9', 'Shop floor (shelf, display dress)', 'shop', 9, [['shelf5', 0], ['dress3', 6], ['clight', 5, 0]], [0.4, 0.8]),
+  room('checkout8', 'Checkout (counter, till, cashier chair)', 'shop', 8, [['cabinet4', 0], ['till3', 0, 0], ['chair3', 4], ['plant1', 7]], [0.2, 0.5]),
+  room('cloth12', 'Clothing department (two racks)', 'shop', 12, [['clothrack6', 0], ['clothrack6', 6]], [0.6, 0.9]),
 ];
+/** Möbel einzeln als Katalog-Einträge */
+export const FURNITURE: Part[] = Object.entries(SPRITES).map(([id, rows]) => mk('furn_' + id, 'furniture', id, rows));
 
 // ───────────────────────── Fahrzeuge ─────────────────────────
 export const VEHICLES: Part[] = [
@@ -53,16 +72,18 @@ export const VEHICLES: Part[] = [
 ];
 
 // ───────────────────────── Treppen, Schächte ─────────────────────────
-// Treppen: 45°-Läufe, 1 px dick, ein Geschoss hoch (4 px: Deckenzeile plus 3 lichte Zeilen)
-export const STAIRS: Part[] = [
-  mk('stair_r_conc', 'stair', 'Concrete stair (rising right)', ['...#.', '..#..', '.#...', '#....']),
-  mk('stair_l_conc', 'stair', 'Concrete stair (rising left)', ['.#...', '..#..', '...#.', '....#']),
-  mk('stair_r_wood', 'stair', 'Timber stair (rising right)', ['...T.', '..T..', '.T...', 'T....']),
-  mk('stair_l_wood', 'stair', 'Timber stair (rising left)', ['.T...', '..T..', '...T.', '....T']),
-];
+// Treppenhaus je Geschoss: 8 breit (Wände 1 px), Deckenzeile oben (Zeile 0) + 4 lichte Zeilen. Ein Lauf 45° (1 px Stufe), Podest am Kopf,
+// Öffnung in der Decke über dem Lauf; das nächste Geschoss läuft gespiegelt weiter (Wendeltreppe im Schnitt).
+export const stairCell = (rise: 'r' | 'l', mat = '#'): Part => {
+  const rows = ['#....###', '#...M..#', '#..M...#', '#.M....#', '#M.....#'].map((r) => r.replace(/M/g, mat));
+  const p = rise === 'r' ? rows : rows.map((r) => r.split('').reverse().join(''));
+  return mk(`stairwell_${rise}${mat === 'T' ? '_wood' : ''}`, 'stair', `Stairwell cell, flight rising ${rise === 'r' ? 'right' : 'left'} (1 storey)`, p);
+};
+export const STAIRS: Part[] = [stairCell('r'), stairCell('l'), stairCell('r', 'T'), stairCell('l', 'T')];
+/** Aufzugsschacht je Geschoss: Wände 1 px, Seil in der Mitte, Stahltür 2 px; unten Kabine */
 export const SHAFTS: Part[] = [
-  mk('elevator', 'shaft', 'Elevator shaft (per storey)', ['#..#', '#..#', '#..d', '#..d']),
-  mk('elevator_top', 'shaft', 'Elevator machine room', ['####', '#ee#', '#ee#', '####']),
+  mk('elevator', 'shaft', 'Elevator shaft (per storey, cable, steel door)', ['#...#', '#.Z.#', '#.Z.#', '#.Z.d', '#.Z.d']),
+  mk('elevator_car', 'shaft', 'Elevator shaft with cabin', ['#...#', '#.Z.#', '#.Z.#', '#AAAd', '#A.Ad']),
   mk('duct', 'shaft', 'Service shaft (cables, pipes)', ['#qQ#', '#qQ#', '#qQ#', '#qQ#']),
 ];
 
@@ -210,7 +231,7 @@ export const rampLeft = mk('ramp_l', 'hall', 'Parking ramp (rising left)', rampR
 
 /** Alle Bauteile auf einen Blick (Katalog) */
 export const ALL_PARTS: Part[] = [
-  ...ROOMS, ...VEHICLES, ...STAIRS, ...SHAFTS, roofFlat(12), roofFlat(12, true), roofGable(13), roofHall(24), ...ROOF_EXTRAS,
+  ...ROOMS, ...FURNITURE, ...VEHICLES, ...STAIRS, ...SHAFTS, roofFlat(12), roofFlat(12, true), roofGable(13), roofHall(24), ...ROOF_EXTRAS,
   ...BALCONIES, ...SHOPFRONTS, ...STREETS, bridgeGirder(24, 12), bridgeGirder(36, 12), bridgeCable(48, 12), ...PARK,
   GAS_STATION, CHURCH, CHIMNEY, WATER_TOWER, SUBWAY, hallFrame(36, 8), rampRight, rampLeft,
 ];
