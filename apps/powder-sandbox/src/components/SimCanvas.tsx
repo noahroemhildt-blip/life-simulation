@@ -11,6 +11,8 @@ const gzipBuf = (b: ArrayBuffer) => gzipBuf0(new Uint8Array(b));
 import { generateWorld } from '../sim/worldgen';
 import { generateCity } from '../city/worldgen';
 import { collapseStep, initCity, type CityState } from '../city/collapse';
+import { drawProps } from '../city/overlay';
+import type { Prop } from '../city/assemble';
 import { createStepper } from '../sim/stepper';
 import { warmUp } from '../sim/warmup';
 import { ELEMENTS as E, ID } from '../sim/elements';
@@ -145,6 +147,7 @@ export default function SimCanvas({ controls, onStatus, onSize, onNotice, onFxAu
   const wrapRef = useRef<HTMLDivElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const overlayRef = useRef<HTMLCanvasElement>(null);
+  const spriteRef = useRef<HTMLCanvasElement>(null);
   const stageRef = useRef<HTMLDivElement>(null);
   const [box, setBox] = useState<{ w: number; h: number } | null>(null);
   const boxReady = box !== null;
@@ -152,7 +155,7 @@ export default function SimCanvas({ controls, onStatus, onSize, onNotice, onFxAu
   boxRef.current = box;
   const layoutRef = useRef<(() => void) | null>(null);
   const simRef = useRef<Sim | null>(null);
-  const cityRef = useRef<{ st: CityState; steps: number } | null>(null);
+  const cityRef = useRef<{ st: CityState; steps: number; props: Prop[] } | null>(null);
   const scrollRef = useRef<HTMLInputElement>(null);
   const scrollApi = useRef<{ to(f: number): void; by(screens: number): void } | null>(null);
   const [city, setCity] = useState(false);
@@ -593,7 +596,8 @@ export default function SimCanvas({ controls, onStatus, onSize, onNotice, onFxAu
         const seed = c.city > 0 ? c.city : undefined; c.city = null;
         const ns = new Sim(CITY_W, CITY_H);
         const info = generateCity(ns, seed);
-        cityRef.current = { st: initCity(ns, info.ground, info.blocks), steps: 0 };
+        cityRef.current = { st: initCity(ns, info.ground, info.blocks), steps: 0, props: info.props };
+        ns.impactDust = true;
         adopt(ns, true); setCity(true);
         c.onCity?.(true, ns.w, ns.h);
         onNotice(`City seed ${info.seed} · ${info.buildings} buildings · scroll: wheel, A/D, arrows`);
@@ -628,6 +632,11 @@ export default function SimCanvas({ controls, onStatus, onSize, onNotice, onFxAu
         onNotice(airRetry.n <= 3 ? 'GPU air interrupted – retrying' : 'GPU air failed – using CPU air');
       } else if (!airG && !cpuAirForced && wantGpuAir() && gpu?.air && !gpu.lost && airRetry.n > 0 && airRetry.n <= 3 && performance.now() > airRetry.at) { attachAir(sim); airRetry.since = performance.now(); }
       else if (airG && airRetry.n && performance.now() - airRetry.since > 60000) airRetry.n = 0;
+      // Stadt: nur den sichtbaren Ausschnitt rechnen
+      if (cityRef.current && boxRef.current) {
+        const s = (parseFloat(canvas.style.width) || 1) / sim.w * zoom.z, x0 = -zoom.tx / s;
+        sim.setWindow(x0, x0 + boxRef.current.w / s);
+      }
       if (c.stepOnce) { sim.step(); c.stepOnce = false; if (cityRef.current) cityRef.current.steps++; }
       else {
         // Zeitbudget statt blindem Nachholen: wird ein Schritt teuer, läuft die Simulation lieber etwas langsamer,
@@ -657,6 +666,17 @@ export default function SimCanvas({ controls, onStatus, onSize, onNotice, onFxAu
         }
       } else if (ctx2d) ctx2d.putImageData(img, 0, 0);
       drawOverlay();
+      { // scharfe Möbel-Sprites über den sichtbaren Ausschnitt
+        const sc = spriteRef.current!, win = sim.win, city = cityRef.current;
+        if (!city || !win || c.view !== 'normal') sc.style.display = 'none';
+        else {
+          const s = (parseFloat(canvas.style.width) || 1) / sim.w, pw = (win.x1 - win.x0) * 4, ph = sim.h * 4;
+          if (sc.width !== pw || sc.height !== ph) { sc.width = pw; sc.height = ph; }
+          sc.style.display = 'block';
+          sc.style.left = `${win.x0 * s}px`; sc.style.width = `${(win.x1 - win.x0) * s}px`; sc.style.height = `${sim.h * s}px`;
+          drawProps(sc.getContext('2d')!, sim, city.props, win.x0, win.x1);
+        }
+      }
       frames++;
       { const tn = performance.now(); if (tn - lastGameTick > 500) { lastGameTick = tn; try { controls.current.gameTick?.(sim); } catch { /* Kampagne darf die Simulation nie stoppen */ } } } // zeitgesteuert: frames wird alle 400 ms auf 0 gesetzt
       if (frames % 4 === 0) soundSample(sim, pointer.down ? (pointer.button === 2 ? 'ERAS' : controls.current.selected) : null);
@@ -709,6 +729,7 @@ export default function SimCanvas({ controls, onStatus, onSize, onNotice, onFxAu
           className="block cursor-crosshair touch-none"
           style={{ imageRendering: 'pixelated' }}
         />
+        <canvas ref={spriteRef} className="pointer-events-none absolute left-0 top-0 hidden" />
         <canvas
           ref={overlayRef}
           className="pointer-events-none absolute left-0 top-0 block"

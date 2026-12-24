@@ -534,6 +534,11 @@ export class Sim {
     if (!type[b]) { this.lat[b] = 0; this.wet[b] = 0; }
     this.moved[b] = this.frame;
     this.chg[this.chk(b)] = 1;
+    if (this.impactDust) {
+      if (this.fall.length !== type.length) this.fall = new Uint8Array(type.length);
+      const fa = this.fall[a], fb = this.fall[b], down = b - a >= this.w - 1 && b - a <= this.w + 1;
+      this.fall[b] = down ? Math.min(255, fa + 1) : fa; this.fall[a] = fb;
+    }
   }
 
   /** Chunk-Index eines Pixels */
@@ -554,6 +559,7 @@ export class Sim {
     for (let ky = 0; ky < kh; ky++) for (let kx = 0; kx < kw; kx++) {
       const k = ky * kw + kx;
       if (act[k]) continue;
+      if (this.win && (kx * 16 < this.win.x0 || kx * 16 >= this.win.x1)) continue;
       const cy1 = Math.min(ch, ky * CPC + CPC), cx1 = Math.min(cw, kx * CPC + CPC);
       wake: for (let cy = ky * CPC; cy < cy1; cy++) for (let cx = kx * CPC; cx < cx1; cx++) {
         const c = cy * cw + cx;
@@ -610,7 +616,7 @@ export class Sim {
       if (br && !pulverize) this.change(j, br.to);
       else { this.place(j, PWDR, T); this.ctype[j] = sid0; }
       // Staubentwicklung: ein Teil wird als Staubwolke (Gas) frei, behält die Farbe des Materials
-      if (rnd() < (S.porous ? 0.1 : 0.04)) { const tt = this.temp[j]; this.place(j, DSTG, tt); this.ctype[j] = sid0; }
+      if (rnd() < (S.porous ? 0.1 : 0.04) * (this.impactDust ? 3 : 1)) { const tt = this.temp[j]; this.place(j, DSTG, tt); this.ctype[j] = this.impactDust ? this.dustTint() : sid0; }
       const k = 900 / Math.max(300, RHO[sid0 * 3]);
       this.pvx[j] = gx * k + (rnd() - 0.5) * 0.6; this.pvy[j] = gy * k + (rnd() - 0.5) * 0.6;
       this.moved[j] = this.frame;
@@ -635,7 +641,7 @@ export class Sim {
     const T = this.temp[i], cls = BREAK_CLS[sid0];
     if (br && r <= 3) this.change(i, br.to); else { this.place(i, PWDR, T); this.ctype[i] = sid0; }
     // faserig (Holz): Splitter bleiben grob; spröde (Glas, Stein): mit Überlast mehr Staub
-    if (rnd() < Math.min(0.5, (S.porous ? 0.1 : 0.04) * Math.max(1, r) * (cls === 2 ? 0.4 : 1))) { const tt = this.temp[i]; this.place(i, DSTG, tt); this.ctype[i] = sid0; }
+    if (rnd() < Math.min(0.5, (S.porous ? 0.1 : 0.04) * Math.max(1, r) * (cls === 2 ? 0.4 : 1)) * (this.impactDust ? 2.5 : 1)) { const tt = this.temp[i]; this.place(i, DSTG, tt); this.ctype[i] = this.impactDust ? this.dustTint() : sid0; }
     const k = 900 / Math.max(300, RHO[sid0 * 3]);
     this.pvx[i] = gx * k + (rnd() - 0.5) * 0.6; this.pvy[i] = gy * k + (rnd() - 0.5) * 0.6;
     this.temp[i] += 2 * r; this.moved[i] = this.frame; this.chg[this.chk(i)] = 1;
@@ -871,10 +877,53 @@ export class Sim {
   }
 
   /** Darf Teilchen a in Zelle b? Konsistente Dichte-Regel: schwer sinkt, leicht steigt. */
+  /** City Destroy: nur der sichtbare Ausschnitt [x0, x1) wird gerechnet; sein Rand wirkt wie eine Wand (Stoff und Druck). null = ganze Welt */
+  win: { x0: number; x1: number } | null = null;
+  /** City Destroy: aufprallendes Pulver wirbelt Staub auf (grau/hellbraun), der sich wieder auflöst */
+  impactDust = false;
+  /** Fallhöhe je Korn in Pixeln (nur mit impactDust) */
+  private fall = new Uint8Array(0);
+  private sealSave = new Uint8Array(0);
+
+  setWindow(x0: number, x1: number) {
+    const a = Math.max(0, Math.floor(x0 / 16) * 16), b = Math.min(this.w, Math.ceil(x1 / 16) * 16), o = this.win;
+    if (o && o.x0 === a && o.x1 === b) return;
+    this.win = { x0: a, x1: b };
+    // an alten und neuen Rändern aufwecken: dort angestaute Körner fallen weiter
+    for (const x of o ? [o.x0, o.x1 - 1, a, b - 1] : [a, b - 1]) this.wakeRect(x, 0, x, this.h - 1);
+  }
+
+  /** Luftzellen außerhalb des Ausschnitts für diesen Schritt sperren (Druck prallt am Rand ab), danach wiederherstellen */
+  private sealAir(on: boolean) {
+    const win = this.win; if (!win) return;
+    const { cw, ch, block, pres, vx, vy } = this, a = Math.floor(win.x0 / CELL), b = Math.ceil(win.x1 / CELL);
+    if (this.sealSave.length !== block.length) this.sealSave = new Uint8Array(block.length);
+    for (let y = 0; y < ch; y++) for (let x = 0; x < cw; x++) {
+      if (x === a) x = b; if (x >= cw) break;
+      const c = y * cw + x;
+      if (on) { this.sealSave[c] = block[c]; block[c] = 1; pres[c] = 0; vx[c] = 0; vy[c] = 0; } else block[c] = this.sealSave[c];
+    }
+  }
+
+  dustTint() { return rnd() < 0.5 ? ID.CNCR : ID.DUST; }
+
+  /** Staubstoß, wenn ein Korn auf (x, y) nach `height` Pixeln Fall aufschlägt */
+  dustPuff(x: number, y: number, height: number) {
+    let n = rnd() < Math.min(0.7, 0.1 + height / 40) ? (rnd() < 0.35 ? 2 : 1) : 0;
+    for (let k = 0; n > 0 && k < 5; k++) {
+      const nx = x + ((rnd() * 5) | 0) - 2, ny = y - 1 - ((rnd() * 2) | 0);
+      if (nx < 0 || ny < 0 || nx >= this.w || (this.win && (nx < this.win.x0 || nx >= this.win.x1))) continue;
+      const j = ny * this.w + nx; if (this.type[j]) continue;
+      this.place(j, DSTG, AMBIENT); this.ctype[j] = this.dustTint();
+      this.pvx[j] = (rnd() - 0.5) * 2; this.pvy[j] = -rnd() * 0.8; this.chg[this.chk(j)] = 1; n--;
+    }
+  }
+
   canMove(a: number, b: number, dir: number) {
     // Außerhalb der Welt (unter dem Boden / über der Decke): nur bei durchlässigem Rand (dann verschwindet der Stoff), sonst Wand
     if (b < 0 || b >= this.type.length) return b < 0 ? this.openEdges.ceil : this.openEdges.floor;
     if (this.ew[b] && !this.ewOpen[b]) return false;
+    if (this.win) { const bx = b % this.w; if (bx < this.win.x0 || bx >= this.win.x1) return false; }
     const tb = this.type[b];
     const sa = STATE[this.type[a]];
     let sb = S_GAS;
@@ -962,6 +1011,7 @@ export class Sim {
 
   tryMove(i: number, x: number, y: number, dx: number, dy: number) {
     const nx = x + dx, ny = y + dy;
+    if (this.win && (nx < this.win.x0 || nx >= this.win.x1)) return -1;
     if (nx < 0 || ny < 0 || nx >= this.w || ny >= this.h) {
       // Rand: geschlossen (Standard) = Wand; offen = Teilchen verlässt die Welt
       const o = this.openEdges;
@@ -996,7 +1046,12 @@ export class Sim {
     const b = this.block; this.block = this.blockNext; this.blockNext = b; b.fill(0);
     const a = this.act; this.act = this.actNext; this.actNext = a; a.fill(0);
     this.solidCnt.fill(0);
+    if (this.win) for (let k = 0; k < this.act.length; k++) { // Chunks außerhalb ruhen, merken sich aber, dass sie wach waren
+      const x = (k % this.kw) * 16;
+      if (this.act[k] && (x < this.win.x0 || x >= this.win.x1)) { this.act[k] = 0; this.actNext[k] = 1; }
+    }
     this.netStep();
+    this.sealAir(true);
     if (airCfg.off) this.airOff(); else if (this.gpuAir) this.gpuAir.frame(this); else {
       // Schwache Luft (fallender Sand, leichter Wind) braucht nicht alle Teilschritte: nach dem ersten Schritt entscheidet die gemessene Stärke
       const n = airCfg.substeps;
@@ -1005,6 +1060,7 @@ export class Sim {
       for (let s = 0; s < k; s++) this.updateAir();
     }
     this.gf.step(this);
+    this.sealAir(false);
     this.growStripes();
     this.statics();
     growTrees(this); villagerStep(this);
@@ -1182,6 +1238,7 @@ export class Sim {
 
   /** Schmelzen/Erstarren nach Schmelzpunkt; Verdampfen/Kondensieren nach Dampfdruckkurve und verfügbarem Raum */
   phaseChange(i: number, t: number): boolean {
+    if (t === DSTG && this.impactDust) return false; // Aufprallstaub bleibt Wolke, bis er sich auflöst
     const sid = this.sub(i);
     const S = E[sid];
     if (S.melt === undefined && S.boil === undefined) return false;
@@ -1320,7 +1377,7 @@ export class Sim {
     if (e.life) {
       if (--life[i] <= 0) {
         if (t === ID.FIRE) this.burnOut(i);
-        else if (t === DSTG && rnd() < 0.35) { const ct = this.ctype[i]; this.place(i, PWDR, temp[i]); this.ctype[i] = ct; }
+        else if (t === DSTG && !this.impactDust && rnd() < 0.35) { const ct = this.ctype[i]; this.place(i, PWDR, temp[i]); this.ctype[i] = ct; }
         else type[i] = 0;
         return;
       }
@@ -1513,6 +1570,7 @@ export class Sim {
       fx += sx; fy += sy;
       const nx = Math.floor(fx), ny = Math.floor(fy);
       if (nx === cx && ny === cy) continue;
+      if (this.win && (nx < this.win.x0 || nx >= this.win.x1)) { this.pvx[cur] = 0; break; }
       if (nx < 0 || ny < 0 || nx >= this.w || ny >= this.h) {
         // über den Weltrand: durchlässiger Rand = Teilchen verlässt die Welt, sonst bleibt es an der Wand stehen
         const o = this.openEdges, xo = nx < 0 || nx >= this.w, yo = ny < 0 || ny >= this.h;
@@ -1625,6 +1683,7 @@ export class Sim {
       fx += (vx / sp) * dl; fy += (vy / sp) * dl;
       const nx = Math.floor(fx), ny = Math.floor(fy);
       if (nx < 0 || ny < 0 || nx >= w || ny >= h) return false;
+      if (this.win && (nx < this.win.x0 || nx >= this.win.x1)) return false;
       const j = ny * w + nx, tj = type[j];
       if (this.ew[j] && !this.ewOpen[j]) return false;
       if (tj === CLNE) { if (!this.ctype[j]) { this.ctype[j] = t; this.thr[j] = AMBIENT; } return false; }
@@ -2070,6 +2129,10 @@ export class Sim {
   move(i: number, x: number, y: number, st: number, t: number) {
     if (st === S_POWDER) {
       if (this.tryMove(i, x, y, 0, 1) >= 0) return;
+      if (this.impactDust && this.fall.length && this.fall[i]) { // unten blockiert: liegt dort etwas Ruhendes, war es ein Aufprall
+        const b = i + this.w, rest = y + 1 >= this.h || (this.type[b] !== 0 && STATE[this.type[b]] !== S_GAS && !this.fall[b]);
+        if (rest) { if (this.fall[i] >= 3) this.dustPuff(x, y, this.fall[i]); this.fall[i] = 0; }
+      }
       const d = rnd() < 0.5 ? -1 : 1;
       // Feuchte Körner haften aneinander: sie rutschen seltener ab und halten so steile Wände
       // Haftung sättigt früh: schon ~40 % Feuchte binden den Sand voll (Kapillarbrücken), darüber wird er nicht mehr fester

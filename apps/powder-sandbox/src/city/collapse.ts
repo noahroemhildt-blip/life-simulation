@@ -10,28 +10,40 @@ import { PWDR } from '../sim/engine';
 import type { Sim } from '../sim/engine';
 
 export interface Block { x0: number; x1: number; top: number }
-export interface CityState { ground: number; blocks: (Block & { sup: Int32Array; load: Int32Array })[]; exempt: Uint8Array; seen: Uint8Array; stack: Int32Array }
+export interface CityState { ground: number; blocks: (Block & { sup: Int32Array; load: Int32Array })[]; limit: Uint16Array; dist: Uint16Array }
 
+/** so viele zusätzliche Schritte seitwärts/hängend (gegenüber dem Aufbau) hält eine Konstruktion aus */
+export const SPAN = 8;
+const FREE = 65535;
 const BEARING = () => [ID.CNCR, ID.BRCK, ID.STEL, ID.WOOD, ID.ALUM];
 const isSolid = (t: number) => t !== 0 && E[t].state === 'solid';
 
-/** Markiert in st.seen alle verankerten Feststoffe */
+/**
+ * Stützweg je Feststoff: 0-1-Suche von den Ankern (Weltwand, Untergrund, der auf etwas aufliegt). Nach oben weitergereichte Last kostet nichts,
+ * seitwärts oder hängend 1. Aufliegender Schutt über der Straße trägt NICHT (sonst hielte jeder Haufen ganze Häuser).
+ */
 function flood(sim: Sim, st: CityState) {
-  const { w, h, type } = sim, { seen, stack } = st;
-  seen.fill(0); let n = 0;
+  const { w, h, type } = sim, dist = st.dist;
+  dist.fill(FREE);
+  let cur: number[] = [], next: number[] = [];
   for (let i = 0; i < w * h; i++) {
     const t = type[i]; if (!isSolid(t)) continue;
-    const y = (i / w) | 0;
-    const b = y + 1 < h ? type[i + w] : 0;
-    if (t === ID.WALL || y > st.ground || (b && E[b].state === 'powder')) { seen[i] = 1; stack[n++] = i; }
+    const y = (i / w) | 0, b = y + 1 < h ? type[i + w] : ID.WALL;
+    if (t === ID.WALL || (y >= st.ground && b !== 0 && E[b].state !== 'gas')) { dist[i] = 0; cur.push(i); }
   }
-  while (n) {
-    const i = stack[--n], x = i % w, y = (i / w) | 0;
-    for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) {
-      const X = x + dx, Y = y + dy; if (X < 0 || Y < 0 || X >= w || Y >= h) continue;
-      const j = Y * w + X; if (seen[j] || !isSolid(type[j])) continue;
-      seen[j] = 1; stack[n++] = j;
+  for (let d = 0; cur.length; d++) {
+    while (cur.length) {
+      const i = cur.pop()!; if (dist[i] !== d) continue;
+      const x = i % w, y = (i / w) | 0;
+      for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) {
+        const X = x + dx, Y = y + dy; if (X < 0 || Y < 0 || X >= w || Y >= h) continue;
+        const j = Y * w + X; if (!isSolid(type[j])) continue;
+        const nd = dy < 0 ? d : d + 1; // nach oben: die Last steht auf der Stütze
+        if (nd >= dist[j]) continue;
+        dist[j] = nd; (nd === d ? cur : next).push(j);
+      }
     }
+    cur = next; next = [];
   }
 }
 /** Tragglieder je Zeile und Last darüber für ein Gebäude */
@@ -46,38 +58,44 @@ function profile(sim: Sim, st: CityState, b: Block, sup: Int32Array, load: Int32
 }
 export function initCity(sim: Sim, ground: number, blocks: Block[]): CityState {
   const n = sim.w * sim.h;
-  const st: CityState = { ground, blocks: [], exempt: new Uint8Array(n), seen: new Uint8Array(n), stack: new Int32Array(n) };
+  const st: CityState = { ground, blocks: [], limit: new Uint16Array(n), dist: new Uint16Array(n) };
   flood(sim, st);
-  for (let i = 0; i < n; i++) if (isSolid(sim.type[i]) && !st.seen[i]) st.exempt[i] = 1; // schon beim Aufbau frei (z. B. Seilspitzen): bleibt
+  // schon beim Aufbau frei (z. B. Seilspitzen): bleibt; sonst Grenze = Stützweg beim Aufbau + SPAN
+  for (let i = 0; i < n; i++) st.limit[i] = st.dist[i] === FREE ? FREE : Math.min(FREE - 1, st.dist[i] + SPAN);
   for (const b of blocks) {
     const sup = new Int32Array(ground - b.top), load = new Int32Array(ground - b.top);
     profile(sim, st, b, sup, load); st.blocks.push({ ...b, sup, load });
   }
   return st;
 }
-/** Zerbricht ein Pixel zu Schutt, gelegentlich mit Staub */
+/** Zerbricht ein Pixel zu fallendem Schutt, teils als Staub */
 function crumble(sim: Sim, i: number) {
   const t = sim.type[i], sid = sim.sub(i), br = E[t].breaks, T = sim.temp[i];
-  if (Math.random() < 0.04) { sim.place(i, ID.DSTG, T); sim.ctype[i] = sid; }
-  else if (br) sim.change(i, br.to);
+  if (Math.random() < 0.12) { sim.place(i, ID.DSTG, T); sim.ctype[i] = sim.dustTint(); }
+  else if (br && E[ID[br.to]]?.state === 'powder') sim.change(i, br.to);
   else { sim.place(i, PWDR, T); sim.ctype[i] = sid; }
   sim.moved[i] = sim.frame; sim.chg[sim.chk(i)] = 1;
 }
-/** Ein Prüflauf; liefert die Zahl der eingestürzten Pixel */
+/** Ein Prüflauf (nur der sichtbare Ausschnitt stürzt); liefert die Zahl der eingestürzten Pixel */
 export function collapseStep(sim: Sim, st: CityState): number {
-  const { w, type } = sim, bearing = new Set(BEARING());
+  const { w, type } = sim, x0 = sim.win?.x0 ?? 0, x1 = sim.win?.x1 ?? w;
   let fallen = 0;
   for (const b of st.blocks) {
+    if (b.x1 <= x0 || b.x0 >= x1) continue;
     const sup = new Int32Array(st.ground - b.top), load = new Int32Array(st.ground - b.top);
     profile(sim, st, b, sup, load);
     for (let r = sup.length - 1; r >= 0; r--) {
-      if (b.sup[r] < 2 || sup[r] === 0 || sup[r] >= b.sup[r] * 0.4 || load[r] < b.load[r] * 0.5 || b.load[r] < 40) continue;
+      if (b.sup[r] < 2 || sup[r] >= b.sup[r] * 0.55 || load[r] < b.load[r] * 0.35 || b.load[r] < 20) continue;
       const y = r + b.top;
-      for (let x = b.x0; x < b.x1; x++) if (bearing.has(type[y * w + x])) { crumble(sim, y * w + x); fallen++; }
+      for (let x = Math.max(b.x0, x0); x < Math.min(b.x1, x1); x++) { const t = type[y * w + x]; if (isSolid(t) && t !== ID.WALL) { crumble(sim, y * w + x); fallen++; } }
     }
   }
   flood(sim, st);
-  for (let i = 0; i < type.length; i++) if (!st.seen[i] && !st.exempt[i] && isSolid(type[i])) { crumble(sim, i); fallen++; }
+  for (let i = 0; i < type.length; i++) {
+    const x = i % w;
+    if (x < x0 || x >= x1 || !isSolid(type[i]) || type[i] === ID.WALL) continue;
+    if (st.dist[i] > st.limit[i] || (st.dist[i] === FREE && st.limit[i] !== FREE)) { crumble(sim, i); fallen++; }
+  }
   if (fallen) sim.wakeAll();
   return fallen;
 }

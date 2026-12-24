@@ -4,11 +4,11 @@
  * Reihenfolge von links nach rechts: Gebäude mit Gehweg-Lücken, Querstraßen (Auto, Laterne), Park, Fluss mit Brücke, Tankstelle, Kirche,
  * Wasserturm, Schornstein, U-Bahn unter einer Querstraße. Gleicher Seed → gleiche Stadt.
  */
-import { ID } from '../sim/elements';
+import { ELEMENTS as E, ID } from '../sim/elements';
 import type { Sim } from '../sim/engine';
 import { LEGEND } from './legend';
 import { RECIPES } from './types';
-import { assemble, MARGIN, rng } from './assemble';
+import { assemble, MARGIN, rng, type Prop } from './assemble';
 import type { Block } from './collapse';
 import { Part, PARK, STREETS, VEHICLES, GAS_STATION, CHURCH, CHIMNEY, WATER_TOWER, bridgeGirder, bridgeCable } from './parts';
 
@@ -18,9 +18,12 @@ const WEIGHTS: Record<string, number> = { altbau: 14, platte: 12, office: 12, gl
 export const LAYER = { wall: 3, rock: 6, soil: 26 };
 export const cityGround = (H: number) => H - (LAYER.wall + LAYER.rock + LAYER.soil) - 2; // Zeile der Gehweg-Oberfläche
 
+/** Schichtfolge je Zeile: Auffüllung, Sand, Kies, Lehm, Schlacke, Löss, Ton …; darunter Fels */
+const SOIL = ['GRVL', 'SAND', 'SAND', 'ASH', 'CLAY', 'CLAY', 'DUST', 'SAND', 'GRVL', 'CLAY', 'CLAY', 'CLAY', 'STNE', 'SAND', 'SAND', 'GRVL', 'CLAY', 'DUST', 'DUST', 'SAND', 'CLAY', 'CLAY', 'ASH', 'GRVL', 'GRVL', 'CLAY'] as const;
+const ROCK = ['STNE', 'STNE', 'BASL', 'STNE', 'GRNT', 'GRNT'] as const;
 const idOf = (ch: string): number => { const m = LEGEND[ch]; return m && m.fallback ? (ID[m.fallback] ?? 0) : 0; };
 
-export function generateCity(sim: Sim, seed: number = Math.floor(Math.random() * 999999) + 1, opts: CityOptions = {}): { seed: number; ground: number; buildings: number; width: number; blocks: Block[] } {
+export function generateCity(sim: Sim, seed: number = Math.floor(Math.random() * 999999) + 1, opts: CityOptions = {}): { seed: number; ground: number; buildings: number; width: number; blocks: Block[]; props: Prop[] } {
   const { w: W, h: H } = sim;
   sim.clearAll();
   const R = rng(seed * 2654435761), ri = (a: number, b: number) => a + Math.floor(R() * (b - a + 1)), pick = <T,>(a: T[]) => a[Math.floor(R() * a.length)];
@@ -32,8 +35,13 @@ export function generateCity(sim: Sim, seed: number = Math.floor(Math.random() *
   // Schichten
   for (let x = 0; x < W; x++) {
     for (let y = H - LAYER.wall; y < H; y++) put(x, y, '#'), sim.place(y * W + x, ID.WALL);
-    for (let y = H - LAYER.wall - LAYER.rock; y < H - LAYER.wall; y++) sim.place(y * W + x, ID.STNE);
-    for (let y = G + 2; y < H - LAYER.wall - LAYER.rock; y++) put(x, y, 'E');
+    // dünne Schichten; die Grenzen wellen leicht, die Dicken bleiben
+    const wave = Math.round(Math.sin(x * 0.021) * 1.2 + Math.sin(x * 0.057 + 2) * 0.8);
+    for (let y = G + 2; y < H - LAYER.wall; y++) {
+      const rock = y >= H - LAYER.wall - LAYER.rock;
+      const list = rock ? ROCK : SOIL, d = rock ? y - (H - LAYER.wall - LAYER.rock) : y - G - 2 + wave + 2;
+      sim.place(y * W + x, ID[list[((d % list.length) + list.length) % list.length]]);
+    }
     put(x, G + 1, 'R'); put(x, G, 'P');
   }
   // Seitenränder: je 3 px Weltwand über die ganze Höhe
@@ -68,6 +76,7 @@ export function generateCity(sim: Sim, seed: number = Math.floor(Math.random() *
 
   let placed = 0;
   const blocks: Block[] = [];
+  const props: Prop[] = [];
   const special = opts.special !== false;
   const todo: string[] = special ? ['river', 'gas', 'church', 'tower', 'park', 'subway'] : ['park'];
   // Sonderbauten gleichmäßig über die Stadtlänge verteilen
@@ -85,7 +94,7 @@ export function generateCity(sim: Sim, seed: number = Math.floor(Math.random() *
         const pd = PARK.find((p) => p.id === 'pond')!, px = x + pw - pd.w - 3; // Teich: Mulde ausheben, mit Erde auskleiden, Wasser füllen
         for (let yy = 0; yy < 4; yy++) for (let xx = 0; xx < pd.w; xx++) clear(px + xx, G + yy);
         for (let yy = 1; yy < 4; yy++) for (let xx = 0; xx < pd.w; xx++) put(px + xx, G + yy, 'w');
-        for (let yy = 1; yy < 5; yy++) for (let xx = -1; xx <= pd.w; xx++) if (!sim.type[(G + yy) * W + px + xx] || sim.type[(G + yy) * W + px + xx] === ID.CLAY) put(px + xx, G + yy, 'L'); // Wanne gegen Versickern
+        for (let yy = 1; yy < 5; yy++) for (let xx = -1; xx <= pd.w; xx++) if (!sim.type[(G + yy) * W + px + xx] || E[sim.type[(G + yy) * W + px + xx]].state === 'powder') put(px + xx, G + yy, 'L'); // Wanne gegen Versickern
         x += pw; gap(4); count++; continue;
       }
       if (m.k === 'river') { // Fluss mit Brücke: Mulde über die Spannweite, Wasser unten, Widerlager; die Fahrbahn liegt auf Straßenhöhe (G+1)
@@ -119,6 +128,7 @@ export function generateCity(sim: Sim, seed: number = Math.floor(Math.random() *
       if (ch !== '.') put(X, Y, ch);
     }
     placed++; count++;
+    for (const p of b.props) props.push({ name: p.name, x: x + p.x, y: y0 + p.y, mirror: p.mirror });
     blocks.push({ x0: x + MARGIN, x1: x + b.w - MARGIN, top: y0 });
     x += b.w; sinceStreet++;
     if (r.key === 'warehouse' && R() < 0.4 && x + CHIMNEY.w + 20 < hi) { stamp(CHIMNEY, x + 1, G - (CHIMNEY.ground ?? CHIMNEY.h - 1)); x += CHIMNEY.w + 2; }
@@ -126,5 +136,5 @@ export function generateCity(sim: Sim, seed: number = Math.floor(Math.random() *
     else gap(ri(2, 7));
   }
   sim.wakeAll();
-  return { seed, ground: G, buildings: placed, width: x, blocks };
+  return { seed, ground: G, buildings: placed, width: x, blocks, props };
 }
