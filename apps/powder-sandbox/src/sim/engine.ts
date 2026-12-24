@@ -10,6 +10,8 @@ import { COHESION, CV_REF, FUEL, GAS_CV_FLOOR, cpOf, fusionK, reposeOf, topplePa
 import { airMethods } from './air';
 import { pressureAcceleration, contactImpulse } from './pressure-motion';
 import { fractureClass, fractureCrackDamage, fractureDamage, fracturePressureTake, fractureProfile, fractureStrength } from './fracture';
+import { moistureAbsorption, moistureCapacity } from './moisture';
+import { fissionPressure } from './fission-energy';
 import { reactMethods } from './reactions';
 import { fireMethods } from './fire';
 import { growTrees, lifeStep2, villagerStep, spawnVillager, rebuildVillagers } from './life';
@@ -132,8 +134,7 @@ const TRANSPARENT = new Set([ID.GLAS, ID.WATR, ID.ICE, ID.SLTW, ID.HEVW]);
 /** Biogas-Portionen (je 0,45 Einheiten Methan + CO₂), die ein Gärsubstrat-Pixel abgeben muss, bevor es zu Gärrest wird */
 const FERM_GAS_NEEDED = 80;
 export const CHEM_P = 4; // bar je MJ/kg und Pixel
-const FISSION_SCALE = Math.pow(80e6 / 4.6, 0.25); // ≈ 64
-const FISSION_P = 4.6 * CHEM_P * FISSION_SCALE; // ≈ 150 bar je Spaltung
+const FISSION_P = fissionPressure(4.6 * CHEM_P); // vierte Wurzel der Energiequote; Druck bleibt innerhalb der Simulationsgrenze
 const FISSION_T = 8000;
 /** Verbrennendes Gas: Expansion der heißen Reaktionsprodukte → Druckpuls je verbranntem Pixel = Explosivwert × CHEM_P × GAS_BURN_P (die Gaswolke brennt schnell ab, die Pulse addieren sich zur Druckwelle) */
 export const gasBurn = { p: 0.12 };
@@ -909,20 +910,19 @@ export class Sim {
   }
 
 
-  /**
-   * Feuchte feuchteaufnehmender Pulver (Sand, Ton …): Berührt das Korn Wasser, wird es nass (und nimmt gelegentlich das
-   * Wasserteilchen auf). Kapillarwirkung gleicht die Feuchte zwischen Nachbarkörnern aus, nach oben nur langsam;
-   * ab 70 °C trocknet es. Nasse Körner haften aneinander (siehe move).
-   */
+  /** Poröse Pulver nehmen kompatible Flüssigkeit abhängig von Benetzbarkeit und Sättigung auf; Feuchte verteilt sich kapillar. */
   wetStep(i: number, n: number) {
     const { type, wet } = this;
     if (this.temp[i] > 70) { if (wet[i]) wet[i] = Math.max(0, wet[i] - 10); return; }
     if (n < 0) return;
     const tn = type[n];
-    if (tn === ID.WATR || tn === ID.SLTW) {
-      // Ein Wasserteilchen kann etwa fünf Körner vollständig durchfeuchten: es wird mit der Wahrscheinlichkeit aufgebraucht,
-      // die der aufgenommenen Feuchtemenge entspricht (Wasser wird nicht aus dem Nichts verbraucht oder erzeugt)
-      if (wet[i] < 255) { if (rnd() < (255 - wet[i]) / 1275) type[n] = 0; wet[i] = 255; }
+    if (tn && STATE[tn] === S_LIQUID) {
+      const capacity = moistureCapacity(E[this.sub(i)].key);
+      const absorbance = moistureAbsorption(E[this.sub(i)].key, E[this.sub(n)].key, this.temp[i]);
+      if (capacity > wet[i] && absorbance > 0 && rnd() < absorbance * (capacity - wet[i]) / capacity) {
+        type[n] = 0;
+        wet[i] = capacity;
+      }
       return;
     }
     if (!tn || STATE[tn] !== S_POWDER || COH[this.sub(n)] <= 0) return;
