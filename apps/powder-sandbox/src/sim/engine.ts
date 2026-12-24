@@ -9,6 +9,7 @@ import { AIR_RX, AirRx, WATER_RX, WaterRx } from './reactivity';
 import { COHESION, CV_REF, FUEL, GAS_CV_FLOOR, cpOf, fusionK, reposeOf, toppleParams } from './thermo';
 import { airMethods } from './air';
 import { pressureAcceleration, contactImpulse } from './pressure-motion';
+import { fractureClass, fractureCrackDamage, fractureDamage, fracturePressureTake, fractureProfile, fractureStrength } from './fracture';
 import { reactMethods } from './reactions';
 import { fireMethods } from './fire';
 import { growTrees, lifeStep2, villagerStep, spawnVillager, rebuildVillagers } from './life';
@@ -240,17 +241,10 @@ const PHASE_LABEL = ['solid', 'liquid', 'gas'];
 const R_GAS = 8.314e-3; // kJ/(mol·K)
 /** Kleinste Materialfestigkeit aller Stoffe (Druckeinheiten) – darunter bricht nichts */
 const MIN_STRENGTH = 1.9;
-/** Bruchverhalten je Stoff: 0 spröde, 1 zäh (Metalle), 2 faserig (Holz, Pflanzen) – Schadensrate relativ zur Überlast */
-const DUCTILE = ['METL', 'ALUM', 'TITN', 'STEL', 'BRNZ', 'GOLD', 'SLVR', 'TUNG', 'NICR', 'LEAD', 'CADM', 'ZINC', 'TIN', 'WIRE', 'LITH', 'SODM', 'URAN', 'PLUT', 'THOR'];
-const FIBROUS = ['WOOD', 'PLNT', 'ALGA', 'TBUD', 'TREE'];
 const BREAK_CLS = new Uint8Array(E.length);
-E.forEach((e, k) => { const m = e.breaks?.mode; BREAK_CLS[k] = m === 'ductile' ? 1 : m === 'fibrous' ? 2 : m === 'brittle' ? 0 : DUCTILE.includes(e.key) ? 1 : FIBROUS.includes(e.key) ? 2 : 0; });
-const DMG_RATE = [255, 40, 150];
+E.forEach((e, k) => { BREAK_CLS[k] = fractureClass(e.breaks?.mode, e.key) as 0 | 1 | 2; });
 export const PIPE_SPEED = 3; // Rohrpixel pro Bild
 export const STRIPE = [[190, 70, 70], [70, 170, 90], [80, 110, 210]];
-/** Festigkeit je Stoff (Druckeinheiten), vorberechnet – gleicht strength() */
-const STR_T = new Float32Array(E.length);
-E.forEach((e, k) => { STR_T[k] = e.breaks ? e.breaks.p * (e.explosive ? 1 : 2.5) : 12 + RHO[k * 3] / 500; }); // Schaden je Schritt bei r − 0,6 = 1
 const P_ATM = 1; // 1 Druckeinheit ≈ 1 atm Überdruck
 const TB = new Float32Array(E.length).fill(373), HVAP = new Float32Array(E.length).fill(40);
 const TCRIT = new Float32Array(E.length).fill(647), VF = new Float32Array(E.length).fill(1), EXTRA = new Uint8Array(E.length);
@@ -634,6 +628,7 @@ export class Sim {
    *  Nachbarn bekommen Spannungsspitzen (Rissfront, senkrecht zur Last stärker), Reststrukturen werden auf Halt geprüft */
   breakPixel(i: number, x: number, y: number, r: number) {
     const t0 = this.type[i], sid0 = this.sub(i), S = E[sid0], br = E[t0].breaks, c0 = this.cell(x, y), w = this.w;
+    const strengthBeforeBreak = this.strength(i);
     const gx = this.sample(this.pres, x - CELL, y) - this.sample(this.pres, x + CELL, y);
     const gy = this.sample(this.pres, x, y - CELL) - this.sample(this.pres, x, y + CELL);
     const T = this.temp[i], cls = BREAK_CLS[sid0];
@@ -643,8 +638,8 @@ export class Sim {
     const k = 900 / Math.max(300, RHO[sid0 * 3]);
     this.pvx[i] = gx * k + (rnd() - 0.5) * 0.6; this.pvy[i] = gy * k + (rnd() - 0.5) * 0.6;
     this.temp[i] += 2 * r; this.moved[i] = this.frame; this.chg[this.chk(i)] = 1;
-    // Bruchenergie dämpft den Druckpuls (Bruch ist Arbeit): bis 0,02 · Festigkeit je Pixel
-    const pc0 = this.pres[c0], take = Math.min(Math.abs(pc0), 0.02 * this.strength(i));
+    // Bruchenergie dämpft den Druckpuls (Bruch ist Arbeit): die Festigkeit wird vor der Stoffumwandlung gespeichert.
+    const pc0 = this.pres[c0], take = fracturePressureTake(pc0, strengthBeforeBreak);
     this.pres[c0] = pc0 > 0 ? pc0 - take : pc0 + take;
     // Rissfront: Spannungsspitze an den vier Nachbarn desselben Materials, senkrecht zur Lastrichtung am stärksten
     const gl = Math.hypot(gx, gy);
@@ -655,8 +650,8 @@ export class Sim {
       const j = ny * w + nx;
       if (STATE[this.type[j]] !== S_SOLID || E[this.type[j]].tool) continue;
       const align = gl > 1e-3 ? Math.abs((dx * gx + dy * gy) / gl) : 0.5; // 1 = in Lastrichtung, 0 = senkrecht dazu
-      const add = 30 + 100 * (1 - align);
-      this.dmg[j] = Math.min(255, this.dmg[j] + add * (BREAK_CLS[this.sub(j)] === 1 ? 0.4 : 1));
+      const add = fractureCrackDamage(fractureProfile(BREAK_CLS[this.sub(j)], this.strength(j)), align);
+      this.dmg[j] = Math.min(255, this.dmg[j] + add);
       this.chg[this.chk(j)] = 1;
       if (this.statQ.length < 800) this.statQ.push(j);
     }
@@ -701,7 +696,7 @@ export class Sim {
   /** Materialfestigkeit (Druckeinheiten): Belastung, ab der ein Feststoff bricht */
   strength(i: number) {
     const e = E[this.type[i]], sid = this.sub(i);
-    return e.breaks ? e.breaks.p * (E[sid].explosive ? 1 : 2.5) : 12 + RHO[sid * 3] / 500;
+    return fractureStrength(e.breaks?.p, RHO[sid * 3], !!E[sid].explosive, this.shade[i]);
   }
 
   /** Höchster Luftdruck in den Nachbarzellen – Belastung auf eine Feststoffoberfläche */
@@ -1367,14 +1362,15 @@ export class Sim {
     if (pr > MIN_STRENGTH) { // kleinste Materialfestigkeit überhaupt: darunter kann nichts brechen → strength() gar nicht erst berechnen
       if (st === S_SOLID && !S.tool) {
         // Schadensmodell: Belastung gegen die (je Pixel streuende) Festigkeit; Schaden sammelt sich, bei 255 bricht das Pixel
-        const sid = this.sub(i), S0 = STR_T[sid] * (0.8 + 0.4 * (this.shade[i] / 255));
+        const sid = this.sub(i), S0 = this.strength(i);
         const r = pr / S0;
         if (r > 1 && S.explosive) { this.ignite(i, x, y); return; }
-        if (r > 0.6) {
-          const cls = BREAK_CLS[sid];
-          const inc = DMG_RATE[cls] * (r - 0.6);
-          if (cls === 1) temp[i] += inc * 0.04; // zähes Metall: Verformungsarbeit wird Wärme
-          this.dmg[i] = Math.min(255, this.dmg[i] + inc + (r > 0.6 && this.dmg[i] === 0 ? 1 : 0));
+        const cls = BREAK_CLS[sid];
+        const profile = fractureProfile(cls, S0);
+        if (r > profile.threshold) {
+          const inc = fractureDamage(profile, r, this.dmg[i]);
+          if (cls === 1) temp[i] += (inc - this.dmg[i]) * profile.heatRate;
+          this.dmg[i] = inc;
           this.chg[this.chk(i)] = 1;
           if (this.dmg[i] >= 255) { this.breakPixel(i, x, y, r); return; }
         }
