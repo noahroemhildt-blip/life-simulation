@@ -10,9 +10,9 @@ export const airMethods = {
     return (dvydx - dvxdy) * 0.5;
   },
 
-  /** Zusammenhängende Luftzellen bestimmen (4er-Nachbarschaft); Komponenten am Weltrand sind offen, alle anderen geschlossen */
+  /** Zusammenhängende Luftzellen bestimmen (4er-Nachbarschaft); nur aktiv geöffnete Weltränder entlüften. */
   labelAir(this: Sim) {
-    const { cw, ch, block } = this, n = cw * ch;
+    const { cw, ch, block, openEdges } = this, n = cw * ch;
     if (this.airLab.length !== n) this.airLab = new Int32Array(n);
     const lab = this.airLab; lab.fill(-1);
     const open: number[] = [], stack: number[] = [];
@@ -23,7 +23,7 @@ export const airMethods = {
       lab[c0] = id; stack.push(c0);
       while (stack.length) {
         const c = stack.pop()!, x = c % cw, y = (c / cw) | 0;
-        if (x <= 2 || y <= 2 || x >= cw - 3 || y >= ch - 3) isOpen = 1;
+        if ((openEdges.walls && (x <= 2 || x >= cw - 3)) || (openEdges.ceil && y <= 2) || (openEdges.floor && y >= ch - 3)) isOpen = 1;
         if (x > 0 && !block[c - 1] && lab[c - 1] < 0) { lab[c - 1] = id; stack.push(c - 1); }
         if (x < cw - 1 && !block[c + 1] && lab[c + 1] < 0) { lab[c + 1] = id; stack.push(c + 1); }
         if (y > 0 && !block[c - cw] && lab[c - cw] < 0) { lab[c - cw] = id; stack.push(c - cw); }
@@ -163,15 +163,21 @@ export const airMethods = {
 
   airStep(this: Sim) {
     const NEGP = 0.9 ** (1 / SCALE); // (erst hier: SCALE kommt aus engine.ts, zyklischer Import)
-    const { cw, ch, pres: pv, vx, vy, hv, block } = this;
+    const { cw, ch, pres: pv, vx, vy, hv, block, openEdges } = this;
     for (let y = 0; y < ch; y++) for (let x = 0; x < cw; x++) {
       if (x > 1 && x < cw - 2 && y > 1 && y < ch - 2) continue;
       const c = y * cw + x;
-      // Offener Rand: Druck entweicht, Strömung fließt ungehindert hinaus (keine Reflexion)
       const ix = Math.min(cw - 3, Math.max(2, x)), iy = Math.min(ch - 3, Math.max(2, y));
       const inner = iy * cw + ix;
-      // nicht-reflektierender Rand: Werte von innen übernehmen (Welle läuft hinaus), leicht gedämpft
-      pv[c] = pv[inner] * 0.85; vx[c] = vx[inner]; vy[c] = vy[inner]; hv[c] = hv[inner] * 0.5 + AMBIENT * 0.5;
+      const openX = x < 2 || x >= cw - 2 ? openEdges.walls : undefined;
+      const openY = y < 2 ? openEdges.ceil : y >= ch - 2 ? openEdges.floor : undefined;
+      const isOpen = openX === true || openY === true;
+      const dampX = openX === true ? (x === 0 || x === cw - 1 ? 0 : 0.25) : 1;
+      const dampY = openY === true ? (y === 0 || y === ch - 1 ? 0 : 0.25) : 1;
+      pv[c] = pv[inner] * Math.min(dampX, dampY);
+      vx[c] = openX === undefined ? vx[inner] : openX ? vx[inner] : -vx[inner];
+      vy[c] = openY === undefined ? vy[inner] : openY ? vy[inner] : -vy[inner];
+      hv[c] = isOpen ? hv[inner] * 0.5 + AMBIENT * 0.5 : hv[inner];
     }
     for (let y = 1; y < ch - 1; y++) for (let x = 1; x < cw - 1; x++) {
       const c = y * cw + x;

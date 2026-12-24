@@ -147,6 +147,10 @@ export default function SimCanvas({ controls, onStatus, onSize, onNotice, onFxAu
   const overlayRef = useRef<HTMLCanvasElement>(null);
   const stageRef = useRef<HTMLDivElement>(null);
   const [box, setBox] = useState<{ w: number; h: number } | null>(null);
+  const boxReady = box !== null;
+  const boxRef = useRef(box);
+  boxRef.current = box;
+  const layoutRef = useRef<(() => void) | null>(null);
   const simRef = useRef<Sim | null>(null);
   const cityRef = useRef<{ st: CityState; steps: number } | null>(null);
   const scrollRef = useRef<HTMLInputElement>(null);
@@ -258,7 +262,7 @@ export default function SimCanvas({ controls, onStatus, onSize, onNotice, onFxAu
     const applyZoom = () => {
       const bw = parseFloat(canvas.style.width) || 1, bh = parseFloat(canvas.style.height) || 1;
       if (cityRef.current) { // Stadt: Bild ist breiter als das Fenster, immer verschiebbar
-        const minX = Math.min(0, box.w - bw * zoom.z), minY = Math.min(0, box.h - bh * zoom.z);
+        const view = boxRef.current!, minX = Math.min(0, view.w - bw * zoom.z), minY = Math.min(0, view.h - bh * zoom.z);
         zoom.tx = Math.max(minX, Math.min(0, zoom.tx)); zoom.ty = Math.max(minY, Math.min(0, zoom.ty));
         if (scrollRef.current) scrollRef.current.value = String(minX ? Math.round((zoom.tx / minX) * 1000) : 0);
       } else {
@@ -270,8 +274,8 @@ export default function SimCanvas({ controls, onStatus, onSize, onNotice, onFxAu
     };
     const panBy = (dx: number, dy = 0) => { zoom.tx += dx; zoom.ty += dy; applyZoom(); };
     scrollApi.current = {
-      to: (f) => { const bw = parseFloat(canvas.style.width) || 1; zoom.tx = f * Math.min(0, box.w - bw * zoom.z); applyZoom(); },
-      by: (screens) => panBy(-screens * box.w),
+      to: (f) => { const bw = parseFloat(canvas.style.width) || 1; zoom.tx = f * Math.min(0, boxRef.current!.w - bw * zoom.z); applyZoom(); },
+      by: (screens) => panBy(-screens * boxRef.current!.w),
     };
     /** Zoomt um Faktor f, sodass der Punkt unter dem Mauszeiger (clientX/Y) stehen bleibt */
     const zoomAt = (clientX: number, clientY: number, f: number, quiet = false) => {
@@ -288,7 +292,9 @@ export default function SimCanvas({ controls, onStatus, onSize, onNotice, onFxAu
 
     /** Sizes the canvas to the current grid; square simulation pixels, uniformly scaled to fit the container */
     const layout = () => {
-      const s = cityRef.current ? box.h / sim.h : Math.min(box.w / sim.w, box.h / sim.h), cw = sim.w * s, ch = sim.h * s;
+      const currentBox = boxRef.current;
+      if (!currentBox) return;
+      const s = cityRef.current ? currentBox.h / sim.h : Math.min(currentBox.w / sim.w, currentBox.h / sim.h), cw = sim.w * s, ch = sim.h * s;
       if (!gfx) { canvas.width = sim.w; canvas.height = sim.h; } // mit WebGL passt gfx die Puffergröße selbst an
       overlay.width = sim.w; overlay.height = sim.h;
       for (const el of [canvas, overlay, stage]) { el.style.width = `${cw}px`; el.style.height = `${ch}px`; }
@@ -296,6 +302,7 @@ export default function SimCanvas({ controls, onStatus, onSize, onNotice, onFxAu
       cursorKey = '';
       resetZoom();
     };
+    layoutRef.current = layout;
     layout();
 
     /** Replaces the running simulation (used by import) */
@@ -433,7 +440,7 @@ export default function SimCanvas({ controls, onStatus, onSize, onNotice, onFxAu
     const onScrollKey = (e: KeyboardEvent) => {
       if (!cityRef.current || e.ctrlKey || e.metaKey || (e.target as HTMLElement)?.tagName === 'INPUT') return;
       const k = e.key.toLowerCase(), dir = k === 'a' || k === 'arrowleft' ? -1 : k === 'd' || k === 'arrowright' ? 1 : 0;
-      if (dir) { e.preventDefault(); panBy(-dir * box.w * (e.shiftKey ? 0.5 : 0.12)); }
+      if (dir) { e.preventDefault(); panBy(-dir * boxRef.current!.w * (e.shiftKey ? 0.5 : 0.12)); }
     };
     window.addEventListener('keydown', onScrollKey);
     canvas.addEventListener('pointerdown', onDown);
@@ -673,6 +680,7 @@ export default function SimCanvas({ controls, onStatus, onSize, onNotice, onFxAu
     };
     raf = requestAnimationFrame(loop);
     return () => {
+      layoutRef.current = null;
       airG?.destroy(); sim.gpuAir = null; controls.current.api = null;
       cancelAnimationFrame(raf);
       window.removeEventListener('keydown', onScrollKey);
@@ -686,7 +694,11 @@ export default function SimCanvas({ controls, onStatus, onSize, onNotice, onFxAu
       canvas.removeEventListener('contextmenu', noMenu);
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [box, gpu, canvasKey]);
+  }, [boxReady, gpu, canvasKey]);
+
+  useEffect(() => {
+    layoutRef.current?.();
+  }, [box]);
 
   return (
     <div ref={wrapRef} className={`relative flex-1 min-h-0 min-w-0 flex items-center bg-black/40 overflow-hidden ${city ? 'justify-start' : 'justify-center'}`}>
