@@ -8,7 +8,7 @@ import { Recipe } from './types';
 export function rng(seed: number) { let a = seed >>> 0; return () => { a = (a + 0x6d2b79f5) >>> 0; let t = a; t = Math.imul(t ^ (t >>> 15), t | 1); t ^= t + Math.imul(t ^ (t >>> 7), t | 61); return ((t ^ (t >>> 14)) >>> 0) / 4294967296; }; }
 export interface Prop { name: string; x: number; y: number; mirror: boolean }
 export interface Building { rows: string[]; w: number; h: number; ground: number; recipe: string; storeys: number; /** Möbel für die hochaufgelöste Darstellung (Weltpixel-Koordinaten) */ props: Prop[] }
-const MARGIN = 3; // Platz für Balkone links und rechts
+export const MARGIN = 3; // Platz für Balkone links und rechts
 
 export function assemble(r: Recipe, seed: number): Building {
   const R = rng(seed * 7919 + r.id), ri = (a: number, b: number) => a + Math.floor(R() * (b - a + 1));
@@ -132,7 +132,7 @@ export function assemble(r: Recipe, seed: number): Building {
   const roofY = topSlab - 1;
   if (roofPart) stamp(roofPart, x0, roofY - roofPart.h + 1);
   const ry = r.roof === 'flat' ? roofY - 1 : roofY - (roofPart ? roofPart.h : 0); // Flachdach: Aufbauten stehen direkt auf der Dachhaut
-  if (r.plant) stamp(ROOF_EXTRAS.find((p) => p.id === 'plant_box')!, x0 + 2, ry - 2);
+  if (r.plant) stamp(ROOF_EXTRAS.find((p) => p.id === 'plant_box')!, x0 + (r.tank ? 10 : 2), ry - 2);
   if (r.antenna) stamp(ROOF_EXTRAS.find((p) => p.id === 'antenna')!, x0 + (w >> 1), ry - 5);
   if (r.roof === 'gable' && w > 12) stamp(ROOF_EXTRAS.find((p) => p.id === 'chimney')!, x0 + (w >> 2), (roofPart ? roofY - roofPart.h : roofY) - 5);
   let rows = c.map((row) => row.join(''));

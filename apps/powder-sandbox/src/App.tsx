@@ -96,9 +96,12 @@ export default function App() {
   const setTab = useCallback((c: Category) => { setTabRaw(c); saveUi(slotRef.current, { tab: c }); }, []);
   const controls = useRef<Controls>({ airMode, selected, tool, size, paused, view, gfx: gfxEff, stepOnce: false, clear: false, exportReq: false, importSim: null, generate: null });
   const fileRef = useRef<HTMLInputElement>(null);
+  const cityOn = useRef(false);
   const worldRef = useRef(world);
   worldRef.current = world;
 
+  controls.current.onCity = (on, w, h) => { cityOn.current = on; setWorld({ w, h }); };
+  controls.current.onExitCity = () => { loadWorld(slotRef.current, true); };
   useEffect(() => { Object.assign(controls.current, { edges, airMode, selected, tool, size, paused, view, gfx: gfxEff, logicRule: logicCfg[selected] }); }, [edges, airMode, selected, tool, size, paused, view, gfxEff, logicCfg]);
 
   const setSize = useCallback((n: number) => setSizeState(Math.max(1, Math.min(30, n))), []);
@@ -108,6 +111,8 @@ export default function App() {
   const clear = () => { controls.current.clear = true; };
   // Generate a world from the seed field (empty = random seed); the seed that was used is shown in the status line
   const generate = () => { const n = parseInt(seed, 10); controls.current.generate = Number.isFinite(n) && n > 0 ? n : 0; };
+  // City Destroy (roher Modus): vorher die Sandbox-Welt sichern, dann Stadt erzeugen; die Stadt selbst wird nicht automatisch gespeichert
+  const startCity = () => { saveWorld(true); const n = parseInt(seed, 10); controls.current.city = Number.isFinite(n) && n > 0 ? n : 0; };
   // Export pauses the simulation first, so the saved state is exactly what is on screen
   const exportSave = () => { setPaused(true); controls.current.paused = true; controls.current.exportReq = true; };
   const importSave = () => { fileRef.current?.click(); };
@@ -152,7 +157,10 @@ export default function App() {
   const loadWorld = async (sl: string, emptyIfNone: boolean) => {
     try {
       const r = await getKV(`world.${sl}`);
-      if (!r) { if (emptyIfNone) controls.current.clear = true; return; }
+      if (!r) { // ohne Spielstand: leere Welt (aus dem Stadtmodus heraus in Normalgröße)
+        if (emptyIfNone) { if (cityOn.current) { controls.current.resize = { w: WORLD_W, h: WORLD_H }; setWorld({ w: WORLD_W, h: WORLD_H }); } else controls.current.clear = true; }
+        return;
+      }
       const { sim } = await parseSnapshotBytes(await gunzip(r.data, r.gz));
       controls.current.importSim = sim;
       setWorld({ w: sim.w, h: sim.h });
@@ -271,7 +279,7 @@ export default function App() {
         <SimCanvas controls={controls} onStatus={setStatus} onSize={bumpSize} onNotice={showNotice}
           onFxAutoOff={() => { setGfx({ fx: false }); showNotice('Graphics effects turned off to keep the frame rate (V turns them back on)'); }} />
         <SideBar expert={expert} status={status} act={act} undo={undo} redo={redo} airMode={airMode} setAirMode={setAirMode} controls={controls} loadSlot={loadSlot} exportSave={exportSave} importSave={importSave} notice={showNotice} worlds={worldsApi}
-          tool={tool} setTool={setTool} clear={clear} seed={seed} setSeed={setSeed} generate={generate} world={world} applyWorld={applyWorld} gfx={gfxEff} setGfx={setGfx} edges={edges} setEdges={setEdges} />
+          tool={tool} setTool={setTool} clear={clear} seed={seed} setSeed={setSeed} generate={generate} startCity={startCity} world={world} applyWorld={applyWorld} gfx={gfxEff} setGfx={setGfx} edges={edges} setEdges={setEdges} />
       </div>
       <Toolbar expert={expert} setExpert={setExpert} key={slot} zoomBy={(f) => { controls.current.zoomBy = f; }} recentKey={`cellsibar.recent.${slot || 'x'}`} tool={tool} setTool={setTool} resetZoom={() => { controls.current.zoomReset = true; }} tab={tab} setTab={setTab} selected={selected} setSelected={pick}
         logicCfg={logicCfg} setLogicCfg={(k, r) => setLogicCfg((c) => ({ ...c, [k]: r }))}
