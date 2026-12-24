@@ -29,7 +29,7 @@ const U_BYTES = 64;
 const VEL = TF * CELL, INK = 0.25;
 
 const SHADER = /* wgsl */ `
-struct PP { w:u32, h:u32, dt:f32, mode:u32, tf:f32, cell:f32, kpor:f32, kliq:f32, grav:f32, kappa:f32, relax:f32, tmax:f32, vscale:f32, drag:f32, nu:f32 };
+struct PP { w:u32, h:u32, dt:f32, mode:u32, tf:f32, cell:f32, kpor:f32, kliq:f32, grav:f32, kappa:f32, relax:f32, tmax:f32, vscale:f32, drag:f32, nu:f32, edges:u32 };
 @group(0) @binding(0) var<uniform> P: PP;
 @group(0) @binding(1) var<storage,read> src: array<vec4f>;
 @group(0) @binding(2) var<storage,read_write> dst: array<vec4f>;
@@ -50,7 +50,11 @@ fn mm(a:vec4f, b:vec4f)->vec4f { return select(vec4f(0.0), sign(a) * min(abs(a),
 fn face(x:i32, y:i32, dx:i32, dy:i32, q:vec4f)->vec4f {
   var d = 0u; if (dy != 0) { d = 1u; } let sg = f32(dx + dy);
   var ql = q; var qr: vec4f;
-  if (!inDom(x + dx, y + dy)) { qr = q; }
+  if (!inDom(x + dx, y + dy)) {
+    let isOpen = (dx != 0 && (P.edges & 1u) != 0u) || (dy < 0 && (P.edges & 2u) != 0u) || (dy > 0 && (P.edges & 4u) != 0u);
+    if (isOpen) { qr = vec4f(1.0, 0.0, 0.0, 1.0 / (G - 1.0)); }
+    else { qr = q; if (dx != 0) { qr.y = -q.y; } if (dy != 0) { qr.z = -q.z; } }
+  }
   else if (isS(x + dx, y + dy)) { qr = q; if (dx != 0) { qr.y = -q.y; } if (dy != 0) { qr.z = -q.z; } }
   else {
     qr = at(x + dx, y + dy);
@@ -164,7 +168,7 @@ export class GpuAir {
   private baseP: Float32Array; private baseU: Float32Array; private baseV: Float32Array; private baseH: Float32Array; // Zustand der GPU (primitiv) laut letztem Rücklesen
   private sentP: Float32Array; private sentU: Float32Array; private sentV: Float32Array; private sentH: Float32Array; // CPU-Spiegel zum Sendezeitpunkt
   private sentMask: Uint8Array; private mask: Uint8Array; private deltaData: Float32Array; private maskData: Uint32Array; private porData: Uint32Array;
-  private inflight = false; private ready = false; private frames = 0; private idle = false; lastSub = 0; failed = false;
+  private inflight = false; private ready = false; private frames = 0; private idle = false; private edgeMask = 0; lastSub = 0; failed = false;
 
   constructor(res: GpuResources, P: AirPipes, sim: Sim) {
     this.d = res.device; this.q = this.d.queue; this.P = P; this.cw = sim.cw; this.ch = sim.ch; const n = (this.n = sim.cw * sim.ch);
@@ -204,7 +208,7 @@ export class GpuAir {
 
   private uni(k: number, dt: number, mode: number) {
     const b = new ArrayBuffer(U_BYTES), u = new Uint32Array(b), f = new Float32Array(b);
-    u[0] = this.cw; u[1] = this.ch; f[2] = dt; u[3] = mode; f[4] = TF; f[5] = CELL; f[6] = airCfg.porous; f[7] = airCfg.porousLiq; f[8] = 0.01; f[9] = 0.15; f[10] = 0.003 / TF; f[11] = TMAX; f[12] = VEL; f[13] = airCfg.airDrag; f[14] = airCfg.airVisc;
+    u[0] = this.cw; u[1] = this.ch; f[2] = dt; u[3] = mode; f[4] = TF; f[5] = CELL; f[6] = airCfg.porous; f[7] = airCfg.porousLiq; f[8] = 0.01; f[9] = 0.15; f[10] = 0.003 / TF; f[11] = TMAX; f[12] = VEL; f[13] = airCfg.airDrag; f[14] = airCfg.airVisc; u[15] = this.edgeMask;
     this.q.writeBuffer(this.ub[k], 0, b);
   }
 
@@ -222,6 +226,7 @@ export class GpuAir {
 
   private submit(sim: Sim) {
     const n = this.n, { pres, vx, vy, hv, block, powCnt, liqCnt } = sim;
+    this.edgeMask = (sim.openEdges.walls ? 1 : 0) | (sim.openEdges.ceil ? 2 : 0) | (sim.openEdges.floor ? 4 : 0);
     // Wandkarte: 1 = Wand, 2 = gerade frei geworden (GPU-Zelle startet als Umgebungsluft), 0 = Luft
     let maskChanged = false;
     for (let c = 0; c < n; c++) {

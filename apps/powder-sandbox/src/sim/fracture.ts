@@ -10,6 +10,8 @@ export interface FractureProfile {
   heatRate: number;
 }
 
+export const FRACTURE_STRENGTH_SCALE = 0.5;
+
 export function fractureClass(mode: 'brittle' | 'ductile' | 'fibrous' | undefined, key: string): FractureClass {
   if (mode === 'brittle') return 0;
   if (mode === 'ductile') return 1;
@@ -22,7 +24,7 @@ export function fractureClass(mode: 'brittle' | 'ductile' | 'fibrous' | undefine
 export function fractureStrength(explicit: number | undefined, density: number, explosive: boolean, shade = 128): number {
   const base = explicit !== undefined ? explicit * (explosive ? 1 : 2.5) : 12 + density / 500;
   const boundedDensity = Math.max(0, Math.min(255, shade));
-  return Math.max(1.9, base * (0.8 + 0.4 * (boundedDensity / 255)));
+  return Math.max(0.95, base * (0.8 + 0.4 * (boundedDensity / 255)) * FRACTURE_STRENGTH_SCALE);
 }
 
 export function fractureProfile(cls: FractureClass | number, strength: number): FractureProfile {
@@ -46,5 +48,5 @@ export function fractureCrackDamage(profile: FractureProfile, alignment: number)
 
 export function fracturePressureTake(p: number, strength: number): number {
   if (!Number.isFinite(p) || !Number.isFinite(strength)) return 0;
-  return Math.min(Math.abs(p), 0.02 * Math.max(1.9, strength));
+  return Math.min(Math.abs(p), 0.02 * Math.max(0.95, strength));
 }

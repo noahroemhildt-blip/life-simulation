@@ -5,6 +5,7 @@ const ok = (n, c) => console.log((c ? 'OK  ' : 'FEHLER ') + n);
 const CELL = require(dir + '/engine.js').CELL;
 function tube() {
   const w = 480, h = 320, s = new Sim(w, h), cy = 160, x0 = 40, x1 = 200, half = 12;
+  s.openEdges = { floor: true, walls: true, ceil: true };
   for (let x = x0; x <= x1; x++) for (let t = 0; t < 6; t++) { s.place((cy - half - 1 - t) * w + x, ID.WALL, 22); s.place((cy + half + t) * w + x, ID.WALL, 22); }
   for (let y = cy - half - 6; y < cy + half + 6; y++) for (let t = 0; t < 6; t++) s.place(y * w + x0 - 1 - t, ID.WALL, 22);
   const cw = s.cw, N = cw * s.ch, pk = new Float32Array(N);
@@ -16,6 +17,7 @@ function tube() {
 }
 function bend() {
   const w = 400, h = 320, s = new Sim(w, h), half = 12;
+  s.openEdges = { floor: true, walls: true, ceil: true };
   const box = (xa, ya, xb, yb) => { for (let y = ya; y <= yb; y++) for (let x = xa; x <= xb; x++) s.place(y * w + x, ID.WALL, 22); };
   box(34, 200 - half - 6, 240 - half - 1, 200 - half - 1); box(34, 200 + half, 240 + half + 6, 200 + half + 5); box(34, 200 - half - 6, 39, 200 + half + 5);
   box(240 - half - 6, 60, 240 - half - 1, 200 - half - 1); box(240 + half + 1, 60, 240 + half + 6, 200 + half + 5);
