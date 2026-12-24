@@ -29,13 +29,13 @@ export const LEGEND: Record<string, Mat> = {
   'C': { key: 'CURT', fallback: 'GLAS', name: 'glass-aluminium facade', color: [120, 170, 200], burn: 'none' },
   'A': { key: 'ALUM', fallback: 'ALUM', name: 'aluminium / sheet metal', color: [190, 195, 200], burn: 'none' },
   'z': { key: 'TILE', fallback: 'BRCK', name: 'roof tile', color: [190, 90, 60], burn: 'none' },
-  'u': { key: 'BITU', fallback: 'TAR', name: 'bitumen roofing', color: [40, 40, 45], burn: 'high' },
-  'i': { key: 'INSU', fallback: 'GYPS', name: 'mineral wool', color: [230, 215, 120], burn: 'none' },
+  'u': { key: 'BITU', fallback: 'ASPH', name: 'bitumen roofing', color: [40, 40, 45], burn: 'high' },
+  'i': { key: 'INSU', fallback: 'PLST', name: 'mineral wool', color: [230, 215, 120], burn: 'none' },
   'e': { key: 'ELEC', fallback: 'PLST', name: 'electronics', color: [60, 160, 90], burn: 'mid' },
   // Innenausbau
   'D': { key: 'DOOR', fallback: 'WOOD', name: 'wooden door', color: [120, 80, 40], burn: 'mid' },
   'd': { key: 'SDOR', fallback: 'STEL', name: 'steel door', color: [110, 120, 140], burn: 'none' },
-  'y': { key: 'DRYW', fallback: 'GYPS', name: 'plasterboard partition', color: [225, 225, 215], burn: 'low' },
+  'y': { key: 'DRYW', fallback: 'PLST', name: 'plasterboard partition', color: [225, 225, 215], burn: 'low' },
   'c': { key: 'CARP', fallback: 'PLST', name: 'carpet', color: [90, 60, 110], burn: 'mid' },
   'l': { key: 'FLOR', fallback: 'WOOD', name: 'parquet / planks', color: [175, 130, 80], burn: 'high' },
   // Einrichtung

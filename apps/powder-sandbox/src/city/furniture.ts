@@ -51,7 +51,7 @@ export const SPRITES: Record<string, string[]> = {
   // Technik
   hvac3: ['HHH', 'HeH', 'HHH'],
   gcyl2: ['gg', 'gg', 'gg'],
-  oiltank3: ['OOO', 'OOO', 'OOO'],
+  oiltank3: ['999', '9O9', '999'],
   elbox2: ['9e', '9e', '99'],
   // Laden und Lager
   clothrack6: ['999999', 's1s3s2', 's1s3s2', '9....9'],

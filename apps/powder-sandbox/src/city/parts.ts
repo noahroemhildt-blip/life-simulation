@@ -66,9 +66,9 @@ export const FURNITURE: Part[] = Object.entries(SPRITES).map(([id, rows]) => mk(
 
 // ───────────────────────── Fahrzeuge ─────────────────────────
 export const VEHICLES: Part[] = [
-  mk('car', 'vehicle', 'Car', ['.VV.', 'VVVf'], { fire: [0.1, 0.2] }),
-  mk('van', 'vehicle', 'Van', ['.VVV.', 'VVVVf'], { fire: [0.1, 0.2] }),
-  mk('truck', 'vehicle', 'Truck', ['.....VV.', 'AAAA.VVf', 'VVVVVVVf'], {}),
+  mk('car', 'vehicle', 'Car', ['.VV.', 'VfVV'], { fire: [0.1, 0.2] }),
+  mk('van', 'vehicle', 'Van', ['.VVV.', 'VVfVV'], { fire: [0.1, 0.2] }),
+  mk('truck', 'vehicle', 'Truck', ['.....VV.', 'AAAA.VVV', 'VVVfVVVV'], {}),
 ];
 
 // ───────────────────────── Treppen, Schächte ─────────────────────────
@@ -90,8 +90,10 @@ export const SHAFTS: Part[] = [
 // ───────────────────────── Dächer ─────────────────────────
 /** Flachdach auf der obersten Decke: Bitumen, Attika 1 px an beiden Enden, optional Wassertank 4 × 2 */
 export const roofFlat = (w: number, tank = false): Part => {
-  const rows = ['#' + '.'.repeat(w - 2) + '#', 'u'.repeat(w)];
-  if (tank) { const t = '..' + 'W'.repeat(4) + '.'.repeat(Math.max(0, w - 6)); rows.unshift(t.slice(0, w), t.slice(0, w), t.slice(0, w)); rows.splice(3, 1); }
+  const pad = (r: string) => r.padEnd(w, '.').slice(0, w);
+  const edge = (r: string) => (pad(r).slice(0, w - 1) + '#');
+  // Wassertank: Stahlhülle 1 px (6 × 3) mit Wasser innen, steht auf der Dachhaut; die Unterkante der Hülle liegt in der Attika-Zeile
+  const rows = tank && w >= 12 ? [pad('.SSSSSS'), pad('.SWWWWS'), edge('#SSSSSS'), 'u'.repeat(w)] : ['#' + '.'.repeat(w - 2) + '#', 'u'.repeat(w)];
   return mk(`roof_flat${w}${tank ? 't' : ''}`, 'roof', 'Flat roof (bitumen, parapet)', rows);
 };
 /** Satteldach auf der obersten Balkenlage: Holzstuhl, Ziegel außen, Höhe = halbe Breite */
@@ -182,7 +184,7 @@ const out = (c: string[][]) => c.map((r) => r.join(''));
 /** Tankstelle: Dach auf zwei Stützen, zwei Zapfsäulen, im Boden zwei Tanks in Betonwanne */
 export const GAS_STATION = ((): Part => {
   const c = canvas(14, 9); rect(c, 0, 0, 14, 1, 'A'); rect(c, 0, 1, 1, 3, 'S'); rect(c, 13, 1, 1, 3, 'S');
-  rect(c, 4, 2, 1, 2, 'f'); rect(c, 9, 2, 1, 2, 'f'); rect(c, 0, 4, 14, 1, 'P');
+  rect(c, 3, 2, 3, 2, 'k'); c[3][4] = 'f'; rect(c, 8, 2, 3, 2, 'k'); c[3][9] = 'f'; rect(c, 0, 4, 14, 1, 'P'); // Zapfsäule: Gehäuse mit Benzin innen
   box(c, 1, 5, 12, 4, '#'); rect(c, 2, 6, 4, 2, 'f'); rect(c, 8, 6, 4, 2, 'f');
   return mk('gas_station', 'special', 'Filling station (canopy, pumps, underground tanks)', out(c), { ground: 4 });
 })();
