@@ -135,6 +135,10 @@ export default function SimCanvas({ controls, onStatus, onSize, onNotice, onFxAu
   const overlayRef = useRef<HTMLCanvasElement>(null);
   const stageRef = useRef<HTMLDivElement>(null);
   const [box, setBox] = useState<{ w: number; h: number } | null>(null);
+  const boxReady = box !== null;
+  const boxRef = useRef(box);
+  boxRef.current = box;
+  const layoutRef = useRef<(() => void) | null>(null);
   const simRef = useRef<Sim | null>(null);
   const toolsRef = useRef<Tools>({ hist: new History(), clip: null, sel: null, paste: null });
   // WebGPU wird einmalig vorbereitet (async); bis dahin (undefined) startet die Zeichenschleife nicht, weil ein Canvas nur einen Kontexttyp haben kann
@@ -261,7 +265,9 @@ export default function SimCanvas({ controls, onStatus, onSize, onNotice, onFxAu
 
     /** Sizes the canvas to the current grid; square simulation pixels, uniformly scaled to fit the container */
     const layout = () => {
-      const s = Math.min(box.w / sim.w, box.h / sim.h), cw = sim.w * s, ch = sim.h * s;
+      const currentBox = boxRef.current;
+      if (!currentBox) return;
+      const s = Math.min(currentBox.w / sim.w, currentBox.h / sim.h), cw = sim.w * s, ch = sim.h * s;
       if (!gfx) { canvas.width = sim.w; canvas.height = sim.h; } // mit WebGL passt gfx die Puffergröße selbst an
       overlay.width = sim.w; overlay.height = sim.h;
       for (const el of [canvas, overlay, stage]) { el.style.width = `${cw}px`; el.style.height = `${ch}px`; }
@@ -269,6 +275,7 @@ export default function SimCanvas({ controls, onStatus, onSize, onNotice, onFxAu
       cursorKey = '';
       resetZoom();
     };
+    layoutRef.current = layout;
     layout();
 
     /** Replaces the running simulation (used by import) */
@@ -621,6 +628,7 @@ export default function SimCanvas({ controls, onStatus, onSize, onNotice, onFxAu
     };
     raf = requestAnimationFrame(loop);
     return () => {
+      layoutRef.current = null;
       airG?.destroy(); sim.gpuAir = null; controls.current.api = null;
       cancelAnimationFrame(raf);
       canvas.removeEventListener('webglcontextlost', onGlLost); canvas.removeEventListener('webglcontextrestored', onGlRestored); document.removeEventListener('visibilitychange', onVis);
@@ -633,7 +641,11 @@ export default function SimCanvas({ controls, onStatus, onSize, onNotice, onFxAu
       canvas.removeEventListener('contextmenu', noMenu);
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [box, gpu, canvasKey]);
+  }, [boxReady, gpu, canvasKey]);
+
+  useEffect(() => {
+    layoutRef.current?.();
+  }, [box]);
 
   return (
     <div ref={wrapRef} className="flex-1 min-h-0 min-w-0 flex items-center justify-center bg-black/40 overflow-hidden">

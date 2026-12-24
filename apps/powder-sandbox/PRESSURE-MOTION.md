@@ -6,6 +6,12 @@
 - Pulver und Flüssigkeiten koppeln standardmäßig relativ und begrenzt an die Luft. Mitbewegte Teilchen verstärken den Wind nicht selbst.
 - Kontaktstöße berücksichtigen beide Geschwindigkeiten und Massen. Nur die schließende Normalkomponente wird übertragen; Impuls bleibt erhalten, Energie nimmt nicht zu.
 - Flüssigkeiten bevorzugen beim blockierten Ausweichen ihre Bewegungsrichtung. Pixelaustausch und Dichteschichtung bleiben erhalten; keine kompressible Flüssigkeitsdichte.
+- Poröse kohäsive Pulver nehmen kompatible Flüssigkeit abhängig von Benetzbarkeit und Sättigung auf; nicht aufgenommene Flüssigkeit bleibt als Partikel erhalten. Schmelzen werden nicht als Feuchte gespeichert.
+- Die Festigkeitswerte aller Materialien sind global halbiert; relative Materialklassen und ihr Bruchverhalten bleiben erhalten.
+- Luftdruck wird an offenen Seiten-, Decken- und Bodenrändern abgeführt. Geschlossene Ränder reflektieren den Normalfluss, und geschlossene Luftkammern behalten ihre Druckbilanz.
+- Die Kernspaltungswirkung nutzt den Energievergleich von rund 200 MeV je Spaltung bzw. 80 TJ/kg gegenüber 4,6 MJ/kg TNT. Die Anzeige-/Gameplay-Druckskalierung komprimiert das Verhältnis mit der vierten Wurzel und bleibt innerhalb des Drucklimits.
+- Powder Toy ergänzt bei einer Plutoniumspaltung lokal `10 * CFDS` Druckeinheiten; das ist eine qualitative Gameplay-Referenz, keine SI-Umrechnung.
+- Toolbar- und Containergrößenänderungen skalieren nur die Darstellung; Simulations- und Luftsolverzustand bleiben erhalten.
 - Der Ruhe-Schnellpfad überspringt Teilchen nicht mehr, wenn lokaler Wind oder ein Druckgefälle anliegt.
 - GPU-Luft verwendet die Summe der zweidimensionalen Wellengeschwindigkeiten. Bei Rückstau bleibt CFL ≤ 0,3 und das Budget ≤ 72 Teilschritte; überzählige Simulationszeit wird verworfen statt instabil nachgeholt. Dies kann bei langsamer GPU die Luftentwicklung verlangsamen.
 
