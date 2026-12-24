@@ -62,7 +62,7 @@ export function assemble(r: Recipe, seed: number): Building {
   cores.sort((p, q) => p.l - q.l);
   const segs: [number, number][] = []; { let a = x0 + 1; for (const k of cores) { segs.push([a, k.l - 1]); a = k.r + 1; } segs.push([a, xr - 1]); }
   const noWalls = r.id === 5 || r.id === 7 || !!r.openFacade;
-  const WEIGHT: Record<string, number> = { office_open14: 4, office_open10: 3, office_boss10: 3, meeting12: 2, reception10: 1, breakroom9: 1, copy6: 1, archive9: 0.7, wc8: 1, lobby14: 2, corridor8: 1 };
+  const WEIGHT: Record<string, number> = { office_open16: 4, office_open10: 3, office_boss16: 3, meeting14: 2, reception10: 1, breakroom11: 1, copy8: 1, nook6: 0.6, archive10: 0.7, wc11: 1, lobby14: 2, corridor8: 1 };
   const pickRoom = (opts: Part[]): Part => { const tot = opts.reduce((q, p) => q + (WEIGHT[p.id] ?? 1), 0); let v = R() * tot; for (const p of opts) { v -= WEIGHT[p.id] ?? 1; if (v <= 0) return p; } return opts[0]; };
   const wallCh = r.bearing ?? 'y';
   const wallH = new Set<number>(); // Spalten tragender/trennender Wände (für Stützen-Überspringen)

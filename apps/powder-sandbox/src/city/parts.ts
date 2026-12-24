@@ -2,7 +2,7 @@
  * City Destroy – Modelle aller Bauteile (Seitenschnitt, 1 px = 1 m, Wände und Decken 1 px dick).
  * Raster: Zeile 0 oben. Zeichen siehe legend.ts. Raumvorlagen enthalten nur die lichte Höhe (3 Zeilen); der Fußboden ist die Decke darunter.
  */
-export type Group = 'room' | 'stair' | 'shaft' | 'roof' | 'balcony' | 'shop' | 'park' | 'bridge' | 'street' | 'special' | 'vehicle' | 'hall';
+export type Group = 'room' | 'stair' | 'shaft' | 'roof' | 'balcony' | 'shop' | 'park' | 'bridge' | 'street' | 'special' | 'vehicle' | 'hall' | 'furniture';
 export interface Part {
   id: string; group: Group; name: string; w: number; h: number; rows: string[];
   /** Nutzung/Raumart, steuert die Auswahl im Generator */
@@ -14,46 +14,49 @@ export interface Part {
   /** Zeile, in der die Geländeoberfläche liegt (Zeilen darunter liegen unter der Erde); nur bei Bauteilen, die ins Gelände reichen */
   ground?: number;
 }
+import { SPRITES, compose, rowOf, Item } from './furniture';
 const mk = (id: string, group: Group, name: string, rows: string[], extra: Partial<Part> = {}): Part => ({ id, group, name, w: rows[0].length, h: rows.length, rows, ...extra });
 /** Rechteck aus einem Zeichen */
 const fill = (w: number, h: number, c: string) => Array.from({ length: h }, () => c.repeat(w));
 
-// ───────────────────────── Raumvorlagen (lichte Höhe 4, Breite 6–14) ─────────────────────────
-// Seitenschnitt: Zeile 3 steht auf dem Fußboden. Lampen (o) hängen an der Decke, Bilder/Tafeln (p) an der Wand.
-const room = (id: string, name: string, use: string, rows: string[], fire: [number, number]) => mk(id, 'room', name, rows, { use, fire });
+// ───────────────────────── Raumvorlagen (lichte Höhe 4, aus Möbel-Sprites zusammengesetzt, siehe furniture.ts) ─────────────────────────
+const room = (id: string, name: string, use: string, w: number, items: Item[], fire: [number, number]) => mk(id, 'room', name, use === 'store' ? compose(w, items).filter((r, i, a) => /[^.]/.test(r) || a.slice(0, i).some((q) => /[^.]/.test(q))) : compose(w, items), { use, fire }); // Lagerräume: leere Kopfzeile weg, damit gestapelte Regale ohne Lücke aufeinanderstehen
 export const ROOMS: Part[] = [
   // Wohnen
-  room('living12', 'Living room (sofa, TV, bookcase, plant)', 'living', ['....o...o...', 'bb.pp...vv.n', 'bbs.....FF.n', 'bbssssF.FFFn'], [0.25, 0.6]),
-  room('living9', 'Living room small', 'living', ['...o.....', 'bb.pp.vv.', 'bbs...FF.', 'bbsssFFFF'], [0.25, 0.6]),
-  room('bedroom10', 'Bedroom (wardrobe, double bed, night stand)', 'living', ['...o...o..', 'FF.....pp.', 'FF.F.....o', 'FF.FmmmmmF'], [0.2, 0.5]),
-  room('bedroom7', 'Child room (shelf, bed, desk)', 'living', ['..o....', 'bb..pp.', 'bb.F..o', 'bbFFmmF'], [0.2, 0.5]),
-  room('kitchen9', 'Kitchen (fridge, cabinets, hood, table)', 'living', ['..o...o..', 'kFFkF....', 'kk.....FF', 'kkFkF.sFF'], [0.3, 0.6]),
-  room('bath7', 'Bathroom (tub, toilet, mirror)', 'living', ['..o....', '.GG....', '.....I.', 'IIII.II'], [0, 0.1]),
+  room('living12', 'Living room (bookcase, sofa)', 'living', 12, [['bookshelf5', 0], ['sofa7', 5], ['clight', 8, 0]], [0.25, 0.6]),
+  room('living9', 'Living room (TV unit, armchair)', 'living', 9, [['tvbench5', 0], ['tv5', 0, 0], ['armchair4', 5], ['clight', 7, 0]], [0.25, 0.6]),
+  room('bedroom13', 'Bedroom (wardrobe, bed, night stand)', 'living', 13, [['wardrobe3', 0], ['bed8', 3], ['nightstand2', 11], ['clight', 12, 1], ['clight', 6, 0]], [0.2, 0.5]),
+  room('kidroom10', 'Child room (desk, chair, shelf)', 'living', 10, [['monitor3', 1], ['desk5', 0], ['chair3', 5], ['bookshelf3', 7], ['clight', 5, 0]], [0.2, 0.5]),
+  room('kitchen10', 'Kitchen (fridge, cabinets, table)', 'living', 10, [['fridge2', 0], ['wallcab4', 2, 0], ['cabinet4', 2], ['ktable4', 6], ['clight', 6, 0]], [0.3, 0.6]),
+  room('bath8', 'Bathroom (tub, toilet, mirror)', 'living', 8, [['tub5', 0], ['toilet3', 5], ['mirror2', 5, 0], ['clight', 2, 0]], [0, 0.05]),
   // Flur, Eingang
-  room('corridor8', 'Corridor (coat rack, plant, bench)', 'hall', ['..o...o.', '.pp.pp..', 'n......n', 'n.FFF..n'], [0, 0.4]),
-  room('lobby14', 'Lobby (reception desk, sofas, plants)', 'hall', ['...o....o...o.', '.n..pppp..vv.n', '.n.FFFe..s...n', 'nnFFFFF.ssss.n'], [0, 0.35]),
+  room('corridor8', 'Corridor (plant, bench, picture)', 'hall', 8, [['plant3', 0], ['bench4', 3], ['picture3', 3, 0], ['plant1', 7], ['clight', 7, 0]], [0, 0.4]),
+  room('lobby14', 'Lobby (plant, reception desk, armchair)', 'hall', 14, [['plant3', 0], ['recdesk7', 3], ['armchair4', 10], ['clight', 5, 0], ['clight', 12, 0]], [0, 0.35]),
   // Büro
-  room('office_open14', 'Open-plan office (desks, monitors, chairs)', 'office', ['..o....o....o.', '.v...v...v...p', 'FFFs.FFFs.FFF.', 'F.Fs.F.Fs.F.F.'], [0.2, 0.4]),
-  room('office_open10', 'Open-plan office small', 'office', ['..o....o..', '.v...v..pp', 'FFFs.FFF..', 'F.Fs.F.F..'], [0.2, 0.4]),
-  room('office_boss10', 'Manager office (bookcase, desk, plant)', 'office', ['...o....o.', 'bb.pp..v.n', 'bb..sFFF.n', 'bb..sF.F.n'], [0.25, 0.5]),
-  room('meeting12', 'Meeting room (long table, chairs, screen, board)', 'office', ['...o....o...', '.pppp...vv..', 'sFFFFFFFFFFs', 's.F......F.s'], [0.1, 0.35]),
-  room('reception10', 'Reception (desk, seating)', 'office', ['...o....o.', '.pppp..n..', '..FFe..s.n', '..FFF.sss.'], [0.1, 0.4]),
-  room('breakroom9', 'Break room (coffee machine, table)', 'office', ['..o...o..', 'kkk.pp...', 'kkk...sFF', 'kkk...sF.'], [0.15, 0.4]),
-  room('copy6', 'Copy room (printers, paper)', 'office', ['..o...', '.pp...', 'kkk.p.', 'kkkFp.'], [0.2, 0.5]),
-  room('archive9', 'Archive (shelving, files, books)', 'office', ['FpbpFbpbF', 'FpppFbbpF', 'FbpbFpbpF', 'FpbpFbppF'], [0.8, 1]),
-  room('wc8', 'Toilets (stalls, washbasins, mirror)', 'office', ['..o...o.', '.GG..GG.', 'I..I..I.', 'II.II.II'], [0, 0.05]),
+  room('office_open16', 'Open-plan office (2 workstations)', 'office', 16, [['desk5', 0], ['monitor3', 1], ['chair3', 5], ['desk5', 8], ['monitor3', 9], ['chair3', 13], ['clight', 4, 0], ['clight', 12, 0]], [0.2, 0.4]),
+  room('office_open10', 'Workstation with file cabinet', 'office', 10, [['desk5', 0], ['monitor3', 1], ['chair3', 5], ['filecab2', 8], ['clight', 4, 0]], [0.2, 0.4]),
+  room('office_boss16', 'Manager office (bookcase, plant, desk)', 'office', 16, [['bookshelf5', 0], ['plant3', 5], ['desk5', 8], ['monitor3', 9], ['chair3', 13], ['clight', 4, 0]], [0.25, 0.5]),
+  room('meeting14', 'Meeting room (long table, board)', 'office', 14, [['chair3', 0], ['conftable8', 3], ['chair3', 11], ['board5', 3, 0], ['clight', 9, 0]], [0.1, 0.35]),
+  room('reception10', 'Reception (desk, plant)', 'office', 10, [['recdesk7', 0], ['plant3', 7], ['clight', 4, 0]], [0.1, 0.4]),
+  room('breakroom11', 'Break room (coffee, fridge, table)', 'office', 11, [['cabinet4', 0], ['coffee2', 1, 0], ['fridge2', 4], ['ktable4', 7], ['clight', 6, 0]], [0.15, 0.4]),
+  room('copy8', 'Copy room (copier, cabinet, plant)', 'office', 8, [['copier4', 0], ['filecab2', 5], ['plant1', 7], ['clight', 4, 0]], [0.2, 0.5]),
+  room('nook6', 'Office nook (plant, cabinet)', 'office', 6, [['plant3', 0], ['filecab2', 4], ['clight', 3, 0]], [0.1, 0.3]),
+  room('archive10', 'Archive (shelving with files)', 'office', 10, [['files5', 0], ['files5', 5]], [0.8, 1]),
+  room('wc11', 'Toilets (stalls, washbasin, mirror)', 'office', 11, [['toilet3', 0], ['divider3', 3], ['toilet3', 4], ['divider3', 7], ['sink3', 8], ['mirror2', 9, 0], ['clight', 5, 0]], [0, 0.05]),
   // Technik
-  room('server9', 'Server room (racks, ducts)', 'tech', ['HHHHHHHHH', 'ee.ee.ee.', 'ev.ev.ev.', 'ee.ee.ee.'], [0.5, 0.7]),
-  room('plant10', 'Plant room (pipes, boiler, tank)', 'tech', ['qqqqqqqqqq', 'HHH.gg.OO.', 'HHH.gg.OOe', 'HHHegg.OOe'], [0.1, 0.5]),
+  room('server11', 'Server room (racks, duct)', 'tech', 11, [[rowOf('H', 11), 0, 0], ['rack3', 0], ['rack3', 4], ['rack3', 8]], [0.4, 0.7]),
+  room('plant12', 'Plant room (pipes, air handler, tanks)', 'tech', 12, [[rowOf('q', 12), 0, 0], ['hvac3', 0], ['gcyl2', 4], ['oiltank3', 7], ['elbox2', 10]], [0.1, 0.5]),
   // Lager und Laden
-  room('store10', 'Warehouse bay (pallets, crates)', 'store', ['xxxx.xxxx.', 'xYxx.xpxx.', 'xxxx.xxYx.', 'xxxx.xxxx.'], [0.6, 0.85]),
-  room('store7', 'Warehouse bay narrow', 'store', ['xxx.xxx', 'xYx.xpx', 'xxx.xxx', 'xxx.xxx'], [0.6, 0.85]),
-  room('gasstore6', 'Gas cylinder store', 'store', ['gg.gg.', 'gg.gg.'], [0, 0.1]),
-  room('shop12', 'Shop floor (shelves with goods)', 'shop', ['..o...o...o.', 'FYF..sYs.FsF', 'FsF..sFs.FYF', 'FFF..FFF.FFF'], [0.5, 0.8]),
-  room('shop9', 'Shop floor small', 'shop', ['..o...o..', 'FYFs.FsF.', 'FsF..FYF.', 'FFF..FFF.'], [0.4, 0.8]),
-  room('checkout8', 'Checkout (counter, till, screen)', 'shop', ['..o...o.', '...vv...', 'FFFe..s.', 'F.F...s.'], [0.2, 0.5]),
-  room('cloth10', 'Clothing department (racks)', 'shop', ['..o...o..o', '.s..s..s..', 'ss.ss.ss.F', 'sF.sF.sF.F'], [0.6, 0.9]),
+  room('store10', 'Warehouse bay (racks with goods)', 'store', 10, [['shelf5', 0], ['shelf5', 5]], [0.6, 0.85]),
+  room('store8', 'Warehouse bay (rack, crates)', 'store', 8, [['shelf5', 0], ['crate3', 5]], [0.5, 0.85]),
+  room('gasstore6', 'Gas cylinder store', 'store', 6, [['gcyl2', 0], ['gcyl2', 3]], [0, 0.1]),
+  room('shop11', 'Shop floor (two shelf units)', 'shop', 11, [['shelf5', 0], ['shelf5', 6], ['clight', 5, 0]], [0.5, 0.8]),
+  room('shop9', 'Shop floor (shelf, display dress)', 'shop', 9, [['shelf5', 0], ['dress3', 6], ['clight', 5, 0]], [0.4, 0.8]),
+  room('checkout8', 'Checkout (counter, till, cashier chair)', 'shop', 8, [['cabinet4', 0], ['till3', 0, 0], ['chair3', 4], ['plant1', 7]], [0.2, 0.5]),
+  room('cloth12', 'Clothing department (two racks)', 'shop', 12, [['clothrack6', 0], ['clothrack6', 6]], [0.6, 0.9]),
 ];
+/** Möbel einzeln als Katalog-Einträge */
+export const FURNITURE: Part[] = Object.entries(SPRITES).map(([id, rows]) => mk('furn_' + id, 'furniture', id, rows));
 
 // ───────────────────────── Fahrzeuge ─────────────────────────
 export const VEHICLES: Part[] = [
@@ -222,7 +225,7 @@ export const rampLeft = mk('ramp_l', 'hall', 'Parking ramp (rising left)', rampR
 
 /** Alle Bauteile auf einen Blick (Katalog) */
 export const ALL_PARTS: Part[] = [
-  ...ROOMS, ...VEHICLES, ...STAIRS, ...SHAFTS, roofFlat(12), roofFlat(12, true), roofGable(13), roofHall(24), ...ROOF_EXTRAS,
+  ...ROOMS, ...FURNITURE, ...VEHICLES, ...STAIRS, ...SHAFTS, roofFlat(12), roofFlat(12, true), roofGable(13), roofHall(24), ...ROOF_EXTRAS,
   ...BALCONIES, ...SHOPFRONTS, ...STREETS, bridgeGirder(24, 12), bridgeGirder(36, 12), bridgeCable(48, 12), ...PARK,
   GAS_STATION, CHURCH, CHIMNEY, WATER_TOWER, SUBWAY, hallFrame(36, 8), rampRight, rampLeft,
 ];
