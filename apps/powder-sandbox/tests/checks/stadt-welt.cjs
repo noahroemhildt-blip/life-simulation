@@ -43,4 +43,21 @@ test('Einsturz: ohne Erdgeschoss stürzt jedes Gebäude', () => {
   }
   const t0 = performance.now(); collapseStep(c, st); console.log(`Prüflauf ${(performance.now() - t0).toFixed(1)} ms`);
 });
+test('Ausschnitt: außerhalb ruht alles, der Rand hält Stoff und Druck', () => {
+  const c = new Sim(W, H); generateCity(c, 42); c.setWindow(320, 640);
+  const sand = (x, y) => c.place(y * W + x, ID.SAND);
+  for (let y = 5; y < 15; y++) { sand(900, y); sand(639, y); }
+  c.addPressure(636, 100, 20);
+  for (let t = 0; t < 200; t++) c.step();
+  for (let y = 5; y < 15; y++) assert.equal(c.type[y * W + 900], ID.SAND, 'außerhalb bewegt');
+  for (let y = 0; y < 60; y++) for (let x = 640; x < 700; x++) assert.notEqual(c.type[y * W + x], ID.SAND, 'Sand über den Rand');
+  for (let k = 0; k < c.pres.length; k++) if ((k % c.cw) * (W / c.cw) >= 640) assert(Math.abs(c.pres[k]) < 0.05, 'Druck außerhalb');
+});
+test('Aufprall wirbelt Staub auf', () => {
+  const c = new Sim(W, H); const r = generateCity(c, 42); c.impactDust = true;
+  for (let x = 20; x < 60; x++) for (let y = 40; y < 46; y++) c.place(y * W + x, ID.SAND);
+  let max = 0;
+  for (let t = 0; t < 400; t++) { c.step(); let n = 0; for (let i = 0; i < c.type.length; i++) if (c.type[i] === ID.DSTG) n++; max = Math.max(max, n); }
+  console.log('Staub max ' + max); assert(max > 40, 'Staub ' + max);
+});
 console.log('OK Stadt-Welt');
