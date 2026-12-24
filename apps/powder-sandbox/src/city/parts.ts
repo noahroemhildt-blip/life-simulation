@@ -13,14 +13,20 @@ export interface Part {
   fire?: [number, number];
   /** Zeile, in der die Geländeoberfläche liegt (Zeilen darunter liegen unter der Erde); nur bei Bauteilen, die ins Gelände reichen */
   ground?: number;
+  /** Möbel-Platzierungen (relativ zur Rasterecke) für die hochaufgelöste Darstellung */
+  props?: Placement[];
 }
-import { SPRITES, compose, rowOf, Item } from './furniture';
+import { SPRITES, compose, resolve, rowOf, Item, Placement } from './furniture';
 const mk = (id: string, group: Group, name: string, rows: string[], extra: Partial<Part> = {}): Part => ({ id, group, name, w: rows[0].length, h: rows.length, rows, ...extra });
 /** Rechteck aus einem Zeichen */
 const fill = (w: number, h: number, c: string) => Array.from({ length: h }, () => c.repeat(w));
 
 // ───────────────────────── Raumvorlagen (lichte Höhe 4, aus Möbel-Sprites zusammengesetzt, siehe furniture.ts) ─────────────────────────
-const room = (id: string, name: string, use: string, w: number, items: Item[], fire: [number, number]) => mk(id, 'room', name, use === 'store' ? compose(w, items).filter((r, i, a) => /[^.]/.test(r) || a.slice(0, i).some((q) => /[^.]/.test(q))) : compose(w, items), { use, fire }); // Lagerräume: leere Kopfzeile weg, damit gestapelte Regale ohne Lücke aufeinanderstehen
+const room = (id: string, name: string, use: string, w: number, items: Item[], fire: [number, number]) => {
+  let rows = compose(w, items), cut = 0;
+  if (use === 'store') { while (rows.length > 1 && !/[^.]/.test(rows[0])) { rows = rows.slice(1); cut++; } } // Lagerräume: leere Kopfzeile weg, damit gestapelte Regale ohne Lücke aufeinanderstehen
+  return mk(id, 'room', name, rows, { use, fire, props: resolve(items).filter((p) => p.name !== 'rows' && p.name !== 'clight').map((p) => ({ ...p, y: p.y - cut })) });
+};
 export const ROOMS: Part[] = [
   // Wohnen
   room('living12', 'Living room (bookcase, sofa)', 'living', 12, [['bookshelf5', 0], ['sofa7', 5], ['clight', 8, 0]], [0.25, 0.6]),

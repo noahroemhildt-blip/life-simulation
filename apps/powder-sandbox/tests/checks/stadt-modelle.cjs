@@ -3,6 +3,7 @@ const path = require('path'); const OUT = process.argv[2];
 const C = path.join(OUT, 'city');
 const { ALL_PARTS } = require(path.join(C, 'parts.js')); const { RECIPES } = require(path.join(C, 'types.js'));
 const { assemble } = require(path.join(C, 'assemble.js')); const { LEGEND } = require(path.join(C, 'legend.js'));
+const { HI_SPRITES, hiRows, HI } = require(path.join(C, 'hires.js')); const { SPRITES } = require(path.join(C, 'furniture.js'));
 let fails = 0; const bad = (m) => { fails++; console.log('FEHLER ' + m); };
 const okc = (ch) => ch === '.' || ch === ' ' || LEGEND[ch];
 const chk = (name, rows) => {
@@ -12,6 +13,9 @@ const chk = (name, rows) => {
 const ids = new Set();
 for (const p of ALL_PARTS) { if (ids.has(p.id)) bad('doppelte Part-ID ' + p.id); ids.add(p.id); chk('part ' + p.id, p.rows); if (p.rows.length !== p.h || p.rows[0].length !== p.w) bad(`part ${p.id}: w/h passen nicht`); }
 console.log(`${ALL_PARTS.length} Bauteile geprüft`);
+for (const name of Object.keys(SPRITES)) { const lo = SPRITES[name], hi = hiRows(name); chk('hires ' + name, hi); if (hi.length !== lo.length * HI || hi[0].length !== lo[0].length * HI) bad(`hires ${name}: ${hi[0].length}×${hi.length} statt ${lo[0].length * HI}×${lo.length * HI}`); }
+for (const name of Object.keys(HI_SPRITES)) if (!SPRITES[name]) bad('hires ohne Sprite: ' + name);
+console.log(`${Object.keys(HI_SPRITES).length} Sprites von Hand in ${HI}x Auflösung, Rest hochgerechnet`);
 const BURN = new Set(Object.keys(LEGEND).filter((c) => LEGEND[c].burn && LEGEND[c].burn !== 'none'));
 const hash = (b) => b.rows.join('|');
 let n = 0;
@@ -22,6 +26,8 @@ for (const r of RECIPES) {
     const tag = `${r.key} seed ${seed}`;
     chk(tag, b.rows);
     if (b.rows.length !== b.h || b.rows[0].length !== b.w) bad(tag + ': Maße');
+    for (const p of b.props) { const sp = SPRITES[p.name]; if (!sp || p.x < 0 || p.y < 0 || p.x + sp[0].length > b.w || p.y + sp.length > b.h) { bad(`${tag}: Möbel ${p.name} außerhalb`); break; } }
+    if (!b.props.length && r.key !== 'parking') bad(tag + ': keine Möbel');
     if (hash(b) !== hash(assemble(r, seed))) bad(tag + ': nicht deterministisch');
     if (b.w > 130 || b.h > 300) bad(`${tag}: zu groß ${b.w}×${b.h}`);
     const solid = b.rows.reduce((a, row) => a + [...row].filter((c) => c !== "." && c !== " ").length, 0);

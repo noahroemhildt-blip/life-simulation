@@ -6,7 +6,8 @@ import { ALL_PARTS, Part, ROOMS, VEHICLES, stairCell, roofFlat, roofGable, roofH
 import { Recipe } from './types';
 
 export function rng(seed: number) { let a = seed >>> 0; return () => { a = (a + 0x6d2b79f5) >>> 0; let t = a; t = Math.imul(t ^ (t >>> 15), t | 1); t ^= t + Math.imul(t ^ (t >>> 7), t | 61); return ((t ^ (t >>> 14)) >>> 0) / 4294967296; }; }
-export interface Building { rows: string[]; w: number; h: number; ground: number; recipe: string; storeys: number }
+export interface Prop { name: string; x: number; y: number; mirror: boolean }
+export interface Building { rows: string[]; w: number; h: number; ground: number; recipe: string; storeys: number; /** Möbel für die hochaufgelöste Darstellung (Weltpixel-Koordinaten) */ props: Prop[] }
 const MARGIN = 3; // Platz für Balkone links und rechts
 
 export function assemble(r: Recipe, seed: number): Building {
@@ -18,6 +19,7 @@ export function assemble(r: Recipe, seed: number): Building {
   const bsmt = r.basement, bH = 5;
   const totalH = above + heights.reduce((a, b) => a + b, 0) + 1 + bsmt * bH + 2; // + Bodenplatte unten
   const W = w + MARGIN * 2, c: string[][] = Array.from({ length: totalH }, () => Array.from({ length: W }, () => '.'));
+  const props: Prop[] = [];
   const put = (x: number, y: number, ch: string) => { if (y >= 0 && y < totalH && x >= 0 && x < W) c[y][x] = ch; };
   const stamp = (p: Part, x0: number, y0: number, mirror = false) => { for (let y = 0; y < p.h; y++) for (let x = 0; x < p.w; x++) { const ch = p.rows[y][mirror ? p.w - 1 - x : x]; if (ch !== '.') put(x0 + x, y0 + y, ch); } };
   const x0 = MARGIN, xr = MARGIN + w - 1;
@@ -88,7 +90,10 @@ export function assemble(r: Recipe, seed: number): Building {
       list.forEach((rm, i) => {
         const slack = rm.W - rm.t.w, off = slack > 0 ? Math.floor(R() * (slack + 1)) : 0;
         const stackN = Math.floor((bot - top + 1) / rm.t.h), mir = R() < 0.5;
-        for (let k = 0; k < Math.max(1, Math.min(stackN, use === 'store' ? 3 : 1)); k++) stamp(rm.t, x + off, bot - rm.t.h + 1 - k * rm.t.h, mir);
+        for (let k = 0; k < Math.max(1, Math.min(stackN, use === 'store' ? 3 : 1)); k++) {
+          const ty = bot - rm.t.h + 1 - k * rm.t.h; stamp(rm.t, x + off, ty, mir);
+          for (const p of rm.t.props ?? []) props.push({ name: p.name, x: mir ? x + off + rm.t.w - p.x - p.rows[0].length : x + off + p.x, y: ty + p.y, mirror: mir });
+        }
         x += rm.W;
         if (i < list.length - 1 && !noWalls) { // Trennwand 1 px mit Tür (2 px)
           const door = R() < 0.9;
@@ -132,6 +137,6 @@ export function assemble(r: Recipe, seed: number): Building {
   if (r.roof === 'gable' && w > 12) stamp(ROOF_EXTRAS.find((p) => p.id === 'chimney')!, x0 + (w >> 2), (roofPart ? roofY - roofPart.h : roofY) - 5);
   let rows = c.map((row) => row.join(''));
   while (rows.length > 1 && /^\.*$/.test(rows[rows.length - 1])) rows = rows.slice(0, -1); // leere Zeilen unter dem Fundament abschneiden
-  return { rows, w: W, h: rows.length, ground, recipe: r.key, storeys: n };
+  return { rows, w: W, h: rows.length, ground, recipe: r.key, storeys: n, props };
 }
 export { ALL_PARTS, BALCONIES };

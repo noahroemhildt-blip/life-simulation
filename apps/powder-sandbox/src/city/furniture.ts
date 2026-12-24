@@ -61,20 +61,22 @@ export const SPRITES: Record<string, string[]> = {
 };
 const NO_FLOOR = new Set(['picture3', 'mirror2', 'board5', 'monitor3', 'till3', 'tv5', 'clight', 'wallcab4', 'coffee2']);
 export type Item = [name: string | string[], x: number, y?: number];
-/** Raumvorlage aus Sprites zusammensetzen; Bodenmöbel stehen unten, y erzwingt eine Zeile. Fehler bei Überlauf. */
+export interface Placement { name: string; x: number; y: number; rows: string[] }
+/** Platzierungen auflösen (Bodenmöbel unten, Wandstücke oben, y erzwingt eine Zeile) */
+export const resolve = (items: Item[], h = 4): Placement[] => items.map(([n, x, y]) => {
+  const sp = typeof n === 'string' ? SPRITES[n] : n;
+  if (!sp) throw new Error('unbekanntes Sprite ' + n);
+  return { name: typeof n === 'string' ? n : 'rows', x, y: y ?? (NO_FLOOR.has(n as string) ? 0 : h - sp.length), rows: sp };
+});
+/** Raumvorlage aus Sprites zusammensetzen; Fehler bei Überlauf. */
 export const compose = (w: number, items: Item[], h = 4): string[] => {
   const g = Array.from({ length: h }, () => Array.from({ length: w }, () => '.'));
-  for (const [n, x, y] of items) {
-    const sp = typeof n === 'string' ? SPRITES[n] : n;
-    if (!sp) throw new Error('unbekanntes Sprite ' + n);
-    const y0 = y ?? (NO_FLOOR.has(n as string) ? 0 : h - sp.length);
-    sp.forEach((row, dy) => [...row].forEach((ch, dx) => {
-      if (ch === '.') return;
-      const X = x + dx, Y = y0 + dy;
-      if (X < 0 || X >= w || Y < 0 || Y >= h) throw new Error(`Sprite ${typeof n === 'string' ? n : 'rows'} außerhalb (${X},${Y}) in Breite ${w}`);
-      g[Y][X] = ch;
-    }));
-  }
+  for (const pl of resolve(items, h)) pl.rows.forEach((row, dy) => [...row].forEach((ch, dx) => {
+    if (ch === '.') return;
+    const X = pl.x + dx, Y = pl.y + dy;
+    if (X < 0 || X >= w || Y < 0 || Y >= h) throw new Error(`Sprite ${pl.name} außerhalb (${X},${Y}) in Breite ${w}`);
+    g[Y][X] = ch;
+  }));
   return g.map((r) => r.join(''));
 };
 export const rowOf = (ch: string, len: number) => [ch.repeat(len)];
