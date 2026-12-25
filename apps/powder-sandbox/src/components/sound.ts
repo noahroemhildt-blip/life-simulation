@@ -96,6 +96,11 @@ function boom(strength: number, pan: number) {
   o.connect(g); g.connect(p); p.connect(bus); o.start(t); o.stop(t + 1.2);
 }
 
+/** Dauerklänge verstummen lassen (beim Verlassen einer Welt) */
+export function soundHush() {
+  if (ctx && L) for (const l of Object.values(L)) l.g.gain.setTargetAtTime(0, ctx.currentTime, 0.1);
+}
+
 /**
  * Pro Aufruf (alle paar Bilder) den Zustand der Welt abtasten und die Klangebenen nachführen.
  * `paint`: Zustand des Stoffs, der gerade gemalt wird (null = nicht am Malen).

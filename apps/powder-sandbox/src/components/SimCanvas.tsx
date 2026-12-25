@@ -9,10 +9,6 @@ import { Clip, copyRect, eraseRect, flipH, flipV, packClip, rotate, stamp } from
 import { MAX_SLOTS, gzip as gzipBuf0, listSlots, putKV, putSlot, putTemplate } from '../sim/store';
 const gzipBuf = (b: ArrayBuffer) => gzipBuf0(new Uint8Array(b));
 import { generateWorld } from '../sim/worldgen';
-import { generateCity } from '../city/worldgen';
-import { collapseStep, initCity, type CityState } from '../city/collapse';
-import { drawProps } from '../city/overlay';
-import type { Prop } from '../city/assemble';
 import { createStepper } from '../sim/stepper';
 import { warmUp } from '../sim/warmup';
 import { ELEMENTS as E, ID } from '../sim/elements';
@@ -35,10 +31,6 @@ export type ViewMode = View | 'flow';
 /** Grafik-Einstellungen (Effekte laufen auf der Grafikkarte, siehe gfx.ts) */
 export interface GfxSettings { fx: boolean; night: boolean; shake: boolean; /** Formglättung 0 aus, 1 leicht; ohne Angabe automatisch (leicht bei kleiner Welt unter 240, sonst aus) */ smooth: number }
 const ZOOM_MAX = 12;
-/** City Destroy: Weltgröße (1 px = 1 m), seitlich scrollbar */
-const CITY_W = 1600, CITY_H = 320;
-/** alle n Simulationsschritte Einsturz prüfen */
-const COLLAPSE_EVERY = 12;
 
 /** Luft: Auto (GPU-Euler, sonst CPU) · GPU-Euler · klassische CPU-Luft · aus (kein Druck, kein Wind) */
 export type AirMode = 'auto' | 'gpu' | 'cpu' | 'off';
@@ -63,12 +55,6 @@ export interface Controls {
   importSim: Sim | null;
   /** Generate a world: seed number (0 = random seed); null = nothing to do */
   generate: number | null;
-  /** City Destroy: Stadt erzeugen (Seed, 0 = zufällig); null = nichts zu tun */
-  city?: number | null;
-  /** Stadtmodus verlassen (die Oberfläche lädt die gesicherte Sandbox-Welt wieder) */
-  onExitCity?: (() => void) | null;
-  /** Wird aufgerufen, wenn der Stadtmodus beginnt (true) oder endet (false) */
-  onCity?: ((on: boolean, w: number, h: number) => void) | null;
   /** Neue, leere Welt dieser Größe (Format/Auflösung ändern); ersetzt die laufende Simulation */
   resize?: { w: number; h: number } | null;
   /** Rückgängig / Wiederholen */
@@ -147,7 +133,6 @@ export default function SimCanvas({ controls, onStatus, onSize, onNotice, onFxAu
   const wrapRef = useRef<HTMLDivElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const overlayRef = useRef<HTMLCanvasElement>(null);
-  const spriteRef = useRef<HTMLCanvasElement>(null);
   const stageRef = useRef<HTMLDivElement>(null);
   const [box, setBox] = useState<{ w: number; h: number } | null>(null);
   const boxReady = box !== null;
@@ -155,10 +140,6 @@ export default function SimCanvas({ controls, onStatus, onSize, onNotice, onFxAu
   boxRef.current = box;
   const layoutRef = useRef<(() => void) | null>(null);
   const simRef = useRef<Sim | null>(null);
-  const cityRef = useRef<{ st: CityState; steps: number; props: Prop[] } | null>(null);
-  const scrollRef = useRef<HTMLInputElement>(null);
-  const scrollApi = useRef<{ to(f: number): void; by(screens: number): void } | null>(null);
-  const [city, setCity] = useState(false);
   const toolsRef = useRef<Tools>({ hist: new History(), clip: null, sel: null, paste: null });
   // WebGPU wird einmalig vorbereitet (async); bis dahin (undefined) startet die Zeichenschleife nicht, weil ein Canvas nur einen Kontexttyp haben kann
   const [gpu, setGpu] = useState<GpuResources | null | undefined>(undefined);
@@ -202,7 +183,7 @@ export default function SimCanvas({ controls, onStatus, onSize, onNotice, onFxAu
     const attachAir = (s: Sim) => {
       try { airG?.destroy(); } catch { /* ignore */ } airG = null; s.gpuAir = null;
       const m = controls.current.airMode ?? 'auto';
-      if (s.city || !gpu?.air || gpu.lost || m === 'cpu' || m === 'off' || new URLSearchParams(location.search).get('air') === 'cpu') return;
+      if (!gpu?.air || gpu.lost || m === 'cpu' || m === 'off' || new URLSearchParams(location.search).get('air') === 'cpu') return;
       try { airG = new GpuAir(gpu, gpu.air, s); s.gpuAir = airG; } catch (err) { console.warn('GPU-Luft aus', err); airG = null; }
     };
     attachAir(sim);
@@ -264,22 +245,10 @@ export default function SimCanvas({ controls, onStatus, onSize, onNotice, onFxAu
     const zoom = { z: 1, tx: 0, ty: 0 };
     const applyZoom = () => {
       const bw = parseFloat(canvas.style.width) || 1, bh = parseFloat(canvas.style.height) || 1;
-      if (cityRef.current) { // Stadt: Bild ist breiter als das Fenster, immer verschiebbar
-        const view = boxRef.current!, minX = Math.min(0, view.w - bw * zoom.z), minY = Math.min(0, view.h - bh * zoom.z);
-        zoom.tx = Math.max(minX, Math.min(0, zoom.tx)); zoom.ty = Math.max(minY, Math.min(0, zoom.ty));
-        if (scrollRef.current) scrollRef.current.value = String(minX ? Math.round((zoom.tx / minX) * 1000) : 0);
-      } else {
-        zoom.tx = zoom.z <= 1 ? 0 : Math.min(0, Math.max(bw * (1 - zoom.z), zoom.tx));
-        zoom.ty = zoom.z <= 1 ? 0 : Math.min(0, Math.max(bh * (1 - zoom.z), zoom.ty));
-      }
-      if (cityRef.current) { const dpr = window.devicePixelRatio || 1; zoom.tx = Math.round(zoom.tx * dpr) / dpr; zoom.ty = Math.round(zoom.ty * dpr) / dpr; } // auf ganze Bildschirmpixel: sonst verschwimmt das Bild
+      zoom.tx = zoom.z <= 1 ? 0 : Math.min(0, Math.max(bw * (1 - zoom.z), zoom.tx));
+      zoom.ty = zoom.z <= 1 ? 0 : Math.min(0, Math.max(bh * (1 - zoom.z), zoom.ty));
       stage.style.transformOrigin = '0 0';
-      stage.style.transform = zoom.z === 1 && !zoom.tx && !zoom.ty ? '' : `translate(${zoom.tx}px, ${zoom.ty}px) scale(${zoom.z})`;
-    };
-    const panBy = (dx: number, dy = 0) => { zoom.tx += dx; zoom.ty += dy; applyZoom(); };
-    scrollApi.current = {
-      to: (f) => { const bw = parseFloat(canvas.style.width) || 1; zoom.tx = f * Math.min(0, boxRef.current!.w - bw * zoom.z); applyZoom(); },
-      by: (screens) => panBy(-screens * boxRef.current!.w),
+      stage.style.transform = zoom.z === 1 ? '' : `translate(${zoom.tx}px, ${zoom.ty}px) scale(${zoom.z})`;
     };
     /** Zoomt um Faktor f, sodass der Punkt unter dem Mauszeiger (clientX/Y) stehen bleibt */
     const zoomAt = (clientX: number, clientY: number, f: number, quiet = false) => {
@@ -298,23 +267,19 @@ export default function SimCanvas({ controls, onStatus, onSize, onNotice, onFxAu
     const layout = () => {
       const currentBox = boxRef.current;
       if (!currentBox) return;
-      // Stadt: ein Weltpixel = Vielfaches von 4 Bildschirmpixeln, damit die 4× feinen Möbel scharf bleiben (ggf. auch senkrecht verschieben)
-      const dpr = window.devicePixelRatio || 1;
-      const s = cityRef.current ? (Math.max(1, Math.round((currentBox.h * dpr) / sim.h / 4)) * 4) / dpr : Math.min(currentBox.w / sim.w, currentBox.h / sim.h), cw = sim.w * s, ch = sim.h * s;
+      const s = Math.min(currentBox.w / sim.w, currentBox.h / sim.h), cw = sim.w * s, ch = sim.h * s;
       if (!gfx) { canvas.width = sim.w; canvas.height = sim.h; } // mit WebGL passt gfx die Puffergröße selbst an
       overlay.width = sim.w; overlay.height = sim.h;
       for (const el of [canvas, overlay, stage]) { el.style.width = `${cw}px`; el.style.height = `${ch}px`; }
       img = new ImageData(sim.w, sim.h);
       cursorKey = '';
       resetZoom();
-      if (cityRef.current) panBy(0, -1e9); // unten beginnen: Straße im Blick
     };
     layoutRef.current = layout;
     layout();
 
     /** Replaces the running simulation (used by import) */
-    const adopt = (ns: Sim, keepCity = false) => {
-      if (!keepCity && cityRef.current) { cityRef.current = null; setCity(false); controls.current.onCity?.(false, ns.w, ns.h); }
+    const adopt = (ns: Sim) => {
       sim = ns; simRef.current = ns; attachAir(ns);
       T.hist.clear(); T.sel = null; T.paste = null; cursorKey = ''; emitStatus();
       resetExportMemory();
@@ -360,7 +325,6 @@ export default function SimCanvas({ controls, onStatus, onSize, onNotice, onFxAu
     };
     const shapeKey = () => (pointer.button === 2 ? 'ERAS' : controls.current.selected);
     let panLast = { x: 0, y: 0 };
-    let midPan: { x: number; y: number } | null = null;
     // Touch: zwei Finger = Zoomen (Pinch) und Verschieben, unabhängig vom Werkzeug; ein Finger malt wie die Maus
     const fingers = new Map<number, { x: number; y: number }>();
     let pinch: { d: number; cx: number; cy: number } | null = null;
@@ -376,7 +340,6 @@ export default function SimCanvas({ controls, onStatus, onSize, onNotice, onFxAu
       }
       canvas.setPointerCapture(e.pointerId);
       [pointer.x, pointer.y] = toGrid(e);
-      if (cityRef.current && e.button === 1) { e.preventDefault(); midPan = { x: e.clientX, y: e.clientY }; return; } // mittlere Taste zieht die Stadt
       if (T.paste) { // Einfügemodus: links = einfügen (Shift = Rechteck ersetzen), rechts = beenden
         if (e.button === 2) { T.paste = null; cursorKey = ''; emitStatus(); return; }
         T.hist.push(sim);
@@ -395,7 +358,6 @@ export default function SimCanvas({ controls, onStatus, onSize, onNotice, onFxAu
       if (e.pointerType === 'touch' && fingers.has(e.pointerId)) {
         fingers.set(e.pointerId, { x: e.clientX, y: e.clientY });
         if (fingers.size >= 2) {
-          if (fingers.size === 2 && pinch && cityRef.current && controls.current.tool !== 'zoom') { const n = pinchNow(); panBy(n.cx - pinch.cx, n.cy - pinch.cy); pinch = n; }
           if (fingers.size === 2 && pinch && controls.current.tool === 'zoom') {
             const n = pinchNow();
             zoomAt(n.cx, n.cy, n.d / pinch.d, true);
@@ -405,14 +367,13 @@ export default function SimCanvas({ controls, onStatus, onSize, onNotice, onFxAu
           return;
         }
       }
-      if (midPan !== null) { if (e.buttons & 4) { panBy(e.clientX - midPan.x, e.clientY - midPan.y); midPan = { x: e.clientX, y: e.clientY }; return; } midPan = null; }
       [pointer.x, pointer.y] = toGrid(e);
       pointer.shift = e.shiftKey;
       if (pointer.down && controls.current.tool === 'zoom') {
         const dx = e.clientX - panLast.x, dy = e.clientY - panLast.y;
         if (pointer.moved || Math.hypot(dx, dy) > 4) {
           pointer.moved = true;
-          if (zoom.z > 1 || cityRef.current) { zoom.tx += dx; zoom.ty += dy; applyZoom(); }
+          if (zoom.z > 1) { zoom.tx += dx; zoom.ty += dy; applyZoom(); }
           panLast = { x: e.clientX, y: e.clientY };
         }
       }
@@ -439,19 +400,10 @@ export default function SimCanvas({ controls, onStatus, onSize, onNotice, onFxAu
     const onLeave = () => { if (!pointer.down && !T.paste) pointer.x = -1; }; // Einfüge-Vorschau bleibt an der letzten Stelle stehen, auch wenn der Mauszeiger zu den Knöpfen wandert
     const onWheel = (e: WheelEvent) => {
       e.preventDefault();
-      if (cityRef.current && controls.current.tool !== 'zoom' && !e.ctrlKey && !e.altKey) { if (e.shiftKey) panBy(0, -(e.deltaY || e.deltaX)); else panBy(-(e.deltaX || e.deltaY)); return; } // Stadt: Rad scrollt, Strg+Rad = Pinselgröße
       if (controls.current.tool === 'zoom') zoomAt(e.clientX, e.clientY, e.deltaY < 0 ? 1.25 : 0.8);
       else onSize(e.deltaY < 0 ? 1 : -1);
     };
     const noMenu = (e: Event) => e.preventDefault();
-    const onScrollKey = (e: KeyboardEvent) => {
-      if (!cityRef.current || e.ctrlKey || e.metaKey || (e.target as HTMLElement)?.tagName === 'INPUT') return;
-      const k = e.key.toLowerCase(), dir = k === 'a' || k === 'arrowleft' ? -1 : k === 'd' || k === 'arrowright' ? 1 : 0;
-      if (dir) { e.preventDefault(); panBy(-dir * boxRef.current!.w * (e.shiftKey ? 0.5 : 0.12)); }
-      const up = k === 'w' || k === 'arrowup' ? 1 : k === 's' || k === 'arrowdown' ? -1 : 0;
-      if (up) { e.preventDefault(); panBy(0, up * boxRef.current!.h * 0.12); }
-    };
-    window.addEventListener('keydown', onScrollKey);
     canvas.addEventListener('pointerdown', onDown);
     canvas.addEventListener('pointermove', onMove);
     canvas.addEventListener('pointerup', onUp);
@@ -513,7 +465,7 @@ export default function SimCanvas({ controls, onStatus, onSize, onNotice, onFxAu
     const emitStatus = () => onStatus({ air: airCfg.off ? 'off' : sim.gpuAir ? 'gpu' : 'cpu', fps, count: sim.count, probe: pointer.x >= 0 ? sim.probe(pointer.x, pointer.y) : null, undo: T.hist.undos, redo: T.hist.redos, sel: !!T.sel, clip: !!T.clip, pasting: !!T.paste });
     // Zugriff der Oberfläche auf die laufende Welt
     controls.current.api = {
-      saveAuto: async (key) => { if (cityRef.current) return; const { data, gz } = await snapshotBytes(sim); await putKV(key, { data, gz, date: Date.now() }); },
+      saveAuto: async (key) => { const { data, gz } = await snapshotBytes(sim); await putKV(key, { data, gz, date: Date.now() }); },
       saveSlot: async (name, id) => {
         if (id === undefined && (await listSlots()).length >= MAX_SLOTS) throw new Error(`Maximum ${MAX_SLOTS} slots – delete one first`);
         const { data, gz } = await snapshotBytes(sim);
@@ -598,17 +550,7 @@ export default function SimCanvas({ controls, onStatus, onSize, onNotice, onFxAu
         emitStatus();
       }
       if (c.clear) { T.hist.push(sim); sim.clearAll(); c.clear = false; emitStatus(); }
-      if (c.city !== undefined && c.city !== null) {
-        const seed = c.city > 0 ? c.city : undefined; c.city = null;
-        const ns = new Sim(CITY_W, CITY_H);
-        const info = generateCity(ns, seed);
-        cityRef.current = { st: initCity(ns, info.ground, info.blocks), steps: 0, props: info.props };
-        adopt(ns, true); setCity(true);
-        c.onCity?.(true, ns.w, ns.h);
-        onNotice(`City seed ${info.seed} · ${info.buildings} buildings · scroll: wheel, A/D, arrows`);
-      }
       if (c.generate !== null) {
-        if (cityRef.current) { cityRef.current = null; setCity(false); c.onCity?.(false, sim.w, sim.h); layout(); }
         T.hist.push(sim); emitStatus();
         const seed = generateWorld(sim, c.generate > 0 ? c.generate : undefined);
         c.generate = null;
@@ -635,26 +577,18 @@ export default function SimCanvas({ controls, onStatus, onSize, onNotice, onFxAu
         try { airG.destroy(); } catch { /* ignore */ } airG = null; sim.gpuAir = null;
         airRetry.n++; airRetry.at = performance.now() + 1500 * 3 ** (airRetry.n - 1);
         onNotice(airRetry.n <= 3 ? 'GPU air interrupted – retrying' : 'GPU air failed – using CPU air');
-      } else if (!airG && !sim.city && !cpuAirForced && wantGpuAir() && gpu?.air && !gpu.lost && airRetry.n > 0 && airRetry.n <= 3 && performance.now() > airRetry.at) { attachAir(sim); airRetry.since = performance.now(); }
+      } else if (!airG && !cpuAirForced && wantGpuAir() && gpu?.air && !gpu.lost && airRetry.n > 0 && airRetry.n <= 3 && performance.now() > airRetry.at) { attachAir(sim); airRetry.since = performance.now(); }
       else if (airG && airRetry.n && performance.now() - airRetry.since > 60000) airRetry.n = 0;
-      // Stadt: nur den sichtbaren Ausschnitt rechnen
-      if (cityRef.current && boxRef.current) {
-        const s = (parseFloat(canvas.style.width) || 1) / sim.w * zoom.z, x0 = -zoom.tx / s;
-        sim.setWindow(x0, x0 + boxRef.current.w / s);
-      }
-      if (c.stepOnce) { sim.step(); c.stepOnce = false; if (cityRef.current) cityRef.current.steps++; }
+      if (c.stepOnce) { sim.step(); c.stepOnce = false; }
       else {
         // Zeitbudget statt blindem Nachholen: wird ein Schritt teuer, läuft die Simulation lieber etwas langsamer,
         // als dass das Bild einfriert (4 nachgeholte Schritte würden jedes Bild vervierfachen → Abwärtsspirale)
         const tS = performance.now();
         for (let s = 0; s < dueSteps; s++) {
           sim.step();
-          if (cityRef.current) cityRef.current.steps++;
           if (performance.now() - tS > STEP_BUDGET_MS) break;
         }
       }
-      const cr = cityRef.current;
-      if (cr && cr.steps >= COLLAPSE_EVERY) { cr.steps = 0; collapseStep(sim, cr.st); }
       const simView: View = c.view === 'flow' ? 'normal' : c.view;
       if (c.edges) sim.openEdges = c.edges;
       sim.hazeStride = c.gfx.smooth ? 2 : 1; // ohne Formglättung bleibt Rechenzeit übrig: Glühen/Schleier jedes Bild statt jedes zweite
@@ -671,19 +605,6 @@ export default function SimCanvas({ controls, onStatus, onSize, onNotice, onFxAu
         }
       } else if (ctx2d) ctx2d.putImageData(img, 0, 0);
       drawOverlay();
-      { // scharfe Möbel-Sprites über den sichtbaren Ausschnitt
-        const sc = spriteRef.current!, win = sim.win, city = cityRef.current;
-        if (!city || !win || c.view !== 'normal') sc.style.display = 'none';
-        else {
-          // Puffer in echten Bildschirmpixeln (d je Weltpixel), damit nichts nachskaliert wird und verschwimmt
-          const s = (parseFloat(canvas.style.width) || 1) / sim.w, d = Math.max(1, Math.min(16, Math.round(s * zoom.z * (window.devicePixelRatio || 1))));
-          const pw = (win.x1 - win.x0) * d, ph = sim.h * d;
-          if (sc.width !== pw || sc.height !== ph) { sc.width = pw; sc.height = ph; }
-          sc.style.display = 'block';
-          sc.style.left = `${win.x0 * s}px`; sc.style.width = `${(win.x1 - win.x0) * s}px`; sc.style.height = `${sim.h * s}px`;
-          drawProps(sc.getContext('2d')!, sim, city.props, win.x0, win.x1, d);
-        }
-      }
       frames++;
       { const tn = performance.now(); if (tn - lastGameTick > 500) { lastGameTick = tn; try { controls.current.gameTick?.(sim); } catch { /* Kampagne darf die Simulation nie stoppen */ } } } // zeitgesteuert: frames wird alle 400 ms auf 0 gesetzt
       if (frames % 4 === 0) soundSample(sim, pointer.down ? (pointer.button === 2 ? 'ERAS' : controls.current.selected) : null);
@@ -710,7 +631,6 @@ export default function SimCanvas({ controls, onStatus, onSize, onNotice, onFxAu
       layoutRef.current = null;
       airG?.destroy(); sim.gpuAir = null; controls.current.api = null;
       cancelAnimationFrame(raf);
-      window.removeEventListener('keydown', onScrollKey);
       canvas.removeEventListener('webglcontextlost', onGlLost); canvas.removeEventListener('webglcontextrestored', onGlRestored); document.removeEventListener('visibilitychange', onVis);
       canvas.removeEventListener('pointerdown', onDown);
       canvas.removeEventListener('pointermove', onMove);
@@ -728,7 +648,7 @@ export default function SimCanvas({ controls, onStatus, onSize, onNotice, onFxAu
   }, [box]);
 
   return (
-    <div ref={wrapRef} className={`relative flex-1 min-h-0 min-w-0 flex bg-black/40 overflow-hidden ${city ? 'items-start justify-start' : 'items-center justify-center'}`}>
+    <div ref={wrapRef} className="flex-1 min-h-0 min-w-0 flex items-center justify-center bg-black/40 overflow-hidden">
       <div ref={stageRef} className="relative shrink-0">
         <canvas
           key={canvasKey}
@@ -736,22 +656,12 @@ export default function SimCanvas({ controls, onStatus, onSize, onNotice, onFxAu
           className="block cursor-crosshair touch-none"
           style={{ imageRendering: 'pixelated' }}
         />
-        <canvas ref={spriteRef} className="pointer-events-none absolute left-0 top-0 hidden" style={{ imageRendering: 'pixelated' }} />
         <canvas
           ref={overlayRef}
           className="pointer-events-none absolute left-0 top-0 block"
           style={{ imageRendering: 'pixelated' }}
         />
       </div>
-      {city && <div className="pointer-events-none absolute left-2 top-2 z-20 rounded bg-black/70 px-2 py-1 text-xs font-bold text-white">City Destroy</div>}
-      {city && (
-        <div className="absolute inset-x-2 bottom-1 z-20 flex items-center gap-1 rounded bg-black/70 px-2 py-1 text-xs text-white">
-          <button title="Scroll left (A / ←)" className="px-2" onClick={() => scrollApi.current?.by(-0.5)}>◀</button>
-          <input ref={scrollRef} type="range" min={0} max={1000} defaultValue={0} aria-label="Scroll city" className="min-w-0 flex-1" onChange={(e) => scrollApi.current?.to(Number(e.target.value) / 1000)} />
-          <button title="Scroll right (D / →)" className="px-2" onClick={() => scrollApi.current?.by(0.5)}>▶</button>
-          <button title="Leave City Destroy (back to an empty sandbox world)" className="ml-1 rounded bg-secondary px-2 text-secondary-foreground" onClick={() => controls.current.onExitCity?.()}>Back to sandbox</button>
-        </div>
-      )}
     </div>
   );
 }

@@ -172,7 +172,7 @@ export const reactMethods = {
     this.blast(x, y, energy * CHEM_P);
     // Gasdruck der Detonation addiert sich je Pixel (die Lufttemperatur ist gedeckelt und sättigte den Druck). Auch in noch festen Zellen:
     // im Inneren einer Ladung bleibt er gespeichert, bis die Wände fallen – so wächst der Druck mit der Sprengstoffmenge.
-    if (!airCfg.off) this.pres[c] = Math.min(MAX_P, this.pres[c] + energy * DET_P);
+    if (this.city && !airCfg.off) this.pres[c] = Math.min(MAX_P, this.pres[c] + energy * DET_P);
     this.addAirHeat(c, energy * 4 * AREA, 2600);
     for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) {
       if (!dx && !dy) continue;

@@ -9,7 +9,7 @@ TSC="${TSC:-tsc}"; command -v "$TSC" >/dev/null 2>&1 || TSC="$(cd "$ROOT" && npm
 (cd "$OUT" && $TSC --outDir "$OUT" --module commonjs --target es2022 --skipLibCheck --noEmitOnError false \
   "$SIM/engine.ts" "$SIM/logic.ts" "$SIM/elements.ts" "$SIM/gasfield.ts" "$SIM/periodic.ts" "$SIM/periodicdata.ts" "$SIM/periodicelements.ts" "$SIM/valence.ts" "$SIM/reactivity.ts" "$SIM/compounds.ts" "$SIM/air.ts" "$SIM/reactions.ts" "$SIM/pipes.ts" "$SIM/render.ts" "$SIM/thermo.ts" "$SIM/worldgen.ts" "$SIM/exportState.ts" "$SIM/warmup.ts" "$SIM/tuning.ts" "$SIM/history.ts" "$SIM/clipboard.ts") || true
 mkdir -p "$OUT/city"; (cd "$OUT/city" && $TSC --outDir "$OUT/city" --module commonjs --target es2022 --skipLibCheck --noEmitOnError false "$ROOT/src/city/assemble.ts" "$ROOT/src/city/types.ts" "$ROOT/src/city/parts.ts" "$ROOT/src/city/legend.ts" "$ROOT/src/city/hires.ts") || true
-mkdir -p "$OUT/cityw"; (cd "$OUT/cityw" && $TSC --outDir "$OUT/cityw" --rootDir "$ROOT/src" --module commonjs --target es2022 --skipLibCheck --noEmitOnError false "$ROOT/src/city/worldgen.ts" "$ROOT/src/city/collapse.ts") || true
+mkdir -p "$OUT/cityw"; (cd "$OUT/cityw" && $TSC --outDir "$OUT/cityw" --rootDir "$ROOT/src" --module commonjs --target es2022 --skipLibCheck --noEmitOnError false "$ROOT/src/city/worldgen.ts" "$ROOT/src/city/collapse.ts" "$ROOT/src/city/weapons.ts" "$ROOT/src/city/score.ts") || true
 echo '{"type":"commonjs"}' > "$OUT/cityw/package.json"
 echo '{"type":"commonjs"}' > "$OUT/package.json"; echo '{"type":"commonjs"}' > "$OUT/city/package.json"
 FAIL=0

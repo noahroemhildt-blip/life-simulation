@@ -61,7 +61,7 @@ test('Aufprall wirbelt Staub auf', () => {
   console.log('Staub max ' + max); assert(max > 40, 'Staub ' + max);
 });
 const block = (n) => { // Ladung n×n TNT in freier Luft, größter Druck 24 px daneben
-  const c = new Sim(400, 240); for (let y = 100; y < 100 + n; y++) for (let x = 100; x < 100 + n; x++) c.place(y * 400 + x, ID.TNT);
+  const c = new Sim(400, 240); c.enableCity(); for (let y = 100; y < 100 + n; y++) for (let x = 100; x < 100 + n; x++) c.place(y * 400 + x, ID.TNT);
   c.ignite((100 + n - 1) * 400 + 100 + (n >> 1), 100 + (n >> 1), 100 + n - 1);
   let m = 0; const k = c.cell(100 + n + 24, 100 + (n >> 1)); for (let t = 0; t < 250; t++) { c.step(); m = Math.max(m, c.pres[k]); } return m;
 };
@@ -72,5 +72,20 @@ test('Stadtbrand: lange Brenndauer, erlischt unter Wasser', () => {
   c.temp[i] = 700; for (let t = 0; t < 600; t++) c.step();
   let burning = 0; for (let k = 0; k < c.burn.length; k++) if (c.burn[k]) burning++;
   console.log('brennende Pixel ' + burning); assert(burning > 5);
+});
+test('Waffen: in Ruhe keine Punkte, jede Waffe zerstört mehr als die vorige', () => {
+  const { WEAPONS, strike } = require(process.argv[2] + '/cityw/city/weapons.js');
+  const { targets, harvest } = require(process.argv[2] + '/cityw/city/score.js');
+  const run = (k) => {
+    const c = new Sim(W, H), r = generateCity(c, 42), t = targets(c, r.ground, r.blocks), b = r.blocks.reduce((a, q) => (q.x1 - q.x0 > a.x1 - a.x0 ? q : a));
+    for (let n = 0; n < 30; n++) c.step();
+    if (k < 0) return harvest(c, t);
+    strike(c, (b.x0 + b.x1) >> 1, r.ground - 12, WEAPONS[k]);
+    for (let n = 0; n < 30; n++) c.step();
+    return harvest(c, t);
+  };
+  assert.equal(run(-1), 0);
+  const got = WEAPONS.map((_, k) => run(k)); console.log('Punkte je Waffe ' + got.join(' '));
+  assert(got[0] > 0 && got[9] > got[5] && got[5] > got[2] && got[2] > got[0]);
 });
 console.log('OK Stadt-Welt');
