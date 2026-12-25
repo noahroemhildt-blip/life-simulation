@@ -62,7 +62,9 @@ export function initCity(sim: Sim, ground: number, blocks: Block[]): CityState {
   flood(sim, st);
   // schon beim Aufbau frei (z. B. Seilspitzen): bleibt; sonst Grenze = Stützweg beim Aufbau + SPAN
   for (let i = 0; i < n; i++) st.limit[i] = st.dist[i] === FREE ? FREE : Math.min(FREE - 1, st.dist[i] + SPAN);
-  for (const b of blocks) {
+  // breite Gebäude in Abschnitte teilen: fehlen nur links die Stützen, stürzt nur die linke Seite
+  const parts = blocks.flatMap((b) => { const n = Math.max(1, Math.round((b.x1 - b.x0) / 14)); return Array.from({ length: n }, (_, k) => ({ ...b, x0: b.x0 + Math.round(((b.x1 - b.x0) * k) / n), x1: b.x0 + Math.round(((b.x1 - b.x0) * (k + 1)) / n) })); });
+  for (const b of parts) {
     const sup = new Int32Array(ground - b.top), load = new Int32Array(ground - b.top);
     profile(sim, st, b, sup, load); st.blocks.push({ ...b, sup, load });
   }
@@ -71,8 +73,7 @@ export function initCity(sim: Sim, ground: number, blocks: Block[]): CityState {
 /** Zerbricht ein Pixel zu fallendem Schutt, teils als Staub */
 function crumble(sim: Sim, i: number) {
   const t = sim.type[i], sid = sim.sub(i), br = E[t].breaks, T = sim.temp[i];
-  if (Math.random() < 0.12) { sim.place(i, ID.DSTG, T); sim.ctype[i] = sim.dustTint(); }
-  else if (br && E[ID[br.to]]?.state === 'powder') sim.change(i, br.to);
+  if (br && E[ID[br.to]]?.state === 'powder') sim.change(i, br.to);
   else { sim.place(i, PWDR, T); sim.ctype[i] = sid; }
   sim.moved[i] = sim.frame; sim.chg[sim.chk(i)] = 1;
 }

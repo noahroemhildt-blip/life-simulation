@@ -597,7 +597,6 @@ export default function SimCanvas({ controls, onStatus, onSize, onNotice, onFxAu
         const ns = new Sim(CITY_W, CITY_H);
         const info = generateCity(ns, seed);
         cityRef.current = { st: initCity(ns, info.ground, info.blocks), steps: 0, props: info.props };
-        ns.impactDust = true;
         adopt(ns, true); setCity(true);
         c.onCity?.(true, ns.w, ns.h);
         onNotice(`City seed ${info.seed} · ${info.buildings} buildings · scroll: wheel, A/D, arrows`);
@@ -736,12 +735,13 @@ export default function SimCanvas({ controls, onStatus, onSize, onNotice, onFxAu
           style={{ imageRendering: 'pixelated' }}
         />
       </div>
+      {city && <div className="pointer-events-none absolute left-2 top-2 z-20 rounded bg-black/70 px-2 py-1 text-xs font-bold text-white">City Destroy</div>}
       {city && (
         <div className="absolute inset-x-2 bottom-1 z-20 flex items-center gap-1 rounded bg-black/70 px-2 py-1 text-xs text-white">
           <button title="Scroll left (A / ←)" className="px-2" onClick={() => scrollApi.current?.by(-0.5)}>◀</button>
           <input ref={scrollRef} type="range" min={0} max={1000} defaultValue={0} aria-label="Scroll city" className="min-w-0 flex-1" onChange={(e) => scrollApi.current?.to(Number(e.target.value) / 1000)} />
           <button title="Scroll right (D / →)" className="px-2" onClick={() => scrollApi.current?.by(0.5)}>▶</button>
-          <button title="Leave City Destroy (back to an empty sandbox world)" className="ml-1 rounded bg-secondary px-2 text-secondary-foreground" onClick={() => controls.current.onExitCity?.()}>Exit city</button>
+          <button title="Leave City Destroy (back to an empty sandbox world)" className="ml-1 rounded bg-secondary px-2 text-secondary-foreground" onClick={() => controls.current.onExitCity?.()}>Back to sandbox</button>
         </div>
       )}
     </div>

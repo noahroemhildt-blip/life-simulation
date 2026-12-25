@@ -192,4 +192,7 @@ Quelle: `FIRE.cpp`, `WATR.cpp`, `CO2.cpp`, `O2.cpp`, `H2.cpp`, `COAL.cpp`, `SMKE
 - **Einsturz** (`src/city/collapse.ts`): Stützweg je Feststoff (nach oben kostenlos, seitwärts/hängend 1; Schutt über der Straße trägt nicht) – mehr als 8 Schritte über dem Aufbauwert heißt Absturz. Eine Gebäudezeile versagt ganz, wenn weniger als 55 % der Tragglieder übrig sind.
 - **Nur der sichtbare Ausschnitt rechnet** (`sim.setWindow`): sein Rand ist Wand für Stoff und Druck.
 - **Scharfe Möbel** (`src/city/overlay.ts`), **dünne Bodenschichten** (`worldgen.ts`), **Aufprallstaub** (`sim.impactDust`, grau/hellbraun, löst sich auf).
-- Tests: `tests/checks/stadt-welt.cjs`. Offen: eigene Stadtfarben/-stoffe, Spielziel und UI.
+- **Eigene Stadtregeln** (nur `sim.city`; die Sandbox bleibt beim normalen Bruch): Tragglieder 2× stabiler; Trümmer werden 3× weniger vom Wind mitgerissen; Zerfall zu Pulver stößt große, sich ausbreitende Staubwolken aus; alle Stadtstoffe brennen lange und heizen nach (`cityBurn`), erlöschen unter 200 °C; langsame Brandhitze baut keinen Raumdruck auf; breite Gebäude stürzen abschnittsweise.
+- **Aussehen:** eigene Stadtfarben mit Struktur, die mit dem Trümmerteil wandern (`look.ts`), Abendhimmel mit Skyline, Innenwände, kleine Häuser (`houses.ts`), Werbetafeln, Dachaufbauten.
+- Überall: Explosionsdruck addiert sich je Sprengstoffpixel. In der Stadt erlöschen Flammen unter 250 °C.
+- Tests: `tests/checks/stadt-welt.cjs`. Offen: Spielziel und UI.

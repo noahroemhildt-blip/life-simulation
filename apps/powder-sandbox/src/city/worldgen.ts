@@ -7,6 +7,8 @@
 import { ELEMENTS as E, ID } from '../sim/elements';
 import type { Sim } from '../sim/engine';
 import { LEGEND } from './legend';
+import { backdrop, interiors, palette, tintOf } from './look';
+import { house } from './houses';
 import { RECIPES } from './types';
 import { assemble, MARGIN, rng, type Prop } from './assemble';
 import type { Block } from './collapse';
@@ -26,9 +28,10 @@ const idOf = (ch: string): number => { const m = LEGEND[ch]; return m && m.fallb
 export function generateCity(sim: Sim, seed: number = Math.floor(Math.random() * 999999) + 1, opts: CityOptions = {}): { seed: number; ground: number; buildings: number; width: number; blocks: Block[]; props: Prop[] } {
   const { w: W, h: H } = sim;
   sim.clearAll();
+  sim.enableCity();
   const R = rng(seed * 2654435761), ri = (a: number, b: number) => a + Math.floor(R() * (b - a + 1)), pick = <T,>(a: T[]) => a[Math.floor(R() * a.length)];
   const G = cityGround(H);
-  const put = (x: number, y: number, ch: string) => { if (x < 0 || x >= W || y < 0 || y >= H || ch === '.') return; const t = idOf(ch); if (t) sim.place(y * W + x, t); };
+  const put = (x: number, y: number, ch: string) => { if (x < 0 || x >= W || y < 0 || y >= H || ch === '.') return; const t = idOf(ch); if (t) { sim.place(y * W + x, t); sim.tint[y * W + x] = tintOf(ch, x, y); } };
   const clear = (x: number, y: number) => { if (x >= 0 && x < W && y >= 0 && y < H) sim.place(y * W + x, 0); };
   const stamp = (p: Part, x0: number, y0: number, mirror = false) => { for (let y = 0; y < p.h; y++) for (let x = 0; x < p.w; x++) put(x0 + x, y0 + y, p.rows[y][mirror ? p.w - 1 - x : x]); };
 
@@ -51,6 +54,36 @@ export function generateCity(sim: Sim, seed: number = Math.floor(Math.random() *
   const lo = 6, hi = W - 6;
   const weights = { ...WEIGHTS, ...(opts.weights ?? {}) };
   const pickRecipe = () => { const tot = RECIPES.reduce((a, r) => a + (weights[r.key] ?? 1), 0); let v = R() * tot; for (const r of RECIPES) { v -= weights[r.key] ?? 1; if (v <= 0) return r; } return RECIPES[0]; };
+  const blocks: Block[] = [];
+  const props: Prop[] = [];
+  /** kleines Haus mit Gartenzaun */
+  const smallHouse = () => {
+    const p = house(R), x0 = x + 2, y0 = G - p.h + 1;
+    if (x0 + p.w + 4 > W - 6) return;
+    stamp(p, x0, y0);
+    for (const q of p.props ?? []) props.push({ name: q.name, x: x0 + q.x, y: y0 + q.y, mirror: false });
+    for (const fx of [x, x0 + p.w + 1]) for (let y = G - 2; y < G; y++) put(fx, y, 'j');
+    blocks.push({ x0: x0 + 1, x1: x0 + p.w - 1, top: y0 });
+    x += p.w + 4; placed++;
+  };
+  /** Werbetafel auf zwei Masten */
+  const billboard = () => {
+    const col = pick(['Y', '2', '3', '6']);
+    for (let y = G - 14; y < G; y++) { put(x + 2, y, 'J'); put(x + 11, y, 'J'); }
+    for (let yy = 0; yy < 7; yy++) for (let xx = 0; xx < 14; xx++) put(x + xx, G - 20 + yy, yy === 0 || yy === 6 || xx === 0 || xx === 13 ? '=' : (xx + yy * 2) % 9 < 4 ? col : '0');
+    x += 14;
+  };
+  /** Dachaufbauten: Antennen, Lüftungsgeräte, Solarmodule – nur auf Flachdächern */
+  const rooftop = (x0: number, x1: number, y0: number) => {
+    const roofY = (k: number) => { for (let y = y0; y < G; y++) if (sim.type[y * W + k]) return y; return -1; };
+    for (let k = x0 + 2; k < x1 - 6; k += ri(6, 11)) {
+      const y = roofY(k); if (y < 12 || [1, 2, 3, 4].some((d) => roofY(k + d) !== y)) continue;
+      const kind = ri(0, 2);
+      if (kind === 0) { const n = ri(4, 9); for (let d = 1; d <= n; d++) put(k, y - d, 'J'); put(k - 1, y - n + 1, '9'); put(k + 1, y - n + 1, '9'); }
+      else if (kind === 1) for (let yy = 1; yy <= 2; yy++) for (let d = 0; d < 4; d++) put(k + d, y - yy, yy === 2 && d % 2 ? '=' : 'H');
+      else for (let d = 0; d < 4; d++) { put(k + d, y - 1 - (d >> 1), 'v'); if (d === 3) put(k + d, y - 1, '9'); }
+    }
+  };
   const gap = (w: number) => { // Gehweg-Lücke mit Laterne oder Baum
     if (w >= 5 && R() < 0.6) stamp(PARK.find((p) => p.id === 'tree_s')!, x + (w >> 1) - 1, G - 4);
     else if (w >= 3) stamp(PARK.find((p) => p.id === 'lamp')!, x + (w >> 1), G - 5);
@@ -75,8 +108,6 @@ export function generateCity(sim: Sim, seed: number = Math.floor(Math.random() *
   };
 
   let placed = 0;
-  const blocks: Block[] = [];
-  const props: Prop[] = [];
   const special = opts.special !== false;
   const todo: string[] = special ? ['river', 'gas', 'church', 'tower', 'park', 'subway'] : ['park'];
   // Sonderbauten gleichmäßig über die Stadtlänge verteilen
@@ -116,6 +147,8 @@ export function generateCity(sim: Sim, seed: number = Math.floor(Math.random() *
       }
       if (m.k === 'subway') { crossStreet(true); sinceStreet = 0; continue; }
     }
+    // kleine Häuser in Gruppen, ab und zu eine Werbetafel
+    if (R() < 0.3 && x + 70 < hi) { for (let k = ri(2, 3); k > 0; k--) smallHouse(); if (R() < 0.4) billboard(); gap(ri(3, 6)); continue; }
     // Gebäude
     const r = pickRecipe(), b = assemble(r, seed * 131 + n++);
     if (x + b.w > hi) break;
@@ -127,6 +160,7 @@ export function generateCity(sim: Sim, seed: number = Math.floor(Math.random() *
       if (Y > G && xx >= MARGIN && xx < b.w - MARGIN && Y < H - LAYER.wall - LAYER.rock - 1) clear(X, Y);
       if (ch !== '.') put(X, Y, ch);
     }
+    rooftop(x, x + b.w, y0);
     placed++; count++;
     for (const p of b.props) props.push({ name: p.name, x: x + p.x, y: y0 + p.y, mirror: p.mirror });
     blocks.push({ x0: x + MARGIN, x1: x + b.w - MARGIN, top: y0 });
@@ -135,6 +169,9 @@ export function generateCity(sim: Sim, seed: number = Math.floor(Math.random() *
     if (sinceStreet >= nextStreet) { sinceStreet = 0; nextStreet = ri(2, 4); gap(ri(2, 4)); crossStreet(); gap(ri(2, 4)); }
     else gap(ri(2, 7));
   }
+  sim.pal = palette();
+  sim.backdrop = backdrop(sim, G, seed);
+  sim.interior = interiors(sim, G, blocks, seed);
   sim.wakeAll();
   return { seed, ground: G, buildings: placed, width: x, blocks, props };
 }

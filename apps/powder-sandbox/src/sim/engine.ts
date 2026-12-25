@@ -475,6 +475,11 @@ export class Sim {
   cv(i: number) { return CV[this.sub(i) * 3 + PH[this.type[i]]]; }
 
   place(i: number, t: number, temp?: number) {
+    if (this.city && this.tint.length) {
+      const old = this.type[i];
+      if (!old || !t || (STATE[t] !== S_SOLID && STATE[t] !== S_POWDER && t !== PWDR)) { this.tint[i] = 0; this.burn[i] = 0; }
+      else if (STATE[old] === S_SOLID && (STATE[t] === S_POWDER || t === PWDR)) this.dustBurst(i);
+    }
     if (t === ID.VILG && !this.vdraw) { spawnVillager(this, i); return; } // Bewohner sind Agenten, kein gemaltes Pixel
     const e = E[t];
     if (STATE[t] === S_ENERGY) { const a = rnd() * Math.PI * 2, v = t === PHOT ? 6 : t === NEUT ? 3.5 : t === ELEC ? 2 : 3; this.spawnE(t, i % this.w, (i / this.w) | 0, Math.cos(a) * v, Math.sin(a) * v); return; }
@@ -534,7 +539,11 @@ export class Sim {
     if (!type[b]) { this.lat[b] = 0; this.wet[b] = 0; }
     this.moved[b] = this.frame;
     this.chg[this.chk(b)] = 1;
-    if (this.impactDust) {
+    if (this.city && this.tint.length) {
+      const m = this.tint[a]; this.tint[a] = this.tint[b]; this.tint[b] = m;
+      const u = this.burn[a]; this.burn[a] = this.burn[b]; this.burn[b] = u;
+    }
+    if (this.city) {
       if (this.fall.length !== type.length) this.fall = new Uint8Array(type.length);
       const fa = this.fall[a], fb = this.fall[b], down = b - a >= this.w - 1 && b - a <= this.w + 1;
       this.fall[b] = down ? Math.min(255, fa + 1) : fa; this.fall[a] = fb;
@@ -616,7 +625,7 @@ export class Sim {
       if (br && !pulverize) this.change(j, br.to);
       else { this.place(j, PWDR, T); this.ctype[j] = sid0; }
       // Staubentwicklung: ein Teil wird als Staubwolke (Gas) frei, behält die Farbe des Materials
-      if (rnd() < (S.porous ? 0.1 : 0.04) * (this.impactDust ? 3 : 1)) { const tt = this.temp[j]; this.place(j, DSTG, tt); this.ctype[j] = this.impactDust ? this.dustTint() : sid0; }
+      if (rnd() < (S.porous ? 0.1 : 0.04) * (this.city ? 3 : 1)) { const tt = this.temp[j]; this.place(j, DSTG, tt); this.ctype[j] = this.city ? this.dustTint() : sid0; }
       const k = 900 / Math.max(300, RHO[sid0 * 3]);
       this.pvx[j] = gx * k + (rnd() - 0.5) * 0.6; this.pvy[j] = gy * k + (rnd() - 0.5) * 0.6;
       this.moved[j] = this.frame;
@@ -641,7 +650,7 @@ export class Sim {
     const T = this.temp[i], cls = BREAK_CLS[sid0];
     if (br && r <= 3) this.change(i, br.to); else { this.place(i, PWDR, T); this.ctype[i] = sid0; }
     // faserig (Holz): Splitter bleiben grob; spröde (Glas, Stein): mit Überlast mehr Staub
-    if (rnd() < Math.min(0.5, (S.porous ? 0.1 : 0.04) * Math.max(1, r) * (cls === 2 ? 0.4 : 1)) * (this.impactDust ? 2.5 : 1)) { const tt = this.temp[i]; this.place(i, DSTG, tt); this.ctype[i] = this.impactDust ? this.dustTint() : sid0; }
+    if (rnd() < Math.min(0.5, (S.porous ? 0.1 : 0.04) * Math.max(1, r) * (cls === 2 ? 0.4 : 1)) * (this.city ? 2.5 : 1)) { const tt = this.temp[i]; this.place(i, DSTG, tt); this.ctype[i] = this.city ? this.dustTint() : sid0; }
     const k = 900 / Math.max(300, RHO[sid0 * 3]);
     this.pvx[i] = gx * k + (rnd() - 0.5) * 0.6; this.pvy[i] = gy * k + (rnd() - 0.5) * 0.6;
     this.temp[i] += 2 * r; this.moved[i] = this.frame; this.chg[this.chk(i)] = 1;
@@ -703,7 +712,8 @@ export class Sim {
   /** Materialfestigkeit (Druckeinheiten): Belastung, ab der ein Feststoff bricht */
   strength(i: number) {
     const e = E[this.type[i]], sid = this.sub(i);
-    return fractureStrength(e.breaks?.p, RHO[sid * 3], !!E[sid].explosive, this.shade[i]);
+    const s = fractureStrength(e.breaks?.p, RHO[sid * 3], !!E[sid].explosive, this.shade[i]);
+    return this.city && this.tint[i] & 0x1000 ? s * 2 : s; // Tragglieder doppelt so stabil
   }
 
   /** Höchster Luftdruck in den Nachbarzellen – Belastung auf eine Feststoffoberfläche */
@@ -879,9 +889,90 @@ export class Sim {
   /** Darf Teilchen a in Zelle b? Konsistente Dichte-Regel: schwer sinkt, leicht steigt. */
   /** City Destroy: nur der sichtbare Ausschnitt [x0, x1) wird gerechnet; sein Rand wirkt wie eine Wand (Stoff und Druck). null = ganze Welt */
   win: { x0: number; x1: number } | null = null;
-  /** City Destroy: aufprallendes Pulver wirbelt Staub auf (grau/hellbraun), der sich wieder auflöst */
-  impactDust = false;
-  /** Fallhöhe je Korn in Pixeln (nur mit impactDust) */
+  /** City-Destroy-Modus: eigene Bruch-, Brand- und Staubregeln; in der Sandbox immer false */
+  city = false;
+  /** Stadtpixel wandern mit dem Teilchen: Bits 0–7 Farbindex+1, 8–11 Helligkeit, 12 Tragglied, 13 leicht brennbar */
+  tint = new Uint16Array(0);
+  /** Restbrenndauer (in Brandschritten zu je 4 Bildern) */
+  burn = new Uint16Array(0);
+  /** Farbtabelle [(Farbindex+1)*16 + Helligkeit] und Himmelshintergrund (ABGR), vom Stadtgenerator gesetzt */
+  pal: Uint32Array | null = null;
+  backdrop: Uint32Array | null = null;
+  /** Farbe der Innenwand hinter leeren Pixeln eines Gebäudes (0 = keine) */
+  interior: Uint32Array | null = null;
+  dustCount = 0;
+  private dustSeen = 0;
+  private dustBudget = 0;
+
+  enableCity() { this.city = true; this.tint = new Uint16Array(this.type.length); this.burn = new Uint16Array(this.type.length); }
+
+  /** Feststoff zerfällt zu Pulver → kräftiger Staubstoß ringsum */
+  dustBurst(i: number) {
+    if (this.dustBudget <= 0 || this.dustCount > 24000 || rnd() > 0.7) return;
+    const x = i % this.w, y = (i / this.w) | 0;
+    for (let k = 0, n = 0; k < 10 && n < 3; k++) {
+      const nx = x + ((rnd() * 9) | 0) - 4, ny = y + ((rnd() * 7) | 0) - 4;
+      if (nx < 0 || ny < 0 || nx >= this.w || ny >= this.h || (this.win && (nx < this.win.x0 || nx >= this.win.x1))) continue;
+      const j = ny * this.w + nx; if (this.type[j]) continue;
+      this.spawnDust(j, (rnd() - 0.5) * 5 + (nx - x) * 0.4, -rnd() * 1.4 + (ny - y) * 0.2); n++; this.dustBudget--;
+    }
+  }
+
+  spawnDust(j: number, vx: number, vy: number) {
+    this.place(j, DSTG, AMBIENT); this.ctype[j] = this.dustTint(); this.life[j] = 350 + ((rnd() * 500) | 0);
+    this.pvx[j] = vx; this.pvy[j] = vy; this.chg[this.chk(j)] = 1; this.dustCount++;
+  }
+
+  /** Staubwolke: wird ausgestoßen, wälzt sich turbulent in die Breite, sinkt ganz langsam und löst sich auf */
+  dustStep(i: number, x: number, y: number) {
+    this.chg[this.chk(i)] = 1; this.moved[i] = this.frame;
+    if (this.life[i] <= 1) { this.type[i] = 0; return; }
+    this.life[i]--; this.dustSeen++;
+    const c = this.cell(x, y);
+    let vx = this.pvx[i] * 0.95 + (rnd() - 0.5) * 0.7 + this.vx[c] * 0.25, vy = this.pvy[i] * 0.93 + (rnd() - 0.5) * 0.5 + this.vy[c] * 0.25 + 0.008;
+    vx = Math.max(-3, Math.min(3, vx)); vy = Math.max(-2, Math.min(2, vy));
+    let cur = i, cx = x, cy = y;
+    const sx = Math.floor(vx + rnd()), sy = Math.floor(vy + rnd()), steps = Math.max(Math.abs(sx), Math.abs(sy));
+    const free = (nx: number, ny: number) => nx >= 0 && ny >= 0 && nx < this.w && ny < this.h && !this.type[ny * this.w + nx] && !(this.win && (nx < this.win.x0 || nx >= this.win.x1));
+    for (let s = 1; s <= steps; s++) {
+      const nx = x + Math.round((sx * s) / steps), ny = y + Math.round((sy * s) / steps);
+      if (!free(nx, ny)) {
+        // abgelenkt: am Boden/an der Wand breitet sich die Wolke seitlich bzw. nach oben aus
+        const d = rnd() < 0.5 ? -1 : 1;
+        if (free(cx + d, cy)) { this.swap(cur, cur + d); cur += d; } else if (free(cx, cy - 1)) { this.swap(cur, cur - this.w); cur -= this.w; }
+        if (sy > 0) { vx += d * Math.abs(vy); vy *= -0.3; } else vx *= -0.5;
+        break;
+      }
+      const j = ny * this.w + nx; this.swap(cur, j); cur = j; cx = nx; cy = ny;
+    }
+    this.pvx[cur] = vx; this.pvy[cur] = vy; this.moved[cur] = this.frame;
+  }
+
+  /** Stadtbrand (alle 4 Bilder): jeder Stadtstoff brennt lange, heizt dabei ständig nach und erlischt erst unter 200 °C (Wasser) */
+  cityBurn() {
+    const { w, h, type, temp, tint, burn } = this, x0 = this.win?.x0 ?? 0, x1 = this.win?.x1 ?? w;
+    for (let y = 1; y < h - 1; y++) for (let x = Math.max(1, x0), i = y * w + x; x < Math.min(w - 1, x1); x++, i++) {
+      const m = tint[i]; if (!m) continue;
+      const t = type[i]; if (!t || (STATE[t] !== S_SOLID && STATE[t] !== S_POWDER)) continue;
+      const fuel = (m & 0x2000) !== 0;
+      if (!burn[i]) {
+        if (temp[i] > (fuel ? 280 : 550)) { burn[i] = fuel ? 500 + ((rnd() * 400) | 0) : 250 + ((rnd() * 200) | 0); this.chg[this.chk(i)] = 1; }
+        continue;
+      }
+      if (temp[i] < 200) { burn[i] = 0; continue; }
+      temp[i] = Math.max(temp[i], fuel ? 1000 : 750);
+      this.chg[this.chk(i)] = 1;
+      for (const j of [i - w, i - 1, i + 1, i + w]) {
+        const tj = type[j];
+        if (!tj) { if (rnd() < (j === i - w ? 0.12 : 0.03)) this.place(j, ID.FIRE, 1100); }
+        else if (tint[j] && temp[j] < 900) temp[j] += tint[j] & 0x2000 ? 22 : 7;
+      }
+      if (!--burn[i]) { // ausgebrannt: Tragwerk zerfällt, Brennstoff wird zu Asche
+        this.place(i, PWDR, temp[i] * 0.6); this.ctype[i] = fuel ? ID.ASH : ID.CNCR; this.tint[i] = 0;
+      }
+    }
+  }
+  /** Fallhöhe je Korn in Pixeln (nur mit city) */
   private fall = new Uint8Array(0);
   private sealSave = new Uint8Array(0);
 
@@ -1136,6 +1227,10 @@ export class Sim {
         for (let cy = ky * CPC; cy < cy1; cy++) for (let cx = kx * CPC; cx < cx1; cx++) blockNext[cy * cw + cx] = block[cy * cw + cx];
       }
     }
+    if (this.city) {
+      this.dustCount = this.dustSeen; this.dustSeen = 0; this.dustBudget = 900;
+      if (this.frame % 4 === 0) this.cityBurn();
+    }
     chg.fill(0);
     this.count = count + this.en;
     // Feststoffe sind für Luft/Druck undurchlässig: überwiegend feste Luftzellen werden gesperrt
@@ -1238,7 +1333,7 @@ export class Sim {
 
   /** Schmelzen/Erstarren nach Schmelzpunkt; Verdampfen/Kondensieren nach Dampfdruckkurve und verfügbarem Raum */
   phaseChange(i: number, t: number): boolean {
-    if (t === DSTG && this.impactDust) return false; // Aufprallstaub bleibt Wolke, bis er sich auflöst
+    if (t === DSTG && this.city) return false; // Aufprallstaub bleibt Wolke, bis er sich auflöst
     const sid = this.sub(i);
     const S = E[sid];
     if (S.melt === undefined && S.boil === undefined) return false;
@@ -1374,10 +1469,12 @@ export class Sim {
     }
     if (S.selfHeat) temp[i] += S.selfHeat;
     if (t === ID.NEON && life[i] > 0) life[i]--;
+    if (this.city && t === DSTG) { this.dustStep(i, x, y); return; }
+    if (this.city && t === ID.FIRE && temp[i] < 250) { this.burnOut(i); return; } // Stadt: zu kalte Flamme erlischt
     if (e.life) {
       if (--life[i] <= 0) {
         if (t === ID.FIRE) this.burnOut(i);
-        else if (t === DSTG && !this.impactDust && rnd() < 0.35) { const ct = this.ctype[i]; this.place(i, PWDR, temp[i]); this.ctype[i] = ct; }
+        else if (t === DSTG && !this.city && rnd() < 0.35) { const ct = this.ctype[i]; this.place(i, PWDR, temp[i]); this.ctype[i] = ct; }
         else type[i] = 0;
         return;
       }
@@ -1478,7 +1575,7 @@ export class Sim {
     const pgx = this.pgx, pgy = this.pgy;
     // Schnellpfad: aufliegendes Korn in ruhiger Luft ohne Druck – keine Mitnahme, kein Druckschub, keine Rückwirkung auf die Luft
     if (supported && ax * ax + ay * ay < 1e-5 && Math.abs(pgx) < 0.02 && Math.abs(pgy) < 0.02) {
-      const cs = Math.max(airCfg.pullMin, Math.min(airCfg.pullMax, (ph.adv * 60 / Math.sqrt(this.dens(i))) * AD[t])) * airCfg.stick;
+      const cs = (this.city && this.tint[i] ? 1 / 3 : 1) * Math.max(airCfg.pullMin, Math.min(airCfg.pullMax, (ph.adv * 60 / Math.sqrt(this.dens(i))) * AD[t])) * airCfg.stick;
       this.pvx[i] = this.pvx[i] * ph.loss - this.pvx[i] * cs; this.pvy[i] = Math.min(9, this.pvy[i] * ph.loss - this.pvy[i] * cs + ph.grav);
       if (this.moveVel(i, x, y)) return;
       this.move(i, x, y, st, t);
@@ -1487,6 +1584,7 @@ export class Sim {
     // Luftwiderstand: jedes Teilchen wird zur Windrichtung seiner Luftzelle gezogen – leichte Stoffe stark, schwere kaum
     const dn = this.dens(i);
     const couple = st === S_GAS ? 0.6 : Math.max(airCfg.pullMin, Math.min(airCfg.pullMax, (ph.adv * 60 / Math.sqrt(dn)) * AD[t]));
+    const windK = this.city && st === S_POWDER && this.tint[i] ? 1 / 3 : 1; // Stadttrümmer: 3× weniger vom Wind mitgerissen
     let cpl = couple, lift = 0;
     if (supported) {
       const wsp = Math.sqrt(ax * ax + ay * ay) * 3, thr = airCfg.entrainThr * Math.sqrt(dn / 1600) / AD_SQRT[t] * (1 + 3 * COH[this.sub(i)] * Math.min(1, this.wet[i] / 100));
@@ -1494,12 +1592,13 @@ export class Sim {
       if (wsp < thr) cpl = couple * airCfg.stick;
       else { const ex = Math.min(1, (wsp - thr) / thr); cpl = couple * (airCfg.stick + (1 - airCfg.stick) * Math.min(1, ex * 1.5)); lift = airCfg.lift * ex * rnd(); }
     }
+    cpl *= windK; lift *= windK;
     const oldx = this.pvx[i], oldy = this.pvy[i];
     let pvx = oldx * ph.loss + (ax * 3 - (st === S_GAS ? oldx : oldx * ph.loss)) * cpl;
     let pvy = oldy * ph.loss + (ay * 3 - (st === S_GAS ? oldy : oldy * ph.loss)) * cpl + ph.grav - lift;
     if (st === S_POWDER || st === S_LIQUID) {
       // Druckgefälle schiebt Materie (F = −∇p / ρ): leichter Druck bewegt sanft, starker reißt mit
-      pvx += pressureAcceleration(pgx, dn); pvy += pressureAcceleration(pgy, dn);
+      pvx += pressureAcceleration(pgx, dn) * windK; pvy += pressureAcceleration(pgy, dn) * windK;
     }
     // Höchstgeschwindigkeit (Endgeschwindigkeit) je Zustand
     const vmax = st === S_GAS ? 6 : 9, vm = Math.sqrt(pvx * pvx + pvy * pvy); // sqrt statt Math.hypot: in V8 deutlich schneller
@@ -2129,7 +2228,7 @@ export class Sim {
   move(i: number, x: number, y: number, st: number, t: number) {
     if (st === S_POWDER) {
       if (this.tryMove(i, x, y, 0, 1) >= 0) return;
-      if (this.impactDust && this.fall.length && this.fall[i]) { // unten blockiert: liegt dort etwas Ruhendes, war es ein Aufprall
+      if (this.city && this.fall.length && this.fall[i]) { // unten blockiert: liegt dort etwas Ruhendes, war es ein Aufprall
         const b = i + this.w, rest = y + 1 >= this.h || (this.type[b] !== 0 && STATE[this.type[b]] !== S_GAS && !this.fall[b]);
         if (rest) { if (this.fall[i] >= 3) this.dustPuff(x, y, this.fall[i]); this.fall[i] = 0; }
       }
