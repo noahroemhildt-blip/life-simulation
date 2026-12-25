@@ -95,6 +95,165 @@
   .cs-tab { min-height: 40px; padding-left: 0.9rem; padding-right: 0.9rem; }
 }
 
+/* City Destroy technical interface */
+.city-shell {
+  background-image:
+    radial-gradient(circle at 50% 0%, rgba(232, 169, 73, 0.055), transparent 28rem),
+    linear-gradient(rgba(255,255,255,.012) 1px, transparent 1px),
+    linear-gradient(90deg, rgba(255,255,255,.012) 1px, transparent 1px);
+  background-size: auto, 24px 24px, 24px 24px;
+}
+
+.city-hud-button {
+  height: 38px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  border: 1px solid hsl(var(--primary) / 0.22);
+  border-radius: 4px;
+  background: linear-gradient(135deg, rgba(21,22,24,.94), rgba(8,9,10,.94));
+  color: hsl(var(--foreground));
+  padding: 0 10px;
+  font-family: var(--font-mono);
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: .08em;
+  text-transform: uppercase;
+  box-shadow: 0 8px 24px rgba(0,0,0,.32), inset 0 1px hsl(var(--primary) / 0.08);
+  transition: border-color .15s, background-color .15s, transform .08s;
+}
+.city-hud-button:hover { border-color: hsl(var(--primary) / .48); background: linear-gradient(135deg, rgba(30,29,25,.96), rgba(10,10,11,.96)); }
+.city-hud-button:active { transform: scale(.96); }
+.city-menu-mark { width: 13px; display: grid; gap: 2px; }
+.city-menu-mark i { height: 1px; background: hsl(var(--primary)); display: block; }
+.city-menu-mark i:nth-child(2) { width: 9px; }
+.city-sys-mark { color: hsl(var(--primary)); border-right: 1px solid hsl(var(--primary) / .25); padding-right: 7px; }
+
+.city-score {
+  min-width: 150px;
+  height: 38px;
+  display: grid;
+  grid-template-columns: auto 1fr auto;
+  align-items: center;
+  gap: 8px;
+  border: 1px solid hsl(var(--primary) / .28);
+  border-radius: 4px;
+  background: linear-gradient(180deg, rgba(26,24,20,.95), rgba(9,10,12,.95));
+  padding: 0 9px;
+  font-family: var(--font-mono);
+  color: hsl(var(--primary));
+  font-size: 14px;
+  font-weight: 800;
+  box-shadow: 0 8px 24px rgba(0,0,0,.36);
+  text-align: right;
+}
+.city-score-label, .city-score-unit { color: hsl(var(--muted-foreground)); font-size: 8px; letter-spacing: .12em; }
+.city-score-unit { color: hsl(var(--primary) / .7); }
+
+.city-weapon-preview {
+  border: 1px solid hsl(var(--primary) / .24);
+  border-radius: 4px;
+  background: rgba(8,9,10,.88);
+  padding: 2px;
+}
+.city-target-readout {
+  width: 150px;
+  height: 56px;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  border-left: 2px solid hsl(var(--primary));
+  background: linear-gradient(90deg, rgba(9,10,12,.92), transparent);
+  padding: 5px 10px;
+  font-family: var(--font-mono);
+  text-transform: uppercase;
+}
+.city-target-readout span, .city-target-readout small { color: hsl(var(--muted-foreground)); font-size: 8px; letter-spacing: .12em; }
+.city-target-readout strong { margin: 2px 0; color: hsl(var(--foreground)); font-size: 11px; }
+
+.city-armory {
+  min-height: 104px;
+  border-top: 1px solid hsl(var(--primary) / .18);
+  background: linear-gradient(180deg, #15161a, #090a0c);
+  box-shadow: 0 -12px 30px rgba(0,0,0,.42);
+}
+.city-weapon-card {
+  position: relative;
+  min-width: 112px;
+  max-width: 112px;
+  height: 88px;
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  overflow: hidden;
+  border: 1px solid hsl(var(--border));
+  border-radius: 4px;
+  background: linear-gradient(145deg, #17191c, #0b0c0e);
+  color: hsl(var(--foreground));
+  padding: 2px 5px 5px;
+  transition: border-color .14s, filter .14s, transform .08s, background .14s;
+}
+.city-weapon-card:hover { border-color: hsl(var(--primary) / .55); background: linear-gradient(145deg, #211f1b, #0c0d0f); }
+.city-weapon-card:active { transform: translateY(1px); }
+.city-card-index {
+  position: absolute;
+  z-index: 2;
+  right: 5px;
+  top: 4px;
+  color: hsl(var(--primary) / .55);
+  font-family: var(--font-mono);
+  font-size: 7px;
+  letter-spacing: .12em;
+}
+.city-card-name {
+  overflow: hidden;
+  margin-top: 1px;
+  color: hsl(var(--foreground));
+  font-family: var(--font-mono);
+  font-size: 9px;
+  font-weight: 700;
+  line-height: 12px;
+  text-align: left;
+  text-overflow: ellipsis;
+  text-transform: uppercase;
+  white-space: nowrap;
+}
+.city-card-status {
+  color: hsl(var(--muted-foreground));
+  font-family: var(--font-mono);
+  font-size: 7px;
+  letter-spacing: .08em;
+  text-align: left;
+  white-space: nowrap;
+}
+.city-weapon-active {
+  border-color: hsl(var(--primary));
+  background: linear-gradient(145deg, hsl(var(--primary) / .16), #0c0d0f 72%);
+  box-shadow: inset 0 0 0 1px hsl(var(--primary) / .28), 0 0 16px hsl(var(--primary) / .12);
+}
+.city-weapon-active::after {
+  content: "";
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: 2px;
+  background: hsl(var(--primary));
+  box-shadow: 0 0 8px hsl(var(--primary));
+}
+.city-weapon-affordable { border-color: hsl(var(--chart-2) / .45); }
+.city-weapon-affordable .city-card-status { color: #d48a4a; }
+.city-weapon-locked { filter: saturate(.35); opacity: .62; }
+.city-weapon-owned .city-card-status { color: hsl(var(--primary)); }
+
+@media (max-width: 640px) {
+  .city-hud-button span:last-child { display: none; }
+  .city-hud-button { width: 38px; justify-content: center; padding: 0; }
+  .city-score { min-width: 128px; }
+  .city-armory { min-height: 96px; }
+  .city-weapon-card { min-width: 104px; max-width: 104px; height: 82px; }
+}
+
 /* Tutorial: der verlangte Knopf blinkt gelb */
 [data-hl] { outline: 2px solid #facc15; outline-offset: 1px; animation: cs-hl 1s ease-in-out infinite; position: relative; z-index: 1; }
 @keyframes cs-hl { 50% { outline-color: rgba(250, 204, 21, 0.2); box-shadow: 0 0 8px 2px rgba(250, 204, 21, 0.7); } }

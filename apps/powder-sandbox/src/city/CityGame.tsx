@@ -11,6 +11,7 @@ import { collapseStep, initCity } from './collapse';
 import { drawProps } from './overlay';
 import { harvest, targets } from './score';
 import { WEAPONS, strike, type Weapon } from './weapons';
+import WeaponArt from './WeaponArt';
 
 const KEY = 'cellsibar.city';
 interface Save { points: number; owned: number[] }
@@ -138,25 +139,61 @@ export default function CityGame({ onMenu }: { onMenu: () => void }) {
     if (save.points < WEAPONS[k].price) return;
     setSave((v) => ({ points: v.points - WEAPONS[k].price, owned: [...v.owned, k] })); setWeapon(k);
   };
-  const btn = 'rounded bg-black/70 px-3 py-1 text-sm text-white hover:bg-black';
   return (
-    <div className="flex h-full select-none flex-col bg-black">
+    <div className="city-shell flex h-full select-none flex-col bg-[#08090a]">
       <div ref={boxRef} className="relative min-h-0 flex-1 overflow-hidden">
         <canvas ref={worldRef} className="absolute left-0 top-0 max-w-none cursor-crosshair touch-none" style={{ imageRendering: 'pixelated' }} />
         <canvas ref={topRef} className="pointer-events-none absolute left-0 top-0 max-w-none" style={{ imageRendering: 'pixelated' }} />
-        <button className={`${btn} absolute left-2 top-2`} onClick={onMenu}>☰ Main menu</button>
-        <div className="pointer-events-none absolute left-1/2 top-2 -translate-x-1/2 rounded bg-black/70 px-3 py-1 font-mono text-sm font-bold text-yellow-300">{save.points.toLocaleString('en-US')} pts</div>
-        <button className={`${btn} absolute right-2 top-2`} onClick={() => setSettings((o) => !o)}>⚙ Settings</button>
-        {settings && <div className="absolute right-2 top-12 w-64 rounded-lg border border-border bg-popover p-2 text-xs text-popover-foreground shadow-lg"><SoundSettings /></div>}
+        <div className="pointer-events-none absolute inset-x-0 top-0 h-px bg-gradient-to-r from-transparent via-primary/70 to-transparent" />
+
+        <div className="absolute left-3 top-3 flex items-center gap-2">
+          <button className="city-hud-button pointer-events-auto" onClick={onMenu}>
+            <span className="city-menu-mark" aria-hidden="true"><i /><i /><i /></span>
+            <span>Main menu</span>
+          </button>
+        </div>
+
+        <div className="absolute left-1/2 top-3 -translate-x-1/2">
+          <div className="city-score">
+            <span className="city-score-label">CREDIT</span>
+            <span>{save.points.toLocaleString('en-US')}</span>
+            <span className="city-score-unit">PTS</span>
+          </div>
+        </div>
+
+        <div className="absolute right-3 top-3">
+          <button className="city-hud-button pointer-events-auto" onClick={() => setSettings((o) => !o)}>
+            <span className="city-sys-mark" aria-hidden="true">SYS</span>
+            <span>Settings</span>
+          </button>
+          {settings && <div className="absolute right-0 mt-2 w-64 rounded-md border border-primary/20 bg-[#111216]/95 p-2 text-xs text-popover-foreground shadow-2xl backdrop-blur"><SoundSettings /></div>}
+        </div>
+
+        <div className="pointer-events-none absolute bottom-3 left-3 hidden items-center gap-2 md:flex">
+          <div className="city-weapon-preview">
+            <WeaponArt kind={WEAPONS[weapon].art} className="h-12 w-[72px]" />
+          </div>
+          <div className="city-target-readout">
+            <span>SELECTED SYSTEM</span>
+            <strong>{WEAPONS[weapon].name}</strong>
+            <small>RADIUS {WEAPONS[weapon].r} PX</small>
+          </div>
+        </div>
       </div>
-      <div className="flex shrink-0 gap-1 overflow-x-auto bg-background p-1">
+      <div className="city-armory flex shrink-0 gap-1.5 overflow-x-auto px-2 py-2">
         {WEAPONS.map((w, k) => {
           const own = save.owned.includes(k), can = save.points >= w.price;
           return (
-            <button key={w.name} onClick={() => press(k)} className={`flex min-w-24 flex-1 flex-col items-center rounded border px-2 py-1 text-xs text-white ${weapon === k ? 'border-yellow-300 bg-white/15' : 'border-border'} ${own ? '' : can ? 'bg-green-900/60' : 'opacity-50'}`}>
-              <span className="text-lg leading-none">{w.icon}</span>
-              <span>{w.name}</span>
-              <span className="font-mono text-[10px] text-yellow-300">{own ? 'owned' : `🔒 ${w.price.toLocaleString('en-US')}`}</span>
+            <button
+              key={w.name}
+              onClick={() => press(k)}
+              className={`city-weapon-card ${weapon === k ? 'city-weapon-active' : ''} ${own ? 'city-weapon-owned' : can ? 'city-weapon-affordable' : 'city-weapon-locked'}`}
+              aria-label={`${w.name}${own ? ', owned' : `, ${w.price} points`}`}
+            >
+              <span className="city-card-index">{String(k + 1).padStart(2, '0')}</span>
+              <WeaponArt kind={w.art} className="h-[52px] w-full" />
+              <span className="city-card-name">{w.name}</span>
+              <span className="city-card-status">{own ? 'ONLINE' : can ? 'AVAILABLE' : `LOCKED / ${w.price.toLocaleString('en-US')} PTS`}</span>
             </button>
           );
         })}

@@ -1,9 +1,10 @@
 /** City Destroy – zehn Waffen (jede stärker und teurer als die vorige) und ihre Wirkung auf die Welt. */
 import { ELEMENTS as E, ID } from '../sim/elements';
 import { PWDR, type Sim } from '../sim/engine';
+import type { WeaponArtKind } from './WeaponArt';
 
 export interface Weapon {
-  name: string; icon: string; price: number;
+  name: string; art: WeaponArtKind; price: number;
   /** Wirkradius in Weltpixeln (1 px = 1 m) */
   r: number;
   /** Bilder bis zum nächsten Einsatz */
@@ -17,16 +18,16 @@ export interface Weapon {
 }
 
 export const WEAPONS: Weapon[] = [
-  { name: 'Hammer', icon: '🔨', price: 0, r: 2, cooldown: 12 },
-  { name: 'Wrecking ball', icon: '⚫', price: 150, r: 4, cooldown: 24 },
-  { name: 'Grenade', icon: '💣', price: 500, r: 6, cooldown: 30, drop: true },
-  { name: 'Dynamite', icon: '🧨', price: 1200, r: 9, cooldown: 40 },
-  { name: 'Firebomb', icon: '🔥', price: 2500, r: 11, cooldown: 60, drop: true, fire: true },
-  { name: 'Rocket', icon: '🚀', price: 5000, r: 15, cooldown: 70, drop: true },
-  { name: 'Air bomb', icon: '✈️', price: 9000, r: 21, cooldown: 100, drop: true },
-  { name: 'Cluster bomb', icon: '🎆', price: 15000, r: 12, cooldown: 140, drop: true, count: 8 },
-  { name: 'Meteor', icon: '☄️', price: 25000, r: 36, cooldown: 200, drop: true, fire: true },
-  { name: 'Nuke', icon: '☢️', price: 40000, r: 80, cooldown: 420, drop: true, fire: true },
+  { name: 'Hammer', art: 'hammer', price: 0, r: 2, cooldown: 12 },
+  { name: 'Wrecking ball', art: 'wrecking', price: 150, r: 4, cooldown: 24 },
+  { name: 'Grenade', art: 'grenade', price: 500, r: 6, cooldown: 30, drop: true },
+  { name: 'Dynamite', art: 'dynamite', price: 1200, r: 9, cooldown: 40 },
+  { name: 'Firebomb', art: 'firebomb', price: 2500, r: 11, cooldown: 60, drop: true, fire: true },
+  { name: 'Rocket', art: 'rocket', price: 5000, r: 15, cooldown: 70, drop: true },
+  { name: 'Air bomb', art: 'airbomb', price: 9000, r: 21, cooldown: 100, drop: true },
+  { name: 'Cluster bomb', art: 'cluster', price: 15000, r: 12, cooldown: 140, drop: true, count: 8 },
+  { name: 'Meteor', art: 'meteor', price: 25000, r: 36, cooldown: 200, drop: true, fire: true },
+  { name: 'Nuke', art: 'nuke', price: 40000, r: 80, cooldown: 420, drop: true, fire: true },
 ];
 
 /** Einschlag bei (cx, cy): Kern verdampft zu Staub, darum bricht alles zu fortgeschleuderten Trümmern, außen Risse; dazu Druckstoß und ggf. Brand */
