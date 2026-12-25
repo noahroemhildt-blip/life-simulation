@@ -18,6 +18,8 @@ export interface CityOptions { /** Gebäude je Typ gewichtet (Standard siehe WEI
 const WEIGHTS: Record<string, number> = { altbau: 14, platte: 12, office: 12, glass: 7, warehouse: 9, parking: 8, mall: 8, mixed: 10 };
 /** Zeilen von oben: Himmel bis Gelände; unter der Oberfläche: Erdschicht 26 + Fels 6 + Weltboden 3 */
 export const LAYER = { wall: 3, rock: 6, soil: 26 };
+/** Weltgröße des Stadtmodus (1 px = 1 m) */
+export const CITY_W = 1600, CITY_H = 320;
 export const cityGround = (H: number) => H - (LAYER.wall + LAYER.rock + LAYER.soil) - 2; // Zeile der Gehweg-Oberfläche
 
 /** Schichtfolge je Zeile: Auffüllung, Sand, Kies, Lehm, Schlacke, Löss, Ton …; darunter Fels */
