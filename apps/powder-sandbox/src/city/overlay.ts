@@ -19,8 +19,9 @@ function sprite(name: string, mirror: boolean) {
   return c;
 }
 
-/** ctx ist (x1 − x0)·HI breit und beginnt bei Weltspalte x0 */
-export function drawProps(ctx: CanvasRenderingContext2D, sim: Sim, props: Prop[], x0: number, x1: number) {
+/** ctx ist (x1 − x0)·d breit (d = Bildschirmpixel je Weltpixel) und beginnt bei Weltspalte x0 */
+export function drawProps(ctx: CanvasRenderingContext2D, sim: Sim, props: Prop[], x0: number, x1: number, d: number) {
+  ctx.imageSmoothingEnabled = false; // harte Kanten
   ctx.clearRect(0, 0, ctx.canvas.width, ctx.canvas.height);
   for (const p of props) {
     const rows = SPRITES[p.name]; if (!rows) continue;
@@ -31,8 +32,8 @@ export function drawProps(ctx: CanvasRenderingContext2D, sim: Sim, props: Prop[]
       const ch = rows[dy][p.mirror ? w - 1 - dx : dx]; if (ch === '.') continue;
       const key = LEGEND[ch]?.fallback;
       if (!key || sim.type[(p.y + dy) * sim.w + p.x + dx] !== ID[key]) continue;
-      // die ganze 4×4-Kachel ersetzt das Weltpixel
-      ctx.drawImage(img, dx * HI, dy * HI, HI, HI, (p.x + dx - x0) * HI, (p.y + dy) * HI, HI, HI);
+      // die ganze 4×4-Kachel des Sprites ersetzt das Weltpixel
+      ctx.drawImage(img, dx * HI, dy * HI, HI, HI, (p.x + dx - x0) * d, (p.y + dy) * d, d, d);
     }
   }
 }
