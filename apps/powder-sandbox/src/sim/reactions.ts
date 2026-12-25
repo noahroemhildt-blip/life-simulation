@@ -1,10 +1,13 @@
 /** Reaktionen: Stoffpaare, Alkalimetalle in Wasser, Valenzmodell mit Pixeln und Feldgasen, Zünden, Explosionen, Elektrolyse. Methoden der Simulation (Sim), in engine.ts dem Prototyp zugewiesen. */
 import type { Sim } from './engine';
-import { AREA, ARX, CHEM_P, CLNE, FIELD_REACTIVE, FUEL_BY_ID, IRNP, MELT, NEUT, PIPE, PWDR, STATE, SYM_OF, S_GAS, S_SOLID, V_BAT, WRX, gasBurn, rnd, vreact } from './engine';
+import { AREA, ARX, CHEM_P, CLNE, FIELD_REACTIVE, FUEL_BY_ID, IRNP, MELT, NEUT, PIPE, PWDR, STATE, SYM_OF, S_GAS, S_LIQUID, S_SOLID, V_BAT, WRX, MAX_P, airCfg, gasBurn, rnd, vreact } from './engine';
 import { ID, ELEMENTS as E } from './elements';
 import type { WaterRx } from './reactivity';
 import { GAS_OF } from './gasfield';
 import { FIRE_T0, FLAM, burnFrames, flameT } from './fire';
+
+/** Druckanstieg (atm) je MJ/kg eines detonierten Pixels */
+const DET_P = 0.6;
 
 export const reactMethods = {
   react(this: Sim, i: number, x: number, y: number, t: number, n: number): boolean {
@@ -126,6 +129,7 @@ export const reactMethods = {
   ignite(this: Sim, i: number, x: number, y: number, thermal = false) {
     const t = this.type[i];
     const S = E[this.sub(i)];
+    if (this.city && this.tint[i] && !S.explosive && STATE[t] !== S_GAS && STATE[t] !== S_LIQUID) { this.temp[i] = Math.max(this.temp[i], 600); return; } // Stadtbrand regelt cityBurn (lange Brenndauer)
     if (t === ID.THRM) { this.setPhase(i, ID.METL, 1, 2700); return; }
     if (STATE[t] === S_GAS && S.flammable) {
       // Brennendes Gas: Flamme + heißes Reaktionsgas (CO₂ bzw. Wasserdampf); die Expansion erzeugt einen Druckpuls und erwärmt die Luft
@@ -166,6 +170,9 @@ export const reactMethods = {
     const c = this.cell(x, y);
     // Gasexpansion: Druckpuls ∝ freigesetzter Energie (1 Einheit ≈ 1 bar)
     this.blast(x, y, energy * CHEM_P);
+    // Gasdruck der Detonation addiert sich je Pixel (die Lufttemperatur ist gedeckelt und sättigte den Druck). Auch in noch festen Zellen:
+    // im Inneren einer Ladung bleibt er gespeichert, bis die Wände fallen – so wächst der Druck mit der Sprengstoffmenge.
+    if (!airCfg.off) this.pres[c] = Math.min(MAX_P, this.pres[c] + energy * DET_P);
     this.addAirHeat(c, energy * 4 * AREA, 2600);
     for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) {
       if (!dx && !dy) continue;

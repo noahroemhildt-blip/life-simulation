@@ -201,6 +201,10 @@ export const renderMethods = {
         const gci = ((y / GLOW) | 0) * gwid + ((x / GLOW) | 0);
         if (!t) {
           let r = 13, g = 14, b = 18;
+          if (this.backdrop) { const q = this.backdrop[i]; r = q & 255; g = (q >> 8) & 255; b = (q >> 16) & 255; }
+          // Innenwand nur, solange noch eine Decke darüber steht (nach dem Einsturz sieht man den Himmel)
+          const iw = this.interior ? this.interior[i] : 0;
+          if (iw && (this.tint[i - w] || this.tint[i - 2 * w] || this.tint[i - 3 * w] || this.tint[i - 4 * w])) { r = iw & 255; g = (iw >> 8) & 255; b = (iw >> 16) & 255; }
           if (hz) { if (gfOn) { this.gf.shadeAt(x, y, fs, this.frame); if (fs[3] > 0.004) { r += (fs[0] - r) * fs[3]; g += (fs[1] - g) * fs[3]; b += (fs[2] - b) * fs[3]; } } out32[i] = 0xff000000 | (q8(b) << 16) | (q8(g) << 8) | q8(r); continue; } // Schleier und Glühen mischt die Grafikkarte
           if (gasD[gci]) { this.gasAt(x, y, gs); if (gs[3] > 0.01) { const a = Math.min(0.95, (gs[3] / (GLOW * GLOW)) * 1.4); r += (gs[0] / gs[3] - r) * a; g += (gs[1] / gs[3] - g) * a; b += (gs[2] / gs[3] - b) * a; } }
           if (gfOn) { this.gf.shadeAt(x, y, fs, this.frame); if (fs[3] > 0.004) { r += (fs[0] - r) * fs[3]; g += (fs[1] - g) * fs[3]; b += (fs[2] - b) * fs[3]; } }
@@ -210,7 +214,14 @@ export const renderMethods = {
         }
         const tt = temp[i];
         let p = 0;
-        if (FASTCOL[t]) {
+        const m = this.pal ? this.tint[i] : 0;
+        if (m && FASTCOL[t] && !this.dmg[i]) {
+          p = this.pal![(m & 255) * 16 + ((m >> 8) & 15)];
+          if (this.burn[i]) { // Glut flackert
+            const f = 0.35 + (((i * 7 + this.frame * 3) >> 2) & 7) * 0.07;
+            p = 0xff000000 | (q8(((p >> 16) & 255) * (1 - f) + 20 * f) << 16) | (q8(((p >> 8) & 255) * (1 - f) + 120 * f) << 8) | q8((p & 255) * (1 - f) + 255 * f);
+          }
+        } else if (FASTCOL[t]) {
           // Feststoff/Pulver/Flüssigkeit: Grundfarbe aus der Tabelle; Zusätze (Glut, Risse, Strom, Logik, nass) wirken auf die gepackte Farbe
           const base = STATE[t] === S_LIQUID ? (LTAB[t * LD + (ld < LD ? ld : LD - 1)] || lfill(t, ld < LD ? ld : LD - 1)) : (VTAB[t * 256 + shade[i]] || vfill(t, shade[i]));
           p = tt <= 450 && !this.dmg[i] && !this.pwr[i] && !ALWAYSMOD[t] && !(LIFECOL[t] && life[i] > 0) && !(wet[i] && STATE[t] === S_POWDER) ? base : this.modPx(i, t, x, y, base);
