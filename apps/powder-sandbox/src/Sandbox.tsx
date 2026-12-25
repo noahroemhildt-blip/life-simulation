@@ -12,6 +12,8 @@ import { loadTune } from './sim/tuning';
 import { ELEMENTS } from './sim/elements';
 import Tutorial, { loadTutorial, restartTutorial } from './components/Tutorial';
 import { Ctx, GameEvent, worldCounts } from './game/tutorial';
+import type { CombatKind, CombatTeam } from './sim/warfare';
+import { MAX_PIXELS } from './sim/worldformat';
 
 // Physik-Regler (Zahnrad → Physics tuning): gespeicherte Werte vor dem ersten Schritt übernehmen
 loadTune();
@@ -44,6 +46,8 @@ export default function Sandbox({ onMenu }: { onMenu: () => void }) {
   const initSlot = `${wl.cur}.sandbox`;
   const [tab, setTabRaw] = useState<Category>(() => (loadUi(initSlot).tab as Category) || 'powder');
   const [selected, setSelected] = useState(() => loadUi(initSlot).selected || 'SAND');
+  const [unitType, setUnitType] = useState<CombatKind | null>(null);
+  const [unitTeam, setUnitTeam] = useState<CombatTeam>(1);
   const [logicCfg, setLogicCfg] = useState<Record<string, Rule>>(() => Object.fromEntries(LOGIC_KINDS.map((k) => [k, defaultRule(k)])));
   const [tool, setTool] = useState<Tool>('brush');
   const [size, setSizeState] = useState(4);
@@ -94,12 +98,12 @@ export default function Sandbox({ onMenu }: { onMenu: () => void }) {
   const slot = `${wl.cur}.sandbox`;
   const slotRef = useRef(slot); slotRef.current = slot;
   const setTab = useCallback((c: Category) => { setTabRaw(c); saveUi(slotRef.current, { tab: c }); }, []);
-  const controls = useRef<Controls>({ airMode, selected, tool, size, paused, view, gfx: gfxEff, stepOnce: false, clear: false, exportReq: false, importSim: null, generate: null });
+  const controls = useRef<Controls>({ airMode, selected, tool, size, paused, view, gfx: gfxEff, stepOnce: false, clear: false, exportReq: false, importSim: null, generate: null, generateDesert: null, unitType, unitTeam });
   const fileRef = useRef<HTMLInputElement>(null);
   const worldRef = useRef(world);
   worldRef.current = world;
 
-  useEffect(() => { Object.assign(controls.current, { edges, airMode, selected, tool, size, paused, view, gfx: gfxEff, logicRule: logicCfg[selected] }); }, [edges, airMode, selected, tool, size, paused, view, gfxEff, logicCfg]);
+  useEffect(() => { Object.assign(controls.current, { edges, airMode, selected, tool, size, paused, view, gfx: gfxEff, logicRule: logicCfg[selected], unitType, unitTeam }); }, [edges, airMode, selected, tool, size, paused, view, gfxEff, logicCfg, unitType, unitTeam]);
 
   const setSize = useCallback((n: number) => setSizeState(Math.max(1, Math.min(30, n))), []);
   const bumpSize = useCallback((d: number) => setSizeState((s) => Math.max(1, Math.min(30, s + d))), []);
@@ -108,6 +112,14 @@ export default function Sandbox({ onMenu }: { onMenu: () => void }) {
   const clear = () => { controls.current.clear = true; };
   // Generate a world from the seed field (empty = random seed); the seed that was used is shown in the status line
   const generate = () => { const n = parseInt(seed, 10); controls.current.generate = Number.isFinite(n) && n > 0 ? n : 0; };
+  const generateDesert = () => {
+    const current = worldRef.current;
+    const width = Math.max(current.w, Math.min(1200, Math.floor(MAX_PIXELS / current.h)));
+    const n = parseInt(seed, 10);
+    controls.current.resize = { w: width, h: current.h };
+    controls.current.generateDesert = Number.isFinite(n) && n > 0 ? n : 0;
+    setWorld({ w: width, h: current.h });
+  };
   // Export pauses the simulation first, so the saved state is exactly what is on screen
   const exportSave = () => { setPaused(true); controls.current.paused = true; controls.current.exportReq = true; };
   const importSave = () => { fileRef.current?.click(); };
@@ -274,9 +286,10 @@ export default function Sandbox({ onMenu }: { onMenu: () => void }) {
         <SimCanvas controls={controls} onStatus={setStatus} onSize={bumpSize} onNotice={showNotice}
           onFxAutoOff={() => { setGfx({ fx: false }); showNotice('Graphics effects turned off to keep the frame rate (V turns them back on)'); }} />
         <SideBar expert={expert} status={status} act={act} undo={undo} redo={redo} airMode={airMode} setAirMode={setAirMode} controls={controls} loadSlot={loadSlot} exportSave={exportSave} importSave={importSave} notice={showNotice} worlds={worldsApi}
-          tool={tool} setTool={setTool} clear={clear} seed={seed} setSeed={setSeed} generate={generate} world={world} applyWorld={applyWorld} gfx={gfxEff} setGfx={setGfx} edges={edges} setEdges={setEdges} />
+          tool={tool} setTool={setTool} clear={clear} seed={seed} setSeed={setSeed} generate={generate} generateDesert={generateDesert} world={world} applyWorld={applyWorld} gfx={gfxEff} setGfx={setGfx} edges={edges} setEdges={setEdges} />
       </div>
       <Toolbar expert={expert} setExpert={setExpert} key={slot} zoomBy={(f) => { controls.current.zoomBy = f; }} recentKey={`cellsibar.recent.${slot || 'x'}`} tool={tool} setTool={setTool} resetZoom={() => { controls.current.zoomReset = true; }} tab={tab} setTab={setTab} selected={selected} setSelected={pick}
+        unitType={unitType} setUnitType={setUnitType} unitTeam={unitTeam} setUnitTeam={setUnitTeam}
         logicCfg={logicCfg} setLogicCfg={(k, r) => setLogicCfg((c) => ({ ...c, [k]: r }))}
         size={size} setSize={setSize} paused={paused} togglePause={() => setPaused((p) => !p)}
         step={step} exportSave={exportSave} importSave={importSave} help={() => setHelpOpen(true)} view={view} setView={setViewG} />

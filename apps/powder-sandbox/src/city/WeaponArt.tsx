@@ -1,6 +1,6 @@
-export type WeaponArtKind =
-  | 'hammer' | 'wrecking' | 'grenade' | 'dynamite' | 'firebomb'
-  | 'rocket' | 'airbomb' | 'cluster' | 'meteor' | 'nuke';
+import type { WeaponArtKind } from './weapon-art';
+
+export type { WeaponArtKind } from './weapon-art';
 
 export default function WeaponArt({ kind, className = '' }: { kind: WeaponArtKind; className?: string }) {
   const common = 'fill-none stroke-[2.2] stroke-linecap-round stroke-linejoin-round';
