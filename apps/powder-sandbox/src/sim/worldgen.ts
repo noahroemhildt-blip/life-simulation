@@ -50,6 +50,7 @@ export function generateWorld(sim: Sim, seed: number = Math.floor(Math.random() 
   const rnd = mulberry32(seed);
   const S = (seed % 100000) + 17;
   sim.clearAll();
+  sim.backdrop = null; sim.interior = null; sim.pal = null; sim.city = false;
 
   const edge = Math.max(3, Math.round(W / 120)), floor = Math.max(5, Math.round(H * 0.035));
   const base = H * 0.38, amp = H * 0.11;

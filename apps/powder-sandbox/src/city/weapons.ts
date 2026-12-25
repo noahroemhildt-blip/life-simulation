@@ -1,7 +1,7 @@
 /** City Destroy – zehn Waffen (jede stärker und teurer als die vorige) und ihre Wirkung auf die Welt. */
 import { ELEMENTS as E, ID } from '../sim/elements';
 import { PWDR, type Sim } from '../sim/engine';
-import type { WeaponArtKind } from './WeaponArt';
+import type { WeaponArtKind } from './weapon-art';
 
 export interface Weapon {
   name: string; art: WeaponArtKind; price: number;
