@@ -202,7 +202,7 @@ export default function SimCanvas({ controls, onStatus, onSize, onNotice, onFxAu
     const attachAir = (s: Sim) => {
       try { airG?.destroy(); } catch { /* ignore */ } airG = null; s.gpuAir = null;
       const m = controls.current.airMode ?? 'auto';
-      if (!gpu?.air || gpu.lost || m === 'cpu' || m === 'off' || new URLSearchParams(location.search).get('air') === 'cpu') return;
+      if (s.city || !gpu?.air || gpu.lost || m === 'cpu' || m === 'off' || new URLSearchParams(location.search).get('air') === 'cpu') return;
       try { airG = new GpuAir(gpu, gpu.air, s); s.gpuAir = airG; } catch (err) { console.warn('GPU-Luft aus', err); airG = null; }
     };
     attachAir(sim);
@@ -629,7 +629,7 @@ export default function SimCanvas({ controls, onStatus, onSize, onNotice, onFxAu
         try { airG.destroy(); } catch { /* ignore */ } airG = null; sim.gpuAir = null;
         airRetry.n++; airRetry.at = performance.now() + 1500 * 3 ** (airRetry.n - 1);
         onNotice(airRetry.n <= 3 ? 'GPU air interrupted – retrying' : 'GPU air failed – using CPU air');
-      } else if (!airG && !cpuAirForced && wantGpuAir() && gpu?.air && !gpu.lost && airRetry.n > 0 && airRetry.n <= 3 && performance.now() > airRetry.at) { attachAir(sim); airRetry.since = performance.now(); }
+      } else if (!airG && !sim.city && !cpuAirForced && wantGpuAir() && gpu?.air && !gpu.lost && airRetry.n > 0 && airRetry.n <= 3 && performance.now() > airRetry.at) { attachAir(sim); airRetry.since = performance.now(); }
       else if (airG && airRetry.n && performance.now() - airRetry.since > 60000) airRetry.n = 0;
       // Stadt: nur den sichtbaren Ausschnitt rechnen
       if (cityRef.current && boxRef.current) {
