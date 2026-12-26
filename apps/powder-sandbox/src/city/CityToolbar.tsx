@@ -4,6 +4,7 @@ import { Lock, Settings } from 'lucide-react';
 import { cn } from '@project/components/lib/utils';
 import Mini from '../components/Mini';
 import { CATEGORIES, WEAPONS } from './weapons';
+import { PLANES, type PlaneKind } from './flight';
 
 export type CityView = 'normal' | 'heat' | 'pressure' | 'flow';
 const VIEWS: { id: CityView; label: string; title: string }[] = [
@@ -17,6 +18,7 @@ interface Props {
   weapon: number; points: number; owned: number[]; press: (k: number) => void;
   view: CityView; setView: (v: CityView) => void;
   settingsOpen: boolean; toggleSettings: () => void;
+  planes: PlaneKind[]; fly: (k: PlaneKind) => void;
 }
 
 export default function CityToolbar(p: Props) {
@@ -28,12 +30,23 @@ export default function CityToolbar(p: Props) {
         {CATEGORIES.map((c, k) => (
           <button key={c} onClick={() => setTab(k)} className={cn('cs-press whitespace-nowrap rounded px-2.5 py-0.5 text-xs', tab === k ? 'bg-primary font-medium text-primary-foreground' : 'text-muted-foreground hover:text-foreground')}>{c}</button>
         ))}
+        <button onClick={() => setTab(CATEGORIES.length)} className={cn('cs-press whitespace-nowrap rounded px-2.5 py-0.5 text-xs', tab === CATEGORIES.length ? 'bg-primary font-medium text-primary-foreground' : 'text-muted-foreground hover:text-foreground')}>Aircraft</button>
         <div className="ml-auto flex shrink-0 items-center gap-1">
           <span className="mr-1 text-[10px] uppercase tracking-wide text-muted-foreground">View</span>
           {VIEWS.map((v) => <Mini key={v.id} title={v.title} active={p.view === v.id} onClick={() => p.setView(v.id)}><span className="font-mono text-[10px]">{v.label}</span></Mini>)}
         </div>
       </div>
       <div className="flex gap-1 overflow-x-auto px-1.5 py-1">
+        {tab === CATEGORIES.length && PLANES.map((a) => {
+          const own = p.planes.includes(a.kind), can = p.points >= a.price;
+          return (
+            <button key={a.kind} onClick={() => p.fly(a.kind)} title={a.desc} style={{ background: a.color }}
+              className={cn('cs-press flex shrink-0 items-center gap-1.5 rounded px-2.5 py-1 font-mono text-[11px] font-bold text-black hover:scale-105', !own && !can && 'opacity-35 grayscale')}>
+              {!own && <Lock className="h-3 w-3" />}
+              {own ? `Fly ${a.name}` : <>{a.name} <span className="font-normal">{a.price.toLocaleString('en-US')}</span></>}
+            </button>
+          );
+        })}
         {WEAPONS.map((w, k) => {
           if (w.cat !== tab) return null;
           const own = p.owned.includes(k), can = p.points >= w.price;

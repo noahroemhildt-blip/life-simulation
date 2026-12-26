@@ -1,5 +1,5 @@
 /** City Destroy – Effekte aus echten Stoffen: Feuer und Rauch als Pixel der Simulation, Druck direkt in der Luft. */
-import { DSTG, MAX_P, CELL, airCfg, type Sim } from '../sim/engine';
+import { DSTG, MAX_P, CELL, PWDR, STATE, S_SOLID, airCfg, type Sim } from '../sim/engine';
 import { ID } from '../sim/elements';
 
 /** Kamera-Wirkung eines Einschlags (das Einzige, was kein Stoff ist) */
@@ -51,4 +51,49 @@ export function blastPressure(sim: Sim, x: number, y: number, peak: number, radi
     sim.pres[c] = Math.min(MAX_P, sim.pres[c] + peak * (1 - d) * (1 - d));
   }
   sim.wakeRect(Math.max(0, x - radius), Math.max(0, y - radius), Math.min(sim.w - 1, x + radius), Math.min(sim.h - 1, y + radius));
+}
+
+/** Fensterrand schluckt die Luftwelle (sonst prallt sie zurück); weitergetragen wird sie von den Fronten aus shockFront */
+export function absorbEdges(sim: Sim) {
+  const win = sim.win; if (!win) return;
+  for (const [x, on] of [[win.x0, win.x0 > 0], [win.x1 - 12, win.x1 < sim.w]] as const) {
+    if (!on) continue;
+    for (let cx = Math.floor(x / CELL); cx < Math.ceil((x + 12) / CELL); cx++) for (let cy = 0; cy < sim.ch; cy++) {
+      const c = cy * sim.cw + cx; sim.pres[c] *= 0.7; sim.vx[c] *= 0.7;
+    }
+  }
+}
+
+/** Druckwellenfront, die ungeschwächt bis zum Weltrand rollt. Außerhalb des Ausschnitts wartet sie und läuft weiter, sobald man hinscrollt. */
+export function shockFront(sim: Sim, x: number, y: number, dir: 1 | -1, power: number) {
+  const speed = 4, height = Math.min(220, 50 + power / 12), air = Math.min(500, (power * power) / 9000), hit = 0.5 * Math.min(1, power / 2600) ** 2;
+  return {
+    step(): boolean {
+      const win = sim.win;
+      if (win && (x < win.x0 + 6 || x > win.x1 - 14)) return true; // wartet am Rand
+      const top = Math.max(2, Math.round(y - height)), bottom = Math.min(sim.h - 2, Math.round(y + 14));
+      for (let k = 0; k < speed; k++) {
+        x += dir; if (x < 2 || x >= sim.w - 2) return false;
+        for (let Y = top; Y <= bottom; Y++) {
+          const i = Y * sim.w + Math.round(x), t = sim.type[i];
+          if (!t) { if (power > 1000 && Math.random() < 0.012) put(sim, ID.SMKE, x, Y, 300 + Math.random() * 300, 70, dir * 1.2, -0.2); continue; }
+          if (t === ID.WALL) continue;
+          if (STATE[t] === S_SOLID) {
+            const m = sim.tint[i]; // nur Gebäude und Möbel, der Untergrund bleibt
+            if (!m || Math.random() > (m & 0x1000 ? hit / 2 : hit)) continue;
+            const sid = sim.sub(i); sim.place(i, PWDR, sim.temp[i]); sim.ctype[i] = sid;
+          }
+          sim.pvx[i] = dir * (1 + power / 600); sim.pvy[i] = -Math.random(); sim.chg[sim.chk(i)] = 1;
+        }
+      }
+      const cx = Math.round(x / CELL);
+      for (let cy = Math.ceil(top / CELL); cy <= bottom / CELL; cy++) {
+        const c = cy * sim.cw + cx;
+        if (!airCfg.off) { sim.pres[c] = Math.max(sim.pres[c], air); sim.vx[c] = dir * Math.min(8, air / 20); }
+      }
+      sim.wakeRect(Math.max(0, x - 8), top, Math.min(sim.w - 1, x + 8), bottom);
+      return true;
+    },
+    draw() {},
+  };
 }

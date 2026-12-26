@@ -11,14 +11,16 @@ import { collapseStep, initCity } from './collapse';
 import { drawProps } from './overlay';
 import { harvest, targets } from './score';
 import { WEAPONS } from './weapons';
-import { Cam } from './matter';
+import { Cam, absorbEdges } from './matter';
 import CityToolbar, { type CityView } from './CityToolbar';
+import Cockpit from './Cockpit';
+import { Flight, PLANES, newControls, type PlaneKind } from './flight';
 import CitySettings, { OPTIONS, type CityOptions } from './CitySettings';
 import { launch, type Actor, type World } from './arsenal';
 import { ID } from '../sim/elements';
 
 const KEY = 'cellsibar.city';
-interface Save { points: number; owned: number[] }
+interface Save { points: number; owned: number[]; planes?: PlaneKind[] }
 function load(): Save {
   try { const o = JSON.parse(localStorage.getItem(KEY) || 'null'); if (o && Number.isFinite(o.points) && Array.isArray(o.owned)) return o; } catch { /* ignore */ }
   return { points: 0, owned: [0] };
@@ -38,6 +40,10 @@ export default function CityGame({ onMenu }: { onMenu: () => void }) {
   const [options, setOptions] = useState<CityOptions>(loadOptions);
   const optRef = useRef(options); optRef.current = options;
   const [round, setRound] = useState(0);
+  const [plane, setPlane] = useState<PlaneKind | null>(null);
+  const controls = useRef(newControls());
+  const flightRef = useRef<Flight | null>(null);
+  const wantRef = useRef<PlaneKind | null>(null); wantRef.current = plane;
   useEffect(() => { try { localStorage.setItem(OPT_KEY, JSON.stringify(options)); } catch { /* ignore */ } }, [options]);
   const [view, setView] = useState<CityView>('normal');
   const viewRef = useRef(view); viewRef.current = view;
@@ -80,7 +86,8 @@ export default function CityGame({ onMenu }: { onMenu: () => void }) {
       const wp = WEAPONS[weaponRef.current];
       if (frames < ready) return;
       ready = frames + wp.cooldown;
-      launch(world, weaponRef.current, Math.floor((px - tx) / s), Math.floor((py - ty) / s));
+      const X = Math.floor((px - tx) / s), Y = Math.floor((py - ty) / s);
+      launch(world, weaponRef.current, X, Y);
     };
 
     let drag: { x: number; y: number; moved: boolean } | null = null;
@@ -92,7 +99,7 @@ export default function CityGame({ onMenu }: { onMenu: () => void }) {
       drag = { x: e.clientX, y: e.clientY, moved: true }; tx += dx; ty += dy; clampPan();
     };
     const up = (e: PointerEvent) => {
-      if (drag && !drag.moved && e.isPrimary && e.button === 0) { const r = box.getBoundingClientRect(); use(e.clientX - r.left, e.clientY - r.top); }
+      if (drag && !drag.moved && !flightRef.current && e.isPrimary && e.button === 0) { const r = box.getBoundingClientRect(); use(e.clientX - r.left, e.clientY - r.top); }
       drag = null;
     };
     const cancel = () => { drag = null; };
@@ -101,8 +108,32 @@ export default function CityGame({ onMenu }: { onMenu: () => void }) {
     canvas.addEventListener('pointerdown', down); canvas.addEventListener('pointermove', move); canvas.addEventListener('pointerup', up);
     canvas.addEventListener('pointercancel', cancel); box.addEventListener('wheel', wheel, { passive: false }); canvas.addEventListener('contextmenu', noMenu);
 
+    // Tastatur nur im Flugmodus
+    const map: Record<string, string> = { arrowup: 'w', arrowdown: 's', arrowleft: 'a', arrowright: 'd' };
+    const keyDown = (e: KeyboardEvent) => {
+      if (!flightRef.current) return;
+      const k = map[e.key.toLowerCase()] ?? e.key.toLowerCase();
+      if (k === 'escape') { setPlane(null); return; }
+      if (k === 'q' && !e.repeat) flightRef.current.flare();
+      if ('wasde '.includes(k) && k.length === 1) { controls.current.keys.add(k); e.preventDefault(); }
+    };
+    const keyUp = (e: KeyboardEvent) => { if (flightRef.current && e.key === ' ') e.preventDefault(); controls.current.keys.delete(map[e.key.toLowerCase()] ?? e.key.toLowerCase()); };
+    const blur = () => controls.current.keys.clear();
+    window.addEventListener('keydown', keyDown); window.addEventListener('keyup', keyUp); window.addEventListener('blur', blur);
+
     const tick = () => {
       frames++;
+      // Flugmodus: Maschine starten/beenden, Kamera folgt
+      const want = wantRef.current;
+      if (want && flightRef.current?.spec.kind !== want) { flightRef.current = new Flight(world, want, controls.current); }
+      if (!want) flightRef.current = null;
+      const f = flightRef.current;
+      if (f) {
+        if (!f.step()) { flightRef.current = null; wantRef.current = null; setPlane(null); }
+        tx += (box.clientWidth / 2 - (f.x + f.face * 40) * s - tx) * 0.12;
+        ty += (box.clientHeight / 2 - f.y * s - ty) * 0.12;
+        clampPan();
+      }
       const x0 = -tx / s;
       sim.setWindow(x0, x0 + box.clientWidth / s);
       { const running = actors; actors = []; const keep = running.filter((a) => a.step()); actors = keep.concat(actors); } // Angriffe dürfen dabei neue anlegen
@@ -110,6 +141,7 @@ export default function CityGame({ onMenu }: { onMenu: () => void }) {
       const o = optRef.current;
       airCfg.off = !o.air; sim.openEdges.floor = o.floor; sim.openEdges.walls = o.walls; sim.openEdges.ceil = o.ceil;
       sim.step();
+      absorbEdges(sim);
       if (frames % 12 === 0) collapseStep(sim, st);
       if (frames % 15 === 0) { const got = harvest(sim, goal); if (got) setSave((v) => ({ ...v, points: v.points + got })); }
       if (frames % 4 === 0) soundSample(sim, null);
@@ -170,6 +202,7 @@ export default function CityGame({ onMenu }: { onMenu: () => void }) {
         }
       }
       for (const a of actors) a.draw(actx, win.x0);
+      flightRef.current?.draw(actx, win.x0);
       flash.style.opacity = String(o.flash ? Math.min(0.9, cam.flash) : 0);
     };
     const loop = (now: number) => {
@@ -181,17 +214,28 @@ export default function CityGame({ onMenu }: { onMenu: () => void }) {
     };
     raf = requestAnimationFrame(loop);
     return () => {
-      cancelAnimationFrame(raf); ro.disconnect();
+      cancelAnimationFrame(raf); ro.disconnect(); flightRef.current = null;
+      window.removeEventListener('keydown', keyDown); window.removeEventListener('keyup', keyUp); window.removeEventListener('blur', blur);
       canvas.removeEventListener('pointerdown', down); canvas.removeEventListener('pointermove', move); canvas.removeEventListener('pointerup', up);
       canvas.removeEventListener('pointercancel', cancel); box.removeEventListener('wheel', wheel); canvas.removeEventListener('contextmenu', noMenu);
     };
   }, [round]);
 
+  const fly = (k: PlaneKind) => {
+    soundStart();
+    const price = PLANES.find((a) => a.kind === k)!.price;
+    if (!save.planes?.includes(k)) {
+      if (save.points < price) return;
+      setSave((v) => ({ ...v, points: v.points - price, planes: [...(v.planes ?? []), k] }));
+      return;
+    }
+    controls.current = newControls(); setSettings(false); setPlane(k);
+  };
   const press = (k: number) => {
     soundStart();
     if (save.owned.includes(k)) { setWeapon(k); return; }
     if (save.points < WEAPONS[k].price) return;
-    setSave((v) => ({ points: v.points - WEAPONS[k].price, owned: [...v.owned, k] })); setWeapon(k);
+    setSave((v) => ({ ...v, points: v.points - WEAPONS[k].price, owned: [...v.owned, k] })); setWeapon(k);
   };
   return (
     <div className="relative flex h-full select-none flex-col bg-black">
@@ -206,8 +250,8 @@ export default function CityGame({ onMenu }: { onMenu: () => void }) {
         <button className="absolute left-2 top-2 flex items-center gap-1.5 rounded bg-black/70 px-3 py-1 text-sm text-white hover:bg-black" onClick={onMenu}><Menu className="h-4 w-4" />Main menu</button>
         <div className="pointer-events-none absolute left-1/2 top-2 -translate-x-1/2 rounded bg-black/70 px-3 py-1 font-mono text-sm font-bold text-yellow-300">{save.points.toLocaleString('en-US')} pts</div>
       </div>
-      {settings && <CitySettings options={options} set={(o) => setOptions((v) => ({ ...v, ...o }))} newCity={() => { setRound((n) => n + 1); setSettings(false); }} reset={() => { setSave({ points: 0, owned: [0] }); setWeapon(0); }} />}
-      <CityToolbar weapon={weapon} points={save.points} owned={save.owned} press={press} view={view} setView={setView} settingsOpen={settings} toggleSettings={() => setSettings((o) => !o)} />
+      {settings && <CitySettings options={options} set={(o) => setOptions((v) => ({ ...v, ...o }))} newCity={() => { setPlane(null); setRound((n) => n + 1); setSettings(false); }} reset={() => { setSave({ points: 0, owned: [0] }); setWeapon(0); }} />}
+      {plane ? <Cockpit key={plane} kind={plane} flight={flightRef} c={controls.current} exit={() => setPlane(null)} /> : <CityToolbar planes={save.planes ?? []} fly={fly} weapon={weapon} points={save.points} owned={save.owned} press={press} view={view} setView={setView} settingsOpen={settings} toggleSettings={() => setSettings((o) => !o)} />}
     </div>
   );
 }

@@ -290,3 +290,31 @@ function ball(n: number, tones: string, hot: number): Art {
 }
 export const IRON_BALL = ball(19, 'Sssnnk', 0);
 export const METEOR = [1, 2, 3].map((f) => ball(31, 'BBbbnk', f));
+
+const JET_BODY: Art = [
+  '...kk.........................................',
+  '...kSk........................................',
+  '...ksSk.......................................',
+  '...ksSSk......................................',
+  '...krrSSk.....................................',
+  '...ksSSSSk................kkkkkkk.............',
+  '...kssSSSSk.............kkwwwWkwwkk...........',
+  '.kkkkkkkkkkkkkkkkkkkkkkkkwwwwwkwwwwkkkk.......',
+  'knnkSSSSSSSSSSSSSSSSSSSSSkkkkkkkkkSSSSSkkkk...',
+  'knnkssssssssssssssrrsssssssssssssssssssssssskk',
+  'knnkssssssssssssssrrsssssssssssssssssssskkkk..',
+  '.kkkkkkkknnnnnnnnnnnnnnnnnnnnnnnnnkkkkkk......',
+  '...kSSSSSk....kSSSSSSSSSsssskkkkk.............',
+  '...kkkkkkk......kkssssssssk...................',
+  '..................kkkyyyyyk...................',
+  '....................kkkkkk....................',
+];
+/** Kampfjet: ohne Schub, Schub, Nachbrenner (Flamme links vom Heck) */
+export const JET: Art[] = [['', '', ''], ['.oY', 'oYW', '.oY'], ['ooooYY', 'rooYWW', 'ooooYY']].map((flame) =>
+  JET_BODY.map((row, j) => { const f = flame[j - 8] ?? ''; return '.'.repeat(6 - f.length) + f + row; }));
+/** Schräglage verlustfrei: jede Spalte wird etwas verschoben (slope > 0 = Nase nach unten) */
+export function shear(a: Art, slope: number): Art {
+  if (!slope) return a;
+  const w = Math.max(...a.map((r) => r.length)), pad = Math.ceil((Math.abs(slope) * w) / 2);
+  return Array.from({ length: a.length + pad * 2 }, (_, j) => Array.from({ length: w }, (_, i) => a[j - pad - Math.round((i - w / 2) * slope)]?.[i] ?? '.').join(''));
+}
