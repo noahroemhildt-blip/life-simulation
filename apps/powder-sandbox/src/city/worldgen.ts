@@ -9,6 +9,7 @@ import type { Sim } from '../sim/engine';
 import { LEGEND } from './legend';
 import { backdrop, interiors, palette, tintOf } from './look';
 import { house } from './houses';
+import { SPRITES } from './furniture';
 import { RECIPES } from './types';
 import { assemble, MARGIN, rng, type Prop } from './assemble';
 import type { Block } from './collapse';
@@ -171,6 +172,11 @@ export function generateCity(sim: Sim, seed: number = Math.floor(Math.random() *
     if (sinceStreet >= nextStreet) { sinceStreet = 0; nextStreet = ri(2, 4); gap(ri(2, 4)); crossStreet(); gap(ri(2, 4)); }
     else gap(ri(2, 7));
   }
+  // brennbar sind nur die Möbel
+  for (let i = 0; i < sim.tint.length; i++) sim.tint[i] &= ~0x2000;
+  for (const p of props) SPRITES[p.name]?.forEach((row, dy) => [...row].forEach((_, dx) => {
+    const i = (p.y + dy) * W + p.x + dx; if (row[dx] !== '.' && sim.type[i]) sim.tint[i] |= 0x2000;
+  }));
   sim.pal = palette();
   sim.backdrop = backdrop(sim, G, seed);
   sim.interior = interiors(sim, G, blocks, seed);

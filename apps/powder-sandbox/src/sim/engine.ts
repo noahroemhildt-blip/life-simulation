@@ -948,28 +948,25 @@ export class Sim {
     this.pvx[cur] = vx; this.pvy[cur] = vy; this.moved[cur] = this.frame;
   }
 
-  /** Stadtbrand (alle 4 Bilder): jeder Stadtstoff brennt lange, heizt dabei ständig nach und erlischt erst unter 200 °C (Wasser) */
+  /** Möbelstück anzünden: brennt rund 20 s (Zählung in Brandschritten zu 4 Bildern) */
+  kindle(i: number) { if (this.tint[i] & 0x2000 && !this.burn[i]) { this.burn[i] = 260 + ((rnd() * 80) | 0); this.chg[this.chk(i)] = 1; } }
+
+  /** Stadtbrand (alle 4 Bilder): nur Möbel brennen – selten entzündet, mäßig heiß, nach etwa 20 s zu Asche; Wasser löscht */
   cityBurn() {
     const { w, h, type, temp, tint, burn } = this, x0 = this.win?.x0 ?? 0, x1 = this.win?.x1 ?? w;
     for (let y = 1; y < h - 1; y++) for (let x = Math.max(1, x0), i = y * w + x; x < Math.min(w - 1, x1); x++, i++) {
-      const m = tint[i]; if (!m) continue;
-      const t = type[i]; if (!t || (STATE[t] !== S_SOLID && STATE[t] !== S_POWDER)) continue;
-      const fuel = (m & 0x2000) !== 0;
-      if (!burn[i]) {
-        if (temp[i] > (fuel ? 280 : 550)) { burn[i] = fuel ? 500 + ((rnd() * 400) | 0) : 250 + ((rnd() * 200) | 0); this.chg[this.chk(i)] = 1; }
-        continue;
-      }
-      if (temp[i] < 200) { burn[i] = 0; continue; }
-      temp[i] = Math.max(temp[i], fuel ? 1000 : 750);
+      if (!(tint[i] & 0x2000)) continue;
+      const t = type[i]; if (!t || (STATE[t] !== S_SOLID && STATE[t] !== S_POWDER)) { burn[i] = 0; continue; }
+      if (!burn[i]) { if (temp[i] > 300 && rnd() < 0.02) this.kindle(i); continue; }
+      if (temp[i] < 150) { burn[i] = 0; continue; }
+      temp[i] = Math.max(temp[i], 450);
       this.chg[this.chk(i)] = 1;
       for (const j of [i - w, i - 1, i + 1, i + w]) {
         const tj = type[j];
-        if (!tj) { if (rnd() < (j === i - w ? 0.12 : 0.03)) this.place(j, ID.FIRE, 1100); }
-        else if (tint[j] && temp[j] < 900) temp[j] += tint[j] & 0x2000 ? 22 : 7;
+        if (!tj) { if (rnd() < (j === i - w ? 0.05 : 0.01)) this.place(j, ID.FIRE, 550); }
+        else if (tint[j] & 0x2000 && temp[j] < 380) temp[j] += 10;
       }
-      if (!--burn[i]) { // ausgebrannt: Tragwerk zerfällt, Brennstoff wird zu Asche
-        this.place(i, PWDR, temp[i] * 0.6); this.ctype[i] = fuel ? ID.ASH : ID.CNCR; this.tint[i] = 0;
-      }
+      if (!--burn[i]) { this.place(i, PWDR, temp[i] * 0.6); this.ctype[i] = ID.ASH; this.tint[i] = 0; } // abgebrannt
     }
   }
   /** Fallhöhe je Korn in Pixeln (nur mit city) */

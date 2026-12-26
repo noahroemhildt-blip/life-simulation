@@ -201,3 +201,5 @@ Quelle: `FIRE.cpp`, `WATR.cpp`, `CO2.cpp`, `O2.cpp`, `H2.cpp`, `COAL.cpp`, `SMKE
 - `src/App.tsx`: Menü mit zwei Modi. `src/Sandbox.tsx`: Sandbox wie vor City Destroy (plus „Main menu“).
 - `src/city/CityGame.tsx`: eigener Modus ohne Sandbox-Oberfläche und Tastenkürzel; Tippen = Waffe, Ziehen/Rad = verschieben; Einstellungen nur Ton.
 - `src/city/score.ts`: 1 Punkt je zerstörtem Gebäudepixel. `src/city/weapons.ts`: 10 Waffen zum Freikaufen (Stand in localStorage `cellsibar.city`).
+- `src/city/arsenal.ts` (eigene Animation je Waffe; Fliegerbombe = Flugzeug mit 3 Bomben, Atombombe mit Atompilz) und `src/city/fx.ts` (Feuerball, heller Rauch, Funken, Druckring, Blitz). Ebenen in `CityGame.tsx`: Welt, Möbel, Rauch, Angriffe, Glühen (screen); Schalter Normal/Pressure/Heat.
+- Stadtbrand: nur Möbel brennen (selten entzündet, ~450–550 °C, nach rund 20 s Asche). Zeichnen und Einsturzprüfung laufen nur um den sichtbaren Ausschnitt.

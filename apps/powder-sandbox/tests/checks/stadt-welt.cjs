@@ -66,12 +66,15 @@ const block = (n) => { // Ladung n×n TNT in freier Luft, größter Druck 24 px 
   let m = 0; const k = c.cell(100 + n + 24, 100 + (n >> 1)); for (let t = 0; t < 250; t++) { c.step(); m = Math.max(m, c.pres[k]); } return m;
 };
 test('Explosionsdruck steigt mit der Sprengstoffmenge', () => { const a = block(4), b = block(12), d = block(30); console.log(`Druck 4²=${a.toFixed(1)} 12²=${b.toFixed(1)} 30²=${d.toFixed(1)}`); assert(b > a * 3 && d > b); });
-test('Stadtbrand: lange Brenndauer, erlischt unter Wasser', () => {
+test('Stadtbrand: nur Möbel, nach rund 20 s abgebrannt', () => {
   const c = new Sim(W, H); generateCity(c, 42);
-  let i = 0; while (!(c.tint[i] & 0x2000) || c.type[i] !== ID.WOOD) i++;
-  c.temp[i] = 700; for (let t = 0; t < 600; t++) c.step();
-  let burning = 0; for (let k = 0; k < c.burn.length; k++) if (c.burn[k]) burning++;
-  console.log('brennende Pixel ' + burning); assert(burning > 5);
+  let wall = 0; while (!(c.tint[wall] && !(c.tint[wall] & 0x2000))) wall++;
+  c.kindle(wall); assert(!c.burn[wall], 'Wand brennt');
+  let n = 0; for (let i = 0; i < c.tint.length; i++) if (c.tint[i] & 0x2000 && n < 40) { c.kindle(i); c.temp[i] = 450; n++; }
+  const count = () => c.burn.reduce((a, v) => a + (v ? 1 : 0), 0);
+  for (let t = 0; t < 240; t++) c.step();
+  const mid = count(); for (let t = 0; t < 2400; t++) c.step();
+  console.log(`brennend nach 4 s ${mid}, nach 44 s ${count()}`); assert(mid > 10 && count() < mid);
 });
 test('Waffen: in Ruhe keine Punkte, jede Waffe zerstört mehr als die vorige', () => {
   const { WEAPONS, strike } = require(process.argv[2] + '/cityw/city/weapons.js');
