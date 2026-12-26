@@ -3,15 +3,17 @@
  * Tippen/Klicken = Waffe einsetzen, Ziehen oder Mausrad = Stadt verschieben. Punkte je zerstörtem Gebäudepixel; davon kauft man stärkere Waffen.
  */
 import { useEffect, useRef, useState } from 'react';
+import { Menu } from 'lucide-react';
 import { Sim, airCfg } from '../sim/engine';
-import { SoundSettings } from '../components/SideBar';
 import { soundSample, soundStart } from '../components/sound';
 import { CITY_H, CITY_W, generateCity } from './worldgen';
 import { collapseStep, initCity } from './collapse';
 import { drawProps } from './overlay';
 import { harvest, targets } from './score';
 import { WEAPONS } from './weapons';
-import { Fx } from './fx';
+import { Cam } from './matter';
+import CityToolbar, { type CityView } from './CityToolbar';
+import CitySettings, { OPTIONS, type CityOptions } from './CitySettings';
 import { launch, type Actor, type World } from './arsenal';
 import { ID } from '../sim/elements';
 
@@ -21,7 +23,8 @@ function load(): Save {
   try { const o = JSON.parse(localStorage.getItem(KEY) || 'null'); if (o && Number.isFinite(o.points) && Array.isArray(o.owned)) return o; } catch { /* ignore */ }
   return { points: 0, owned: [0] };
 }
-type CityView = 'normal' | 'pressure' | 'heat';
+const OPT_KEY = 'cellsibar.city.options';
+function loadOptions(): CityOptions { try { return { ...OPTIONS, ...JSON.parse(localStorage.getItem(OPT_KEY) || '{}') }; } catch { return OPTIONS; } }
 
 export default function CityGame({ onMenu }: { onMenu: () => void }) {
   const boxRef = useRef<HTMLDivElement>(null);
@@ -30,7 +33,12 @@ export default function CityGame({ onMenu }: { onMenu: () => void }) {
   const smokeRef = useRef<HTMLCanvasElement>(null);
   const actRef = useRef<HTMLCanvasElement>(null);
   const glowRef = useRef<HTMLCanvasElement>(null);
+  const haloRef = useRef<HTMLCanvasElement>(null);
   const flashRef = useRef<HTMLDivElement>(null);
+  const [options, setOptions] = useState<CityOptions>(loadOptions);
+  const optRef = useRef(options); optRef.current = options;
+  const [round, setRound] = useState(0);
+  useEffect(() => { try { localStorage.setItem(OPT_KEY, JSON.stringify(options)); } catch { /* ignore */ } }, [options]);
   const [view, setView] = useState<CityView>('normal');
   const viewRef = useRef(view); viewRef.current = view;
   const [save, setSave] = useState<Save>(load);
@@ -41,16 +49,16 @@ export default function CityGame({ onMenu }: { onMenu: () => void }) {
 
   useEffect(() => {
     const box = boxRef.current!, canvas = worldRef.current!, top = topRef.current!;
-    airCfg.off = false; // die Sandbox kann die Luft abgeschaltet haben
+    airCfg.off = !optRef.current.air; // die Sandbox kann die Luft abgeschaltet haben
     const sim = new Sim(CITY_W, CITY_H), info = generateCity(sim, 1 + Math.floor(Math.random() * 999999));
     const st = initCity(sim, info.ground, info.blocks), goal = targets(sim, info.ground, info.blocks);
     canvas.width = sim.w; canvas.height = sim.h;
     const ctx = canvas.getContext('2d')!, img = ctx.createImageData(sim.w, sim.h), tctx = top.getContext('2d')!;
-    const smokeC = smokeRef.current!, actC = actRef.current!, glowC = glowRef.current!, flash = flashRef.current!;
-    const sctx = smokeC.getContext('2d')!, actx = actC.getContext('2d')!, gctx = glowC.getContext('2d')!;
-    const fx = new Fx();
-    let actors: Actor[] = [], smokeImg: ImageData | null = null;
-    const world: World = { sim, fx, add: (a) => { actors.push(a); }, view: () => ({ left: -tx / s, top: -ty / s, right: (box.clientWidth - tx) / s }) };
+    const smokeC = smokeRef.current!, actC = actRef.current!, glowC = glowRef.current!, haloC = haloRef.current!, flash = flashRef.current!;
+    const sctx = smokeC.getContext('2d')!, actx = actC.getContext('2d')!, gctx = glowC.getContext('2d')!, hctx = haloC.getContext('2d')!;
+    const cam = new Cam();
+    let actors: Actor[] = [], smokeImg: ImageData | null = null, glowImg: ImageData | null = null, heat = new Float32Array(0);
+    const world: World = { sim, cam, add: (a) => { actors.push(a); }, view: () => ({ left: -tx / s, top: -ty / s, right: (box.clientWidth - tx) / s }) };
     let s = 1, tx = 0, ty = 0, started = false, ready = 0, frames = 0, raf = 0, last = performance.now(), acc = 0;
 
     const clampPan = () => {
@@ -98,7 +106,9 @@ export default function CityGame({ onMenu }: { onMenu: () => void }) {
       const x0 = -tx / s;
       sim.setWindow(x0, x0 + box.clientWidth / s);
       { const running = actors; actors = []; const keep = running.filter((a) => a.step()); actors = keep.concat(actors); } // Angriffe dürfen dabei neue anlegen
-      fx.update();
+      cam.update();
+      const o = optRef.current;
+      airCfg.off = !o.air; sim.openEdges.floor = o.floor; sim.openEdges.walls = o.walls; sim.openEdges.ceil = o.ceil;
       sim.step();
       if (frames % 12 === 0) collapseStep(sim, st);
       if (frames % 15 === 0) { const got = harvest(sim, goal); if (got) setSave((v) => ({ ...v, points: v.points + got })); }
@@ -111,40 +121,56 @@ export default function CityGame({ onMenu }: { onMenu: () => void }) {
       cv.style.transform = `translate(${tx + x0 * s + dx}px, ${ty + dy}px)`;
     };
     const draw = () => {
-      const view = viewRef.current, plain = view === 'normal';
-      sim.render(img.data, view);
+      const view = viewRef.current, o = optRef.current, scene = view === 'normal' || view === 'flow';
+      sim.render(img.data, scene ? 'normal' : view);
       const win = sim.win!, ww = win.x1 - win.x0, d = Math.max(1, Math.round(s * (window.devicePixelRatio || 1)));
       ctx.putImageData(img, 0, 0, win.x0, 0, ww, sim.h);
-      const dx = (Math.random() - 0.5) * fx.shake, dy = (Math.random() - 0.5) * fx.shake;
+      const jolt = o.shake ? cam.shake : 0, dx = (Math.random() - 0.5) * jolt, dy = (Math.random() - 0.5) * jolt;
       canvas.style.transform = `translate(${tx + dx}px, ${ty + dy}px)`;
       fit(top, win.x0, ww, d, dx, dy);
-      if (plain) drawProps(tctx, sim, info.props, win.x0, win.x1, d); else tctx.clearRect(0, 0, top.width, top.height);
-      // Rauch und Staub: hell, über den Möbeln, weichgezeichnet; Glühen: halbe Auflösung, stark weichgezeichnet, addiert
-      fit(smokeC, win.x0, ww, 1, dx, dy); fit(actC, win.x0, ww, Math.min(d, 4), dx, dy); fit(glowC, win.x0, ww, 0.5, dx, dy);
-      smokeC.style.filter = `blur(${Math.max(1, s * 0.9)}px)`; glowC.style.filter = `blur(${s * 5}px) saturate(1.6)`;
-      smokeC.style.display = glowC.style.display = plain ? 'block' : 'none';
+      if (scene) drawProps(tctx, sim, info.props, win.x0, win.x1, d); else tctx.clearRect(0, 0, top.width, top.height);
+      canvas.style.filter = top.style.filter = o.night && scene ? 'brightness(0.32)' : '';
+      // Ebenen: Rauch/Staub (fast weiß, weich), Angriffe (scharf gepixelt), Glühen (Viertelauflösung, sehr breit)
+      const gw = Math.ceil(ww / 4), gh = Math.ceil(sim.h / 4);
+      fit(smokeC, win.x0, ww, 1, dx, dy); fit(actC, win.x0, ww, Math.min(d, 4), dx, dy); fit(glowC, win.x0, ww, 0.25, dx, dy); fit(haloC, win.x0, ww, 0.25, dx, dy);
+      smokeC.style.filter = `blur(${Math.max(1, s * 0.9)}px)${o.night ? ' brightness(0.6)' : ''}`;
+      glowC.style.filter = `blur(${s * 7}px) saturate(1.5)`; haloC.style.filter = `blur(${s * 24}px) saturate(1.7)`;
+      smokeC.style.display = scene ? 'block' : 'none';
+      glowC.style.display = haloC.style.display = scene && o.glow ? 'block' : 'none';
       const sm = smokeImg?.width === ww ? smokeImg : sctx.createImageData(ww, sim.h);
       smokeImg = sm; sm.data.fill(0);
-      gctx.setTransform(1, 0, 0, 1, 0, 0); gctx.clearRect(0, 0, glowC.width, glowC.height); gctx.setTransform(0.5, 0, 0, 0.5, 0, 0);
+      if (heat.length !== gw * gh) heat = new Float32Array(gw * gh); else heat.fill(0);
       const sd = sm.data, { type, temp, burn, ctype } = sim;
       for (let y = 0; y < sim.h; y++) for (let x = 0; x < ww; x++) {
         const i = y * sim.w + win.x0 + x, t = type[i]; if (!t) continue;
         if (t === ID.SMKE || t === ID.DSTG) {
-          const o = (y * ww + x) * 4, brown = t === ID.DSTG && ctype[i] !== ID.CNCR;
-          sd[o] = brown ? 208 : 200; sd[o + 1] = brown ? 184 : 200; sd[o + 2] = brown ? 146 : 206; sd[o + 3] = 175;
-        } else if (t === ID.FIRE) { gctx.fillStyle = 'rgba(255,140,40,0.55)'; gctx.fillRect(x - 2, y - 2, 5, 5); }
-        else if (burn[i] || temp[i] > 650) {
-          gctx.fillStyle = 'rgba(255,110,25,0.4)'; gctx.fillRect(x - 1, y - 1, 3, 3);
-          if (burn[i] && Math.random() < 0.0015) fx.smoke(win.x0 + x, y - 2, 1.5, 0, -0.2, 200, 210); // heller Brandrauch
-        }
+          const p = (y * ww + x) * 4, soil = t === ID.DSTG && ctype[i] !== ID.CNCR, shade = ((x * 7 + y * 13) % 3) * 4;
+          sd[p] = 255 - shade; sd[p + 1] = (soil ? 246 : 255) - shade; sd[p + 2] = (soil ? 232 : 255) - shade; sd[p + 3] = 215;
+        } else if (t === ID.FIRE || burn[i] || temp[i] > 650) heat[((y / 4) | 0) * gw + ((x / 4) | 0)] += t === ID.FIRE ? 1 : 0.6;
       }
       sctx.putImageData(sm, 0, 0);
+      if (!heat.some((v) => v > 0)) glowC.style.display = haloC.style.display = 'none'; // ohne Feuer keine teure Unschärfe
+      const g = glowImg?.width === gw ? glowImg : gctx.createImageData(gw, gh);
+      glowImg = g;
+      for (let k = 0; k < heat.length; k++) {
+        const v = heat[k], p = k * 4;
+        g.data[p] = 255; g.data[p + 1] = 110 + Math.min(120, v * 10); g.data[p + 2] = 30 + Math.min(100, v * 6); g.data[p + 3] = Math.min(255, v * 70);
+      }
+      gctx.putImageData(g, 0, 0);
+      // Hof: mehrfach versetzt addiert, damit er trotz der sehr großen Unschärfe kräftig bleibt
+      hctx.clearRect(0, 0, haloC.width, haloC.height); hctx.globalCompositeOperation = 'lighter';
+      for (const [ox, oy] of [[0, 0], [-3, 0], [3, 0], [0, -3], [0, 3]]) hctx.drawImage(glowC, ox, oy);
       const k = actC.width / ww; actx.setTransform(1, 0, 0, 1, 0, 0); actx.clearRect(0, 0, actC.width, actC.height); actx.setTransform(k, 0, 0, k, 0, 0);
-      sctx.save();
-      fx.draw({ smoke: sctx, sharp: actx, glow: gctx }, win.x0);
-      sctx.restore();
+      if (view === 'flow') {
+        for (let y = 4; y < sim.h; y += 8) for (let x = 4; x < ww; x += 8) {
+          const c = sim.cell(win.x0 + x, y), vx = sim.vx[c], vy = sim.vy[c], v = Math.hypot(vx, vy);
+          if (v < 0.05) continue;
+          const len = Math.min(7, 1 + v * 3) / v;
+          actx.strokeStyle = v > 1 ? '#ffe36b' : '#6fc3ff'; actx.lineWidth = 0.5; actx.beginPath(); actx.moveTo(x, y); actx.lineTo(x + vx * len, y + vy * len); actx.stroke();
+        }
+      }
       for (const a of actors) a.draw(actx, win.x0);
-      flash.style.opacity = String(Math.min(1, fx.flash));
+      flash.style.opacity = String(o.flash ? Math.min(0.9, cam.flash) : 0);
     };
     const loop = (now: number) => {
       raf = requestAnimationFrame(loop);
@@ -159,7 +185,7 @@ export default function CityGame({ onMenu }: { onMenu: () => void }) {
       canvas.removeEventListener('pointerdown', down); canvas.removeEventListener('pointermove', move); canvas.removeEventListener('pointerup', up);
       canvas.removeEventListener('pointercancel', cancel); box.removeEventListener('wheel', wheel); canvas.removeEventListener('contextmenu', noMenu);
     };
-  }, []);
+  }, [round]);
 
   const press = (k: number) => {
     soundStart();
@@ -167,37 +193,21 @@ export default function CityGame({ onMenu }: { onMenu: () => void }) {
     if (save.points < WEAPONS[k].price) return;
     setSave((v) => ({ points: v.points - WEAPONS[k].price, owned: [...v.owned, k] })); setWeapon(k);
   };
-  const btn = 'rounded bg-black/70 px-3 py-1 text-sm text-white hover:bg-black';
   return (
-    <div className="flex h-full select-none flex-col bg-black">
+    <div className="relative flex h-full select-none flex-col bg-black">
       <div ref={boxRef} className="relative min-h-0 flex-1 overflow-hidden">
         <canvas ref={worldRef} className="absolute left-0 top-0 max-w-none cursor-crosshair touch-none" style={{ imageRendering: 'pixelated' }} />
         <canvas ref={topRef} className="pointer-events-none absolute left-0 top-0 max-w-none" style={{ imageRendering: 'pixelated' }} />
         <canvas ref={smokeRef} className="pointer-events-none absolute left-0 top-0 max-w-none" />
-        <canvas ref={actRef} className="pointer-events-none absolute left-0 top-0 max-w-none" />
+        <canvas ref={actRef} className="pointer-events-none absolute left-0 top-0 max-w-none" style={{ imageRendering: 'pixelated' }} />
+        <canvas ref={haloRef} className="pointer-events-none absolute left-0 top-0 max-w-none" style={{ mixBlendMode: 'screen' }} />
         <canvas ref={glowRef} className="pointer-events-none absolute left-0 top-0 max-w-none" style={{ mixBlendMode: 'screen' }} />
         <div ref={flashRef} className="pointer-events-none absolute inset-0 bg-white" style={{ opacity: 0 }} />
-        <div className="absolute left-2 top-12 flex gap-1">
-          {(['normal', 'pressure', 'heat'] as const).map((v) => (
-            <button key={v} className={`${btn} ${view === v ? 'ring-2 ring-yellow-300' : ''}`} onClick={() => setView(v)}>{v === 'normal' ? 'Normal' : v === 'pressure' ? 'Pressure' : 'Heat'}</button>
-          ))}
-        </div>
-        <button className={`${btn} absolute left-2 top-2`} onClick={onMenu}>☰ Main menu</button>
+        <button className="absolute left-2 top-2 flex items-center gap-1.5 rounded bg-black/70 px-3 py-1 text-sm text-white hover:bg-black" onClick={onMenu}><Menu className="h-4 w-4" />Main menu</button>
         <div className="pointer-events-none absolute left-1/2 top-2 -translate-x-1/2 rounded bg-black/70 px-3 py-1 font-mono text-sm font-bold text-yellow-300">{save.points.toLocaleString('en-US')} pts</div>
-        <button className={`${btn} absolute right-2 top-2`} onClick={() => setSettings((o) => !o)}>⚙ Settings</button>
-        {settings && <div className="absolute right-2 top-12 w-64 rounded-lg border border-border bg-popover p-2 text-xs text-popover-foreground shadow-lg"><SoundSettings /></div>}
       </div>
-      <div className="flex shrink-0 gap-1 overflow-x-auto bg-background p-1">
-        {WEAPONS.map((w, k) => {
-          const own = save.owned.includes(k), can = save.points >= w.price;
-          return (
-            <button key={w.name} onClick={() => press(k)} className={`flex min-w-24 flex-1 flex-col items-center rounded border px-2 py-1 text-xs text-white ${weapon === k ? 'border-yellow-300 bg-white/15' : 'border-border'} ${own ? '' : can ? 'bg-green-900/60' : 'opacity-50'}`}>
-              <span>{w.name}</span>
-              <span className="font-mono text-[10px] text-yellow-300">{own ? 'owned' : `🔒 ${w.price.toLocaleString('en-US')}`}</span>
-            </button>
-          );
-        })}
-      </div>
+      {settings && <CitySettings options={options} set={(o) => setOptions((v) => ({ ...v, ...o }))} newCity={() => { setRound((n) => n + 1); setSettings(false); }} reset={() => { setSave({ points: 0, owned: [0] }); setWeapon(0); }} />}
+      <CityToolbar weapon={weapon} points={save.points} owned={save.owned} press={press} view={view} setView={setView} settingsOpen={settings} toggleSettings={() => setSettings((o) => !o)} />
     </div>
   );
 }

@@ -180,7 +180,7 @@ export const renderMethods = {
     if (view === 'normal' && (this.renderN++ % this.hazeStride) === 0) { this.updateHaze(); if (hz) this.hazeVer++; else this.updateRenderFlags(); }
     else if (hz && this.hazeVer === 0) this.hazeVer = 1;
     const gc = [0, 0, 0], gs = [0, 0, 0, 0], fs = [0, 0, 0, 0];
-    const PL = Math.log1p(MAX_P);
+    const PL = Math.log1p(this.city ? 250 : MAX_P); // Stadt: stärkerer Kontrast der Druckansicht
     if (!this.out32 || this.out32Buf !== data.buffer || this.out32.length !== n) { this.out32 = new Uint32Array(data.buffer, data.byteOffset, n); this.out32Buf = data.buffer; }
     if (this.ldep.length !== n) this.ldep = new Uint8Array(n);
     const ldep = this.ldep;
