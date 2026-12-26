@@ -17,6 +17,9 @@ import type { GfxOptions } from './gfx';
 import { GpuGfx, initWebGPU } from './gfx-gpu';
 import { GpuAir } from './airgpu';
 import type { GpuResources } from './gfx-gpu';
+import { COMBAT_UNIT_LIMIT, drawCombat, spawnCombatUnit, tickCombat } from '../sim/warfare';
+import type { CombatKind, CombatShot, CombatTeam, CombatUnit } from '../sim/warfare';
+import { generateDesertWorld } from '../sim/desert-worldgen';
 
 // Fixed world size (same number of simulation pixels on every device, desktop or tablet, 16:10).
 // The canvas is scaled uniformly to fit the window, so a bigger or smaller window never changes the world.
@@ -55,6 +58,9 @@ export interface Controls {
   importSim: Sim | null;
   /** Generate a world: seed number (0 = random seed); null = nothing to do */
   generate: number | null;
+  generateDesert?: number | null;
+  unitType?: CombatKind | null;
+  unitTeam?: CombatTeam;
   /** Neue, leere Welt dieser Größe (Format/Auflösung ändern); ersetzt die laufende Simulation */
   resize?: { w: number; h: number } | null;
   /** Rückgängig / Wiederholen */
@@ -133,6 +139,7 @@ export default function SimCanvas({ controls, onStatus, onSize, onNotice, onFxAu
   const wrapRef = useRef<HTMLDivElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const overlayRef = useRef<HTMLCanvasElement>(null);
+  const combatRef = useRef<HTMLCanvasElement>(null);
   const stageRef = useRef<HTMLDivElement>(null);
   const [box, setBox] = useState<{ w: number; h: number } | null>(null);
   const boxReady = box !== null;
@@ -140,6 +147,8 @@ export default function SimCanvas({ controls, onStatus, onSize, onNotice, onFxAu
   boxRef.current = box;
   const layoutRef = useRef<(() => void) | null>(null);
   const simRef = useRef<Sim | null>(null);
+  const combatUnits = useRef<CombatUnit[]>([]);
+  const combatShots = useRef<CombatShot[]>([]);
   const toolsRef = useRef<Tools>({ hist: new History(), clip: null, sel: null, paste: null });
   // WebGPU wird einmalig vorbereitet (async); bis dahin (undefined) startet die Zeichenschleife nicht, weil ein Canvas nur einen Kontexttyp haben kann
   const [gpu, setGpu] = useState<GpuResources | null | undefined>(undefined);
@@ -169,13 +178,29 @@ export default function SimCanvas({ controls, onStatus, onSize, onNotice, onFxAu
 
   useEffect(() => {
     if (!box || gpu === undefined) return;
-    const canvas = canvasRef.current!, overlay = overlayRef.current!, stage = stageRef.current!;
+    const canvas = canvasRef.current!, overlay = overlayRef.current!, combatCanvas = combatRef.current!, stage = stageRef.current!;
 
     // Fixed grid: the world keeps its size when the window or format changes; only the view is scaled (letterboxed) to fit.
     // A save file from another size is adopted as it is (see `adopt`).
     warmUp(); // einmalig: gängige Code-Pfade der Simulation vorab heißlaufen lassen (kein Ruckeln beim ersten Malen)
     let sim = simRef.current ?? new Sim(WORLD_W, WORLD_H);
     simRef.current = sim;
+    let tankSprite: HTMLCanvasElement | null = null;
+    const tankSheet = new Image();
+    tankSheet.onload = () => {
+      const sprite = document.createElement('canvas');
+      sprite.width = 68; sprite.height = 34;
+      const sctx = sprite.getContext('2d', { willReadFrequently: true })!;
+      sctx.drawImage(tankSheet, 12, 17, 68, 34, 0, 0, 68, 34);
+      const pixels = sctx.getImageData(0, 0, sprite.width, sprite.height);
+      for (let i = 0; i < pixels.data.length; i += 4) {
+        const r = pixels.data[i], g = pixels.data[i + 1], b = pixels.data[i + 2];
+        if (Math.max(r, g, b) - Math.min(r, g, b) < 7 && r > 100 && r < 155) pixels.data[i + 3] = 0;
+      }
+      sctx.putImageData(pixels, 0, 0);
+      tankSprite = sprite;
+    };
+    tankSheet.src = new URL('../assets/tank-spritesheet.png', import.meta.url).href;
     const T = toolsRef.current;
     let pasteCv: HTMLCanvasElement | null = null, pasteSrc: Clip | null = null;
     // Luft als Strömungsmodell auf der GPU (nur mit WebGPU); ?air=cpu erzwingt die CPU-Luft
@@ -217,7 +242,9 @@ export default function SimCanvas({ controls, onStatus, onSize, onNotice, onFxAu
     canvas.dataset.gfx = gfx instanceof GpuGfx ? 'webgpu' : gfx ? 'webgl2' : '2d';
     const ctx2d = gfx ? null : canvas.getContext('2d');
     const octx = overlay.getContext('2d')!;
+    const combatCtx = combatCanvas.getContext('2d')!;
     let img = new ImageData(sim.w, sim.h);
+    let combatDrawn = false;
     let cursorKey = '', gfxFails = 0;
     // Schutz der Bildrate: fällt sie mit Effekten unter 55 FPS, werden die Effekte kurz abgeschaltet und verglichen.
     // Läuft es ohne deutlich schneller, bleiben sie aus (die Simulation soll durch die Grafik nie langsamer werden).
@@ -270,8 +297,10 @@ export default function SimCanvas({ controls, onStatus, onSize, onNotice, onFxAu
       const s = Math.min(currentBox.w / sim.w, currentBox.h / sim.h), cw = sim.w * s, ch = sim.h * s;
       if (!gfx) { canvas.width = sim.w; canvas.height = sim.h; } // mit WebGL passt gfx die Puffergröße selbst an
       overlay.width = sim.w; overlay.height = sim.h;
-      for (const el of [canvas, overlay, stage]) { el.style.width = `${cw}px`; el.style.height = `${ch}px`; }
+      for (const el of [canvas, overlay, combatCanvas, stage]) { el.style.width = `${cw}px`; el.style.height = `${ch}px`; }
       img = new ImageData(sim.w, sim.h);
+      combatCanvas.width = sim.w; combatCanvas.height = sim.h;
+      combatDrawn = false;
       cursorKey = '';
       resetZoom();
     };
@@ -281,6 +310,7 @@ export default function SimCanvas({ controls, onStatus, onSize, onNotice, onFxAu
     /** Replaces the running simulation (used by import) */
     const adopt = (ns: Sim) => {
       sim = ns; simRef.current = ns; attachAir(ns);
+      combatUnits.current.length = 0; combatShots.current.length = 0;
       T.hist.clear(); T.sel = null; T.paste = null; cursorKey = ''; emitStatus();
       resetExportMemory();
       pointer.down = false; pointer.x = -1; pointer.lx = -1; pointer.ly = -1;
@@ -346,6 +376,13 @@ export default function SimCanvas({ controls, onStatus, onSize, onNotice, onFxAu
         stamp(sim, T.paste, pointer.x - (T.paste.w >> 1), pointer.y - (T.paste.h >> 1), e.shiftKey);
         controls.current.gameEvent?.('paste');
         emitStatus(); return;
+      }
+      if (controls.current.unitType && e.button === 0) {
+        if (!spawnCombatUnit(sim, combatUnits.current, controls.current.unitType, controls.current.unitTeam ?? 1, pointer.x, pointer.y)) {
+          onNotice(`Deployment failed: place on open ground (unit limit ${COMBAT_UNIT_LIMIT})`);
+        }
+        cursorKey = '';
+        return;
       }
       pointer.lx = pointer.x; pointer.ly = pointer.y; pointer.sx = pointer.x; pointer.sy = pointer.y;
       pointer.down = true; pointer.button = e.button; pointer.moved = false; pointer.shift = e.shiftKey;
@@ -416,9 +453,9 @@ export default function SimCanvas({ controls, onStatus, onSize, onNotice, onFxAu
     const drawOverlay = () => {
       const c = controls.current;
       const shape = pointer.down && (c.tool === 'line' || c.tool === 'circle' || c.tool === 'select');
-      const showBrush = !shape && !T.paste && pointer.x >= 0 && c.tool !== 'zoom' && c.tool !== 'select';
+      const showBrush = !shape && !T.paste && !c.unitType && pointer.x >= 0 && c.tool !== 'zoom' && c.tool !== 'select';
       const sk = T.sel ? `${T.sel.x0},${T.sel.y0},${T.sel.x1},${T.sel.y1}` : '';
-      const key = T.paste ? `p${pointer.x},${pointer.y},${sk},${pasteSrc === T.paste ? 1 : 0},${T.paste.w}x${T.paste.h}` : shape && c.tool === 'select' ? `r${pointer.sx},${pointer.sy},${pointer.x},${pointer.y},${sk}` : shape ? `s${pointer.sx},${pointer.sy},${pointer.x},${pointer.y},${pointer.button},${c.tool},${zoom.z},${sk}` : showBrush ? `b${pointer.x},${pointer.y},${c.size},${c.selected},${pointer.button},${sk}` : `n${sk}`;
+      const key = T.paste ? `p${pointer.x},${pointer.y},${sk},${pasteSrc === T.paste ? 1 : 0},${T.paste.w}x${T.paste.h}` : shape && c.tool === 'select' ? `r${pointer.sx},${pointer.sy},${pointer.x},${pointer.y},${sk}` : shape ? `s${pointer.sx},${pointer.sy},${pointer.x},${pointer.y},${pointer.button},${c.tool},${zoom.z},${sk}` : c.unitType ? `u${pointer.x},${pointer.y},${c.unitType},${c.unitTeam},${sk}` : showBrush ? `b${pointer.x},${pointer.y},${c.size},${c.selected},${pointer.button},${sk}` : `n${sk}`;
       if (key === cursorKey) return;
       cursorKey = key;
       octx.clearRect(0, 0, overlay.width, overlay.height);
@@ -483,6 +520,7 @@ export default function SimCanvas({ controls, onStatus, onSize, onNotice, onFxAu
     };
     // Feste Simulationsrate (60 Hz): auf 144-Hz-Monitoren läuft die Simulation nicht schneller, auf langsamen Rechnern holt sie bis zu 2 Schritte pro Bild nach
     const stepper = createStepper();
+    let combatSteps = 0;
     const frame = () => {
       const c = controls.current;
       const nowT = performance.now();
@@ -549,12 +587,21 @@ export default function SimCanvas({ controls, onStatus, onSize, onNotice, onFxAu
         }
         emitStatus();
       }
-      if (c.clear) { T.hist.push(sim); sim.clearAll(); c.clear = false; emitStatus(); }
+      if (c.clear) { T.hist.push(sim); sim.clearAll(); combatUnits.current.length = 0; combatShots.current.length = 0; c.clear = false; emitStatus(); }
       if (c.generate !== null) {
         T.hist.push(sim); emitStatus();
         const seed = generateWorld(sim, c.generate > 0 ? c.generate : undefined);
+        combatUnits.current.length = 0; combatShots.current.length = 0;
         c.generate = null;
         onNotice(`World generated · seed ${seed}`);
+        c.gameEvent?.('generate');
+      }
+      if (c.generateDesert !== null && c.generateDesert !== undefined) {
+        T.hist.push(sim); emitStatus();
+        const seed = generateDesertWorld(sim, c.generateDesert > 0 ? c.generateDesert : undefined);
+        combatUnits.current.length = 0; combatShots.current.length = 0;
+        c.generateDesert = null;
+        onNotice(`Desert generated · seed ${seed} · ${sim.w}×${sim.h}`);
         c.gameEvent?.('generate');
       }
       if (c.exportReq) {
@@ -579,13 +626,17 @@ export default function SimCanvas({ controls, onStatus, onSize, onNotice, onFxAu
         onNotice(airRetry.n <= 3 ? 'GPU air interrupted – retrying' : 'GPU air failed – using CPU air');
       } else if (!airG && !cpuAirForced && wantGpuAir() && gpu?.air && !gpu.lost && airRetry.n > 0 && airRetry.n <= 3 && performance.now() > airRetry.at) { attachAir(sim); airRetry.since = performance.now(); }
       else if (airG && airRetry.n && performance.now() - airRetry.since > 60000) airRetry.n = 0;
-      if (c.stepOnce) { sim.step(); c.stepOnce = false; }
+      const stepSimulation = () => {
+        sim.step();
+        if (++combatSteps % 3 === 0) tickCombat(sim, combatUnits.current, combatShots.current);
+      };
+      if (c.stepOnce) { stepSimulation(); c.stepOnce = false; }
       else {
         // Zeitbudget statt blindem Nachholen: wird ein Schritt teuer, läuft die Simulation lieber etwas langsamer,
         // als dass das Bild einfriert (4 nachgeholte Schritte würden jedes Bild vervierfachen → Abwärtsspirale)
         const tS = performance.now();
         for (let s = 0; s < dueSteps; s++) {
-          sim.step();
+          stepSimulation();
           if (performance.now() - tS > STEP_BUDGET_MS) break;
         }
       }
@@ -605,6 +656,11 @@ export default function SimCanvas({ controls, onStatus, onSize, onNotice, onFxAu
         }
       } else if (ctx2d) ctx2d.putImageData(img, 0, 0);
       drawOverlay();
+      if (combatUnits.current.length || combatShots.current.length || combatDrawn) {
+        combatCtx.clearRect(0, 0, combatCanvas.width, combatCanvas.height);
+        drawCombat(combatCtx, combatUnits.current, combatShots.current, tankSprite);
+        combatDrawn = combatUnits.current.length > 0 || combatShots.current.length > 0;
+      }
       frames++;
       { const tn = performance.now(); if (tn - lastGameTick > 500) { lastGameTick = tn; try { controls.current.gameTick?.(sim); } catch { /* Kampagne darf die Simulation nie stoppen */ } } } // zeitgesteuert: frames wird alle 400 ms auf 0 gesetzt
       if (frames % 4 === 0) soundSample(sim, pointer.down ? (pointer.button === 2 ? 'ERAS' : controls.current.selected) : null);
@@ -658,6 +714,11 @@ export default function SimCanvas({ controls, onStatus, onSize, onNotice, onFxAu
         />
         <canvas
           ref={overlayRef}
+          className="pointer-events-none absolute left-0 top-0 block"
+          style={{ imageRendering: 'pixelated' }}
+        />
+        <canvas
+          ref={combatRef}
           className="pointer-events-none absolute left-0 top-0 block"
           style={{ imageRendering: 'pixelated' }}
         />

@@ -192,7 +192,6 @@ export default function CityGame({ onMenu }: { onMenu: () => void }) {
           const own = save.owned.includes(k), can = save.points >= w.price;
           return (
             <button key={w.name} onClick={() => press(k)} className={`flex min-w-24 flex-1 flex-col items-center rounded border px-2 py-1 text-xs text-white ${weapon === k ? 'border-yellow-300 bg-white/15' : 'border-border'} ${own ? '' : can ? 'bg-green-900/60' : 'opacity-50'}`}>
-              <span className="text-lg leading-none">{w.icon}</span>
               <span>{w.name}</span>
               <span className="font-mono text-[10px] text-yellow-300">{own ? 'owned' : `🔒 ${w.price.toLocaleString('en-US')}`}</span>
             </button>

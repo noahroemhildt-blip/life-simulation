@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { Atom, Download, Eraser, FlaskConical, Minus, Music, Plus, Pause, Play, SkipForward, Upload, Volume2, VolumeX, ZoomIn } from 'lucide-react';
+import { Atom, Download, Eraser, FlaskConical, Minus, Music, Plus, Pause, Play, Shield, SkipForward, Upload, Volume2, VolumeX, ZoomIn } from 'lucide-react';
 import { musicOn, setMusic, setSound, soundOn, soundStart } from './sound';
 import { Tool, ViewMode } from './SimCanvas';
 import { cn } from '@project/components/lib/utils';
@@ -8,6 +8,7 @@ import { LOGIC_KINDS, Rule } from '../sim/logic';
 import LogicPanel from './LogicPanel';
 import Mini from './Mini';
 import PeriodicTable from './PeriodicTable';
+import type { CombatKind, CombatTeam } from '../sim/warfare';
 
 const VIEWS: { id: ViewMode; label: string; title: string }[] = [
   { id: 'normal', label: 'N', title: 'Normal' },
@@ -33,12 +34,15 @@ interface Props {
   expert: boolean; setExpert: (v: boolean) => void;
   /** Zoom per Knopf (ohne Mausrad/Pinch) */
   zoomBy: (f: number) => void;
+  unitType: CombatKind | null; setUnitType: (kind: CombatKind | null) => void;
+  unitTeam: CombatTeam; setUnitTeam: (team: CombatTeam) => void;
 }
 
 const textOn = ([r, g, b]: number[]) => (r * 0.299 + g * 0.587 + b * 0.114 > 140 ? '#111' : '#fff');
 
 export default function Toolbar(p: Props) {
   const [tableOpen, setTableOpen] = useState(false);
+  const [unitsOpen, setUnitsOpen] = useState(false);
   const { expert, setExpert } = p;
   const [snd, setSnd] = useState(soundOn());
   const [mus, setMus] = useState(musicOn());
@@ -91,6 +95,15 @@ export default function Toolbar(p: Props) {
           className={cn('cs-press flex h-6 shrink-0 items-center gap-1 rounded-full border px-2 text-[11px] font-medium', expert ? 'border-primary bg-primary text-primary-foreground' : 'border-border text-muted-foreground hover:text-foreground')}>
           <FlaskConical className="h-3 w-3" />Expert
         </button>
+        <button onClick={() => {
+          const next = !unitsOpen;
+          setUnitsOpen(next);
+          p.setUnitType(next ? p.unitType ?? 'infantry' : null);
+          setTableOpen(false);
+        }} aria-pressed={unitsOpen} title="Deploy and configure combat units"
+          className={cn('cs-press flex h-6 shrink-0 items-center gap-1 rounded-full border px-2 text-[11px] font-medium', unitsOpen ? 'border-primary bg-primary text-primary-foreground' : 'border-border text-muted-foreground hover:text-foreground')}>
+          <Shield className="h-3 w-3" />Units
+        </button>
         {expert && <Mini title="Periodic table – all 118 elements (Esc closes)" onClick={() => setTableOpen((o) => !o)} active={tableOpen}><Atom className="h-3.5 w-3.5" /></Mini>}
         {CATEGORIES.filter(catShown).map((c) => (
           <button key={c.id} data-tid={`cat:${c.id}`} onClick={() => { setQuery(''); p.setTab(c.id); }}
@@ -100,14 +113,14 @@ export default function Toolbar(p: Props) {
           </button>
         ))}
         <input id="el-search" value={query} onChange={(e) => setQuery(e.target.value.slice(0, 30))} placeholder="Search…  ( / )" title="Search all materials by name, symbol or description (/) · Esc clears"
-          onKeyDown={(e) => { if (e.key === 'Escape') { setQuery(''); (e.target as HTMLInputElement).blur(); } else if (e.key === 'Enter' && items[0]) { p.setSelected(items[0].key); setQuery(''); (e.target as HTMLInputElement).blur(); } }}
+          onKeyDown={(e) => { if (e.key === 'Escape') { setQuery(''); (e.target as HTMLInputElement).blur(); } else if (e.key === 'Enter' && items[0]) { p.setUnitType(null); setUnitsOpen(false); p.setSelected(items[0].key); setQuery(''); (e.target as HTMLInputElement).blur(); } }}
           className="h-6 w-28 shrink-0 rounded border border-border bg-background px-1.5 text-[11px] placeholder:text-muted-foreground/60" />
         <div className="ml-auto flex shrink-0 items-center gap-1">
           <Mini title="Magnifier (Z): click zooms in, right click zooms out, drag pans, wheel zooms · click this button again or press 0 = reset" onClick={() => (p.tool === 'zoom' ? p.resetZoom() : p.setTool('zoom'))} active={p.tool === 'zoom'}><ZoomIn className="h-3.5 w-3.5" /></Mini>
           <Mini title={snd ? 'Sound on (click to mute)' : 'Sound off (click to turn on)'} onClick={() => { soundStart(); setSound(!snd); setSnd(!snd); }} active={snd}>
             {snd ? <Volume2 className="h-3.5 w-3.5" /> : <VolumeX className="h-3.5 w-3.5" />}
           </Mini>
-          <Mini title="Eraser – tap again to go back to the previous material (no right click needed)" onClick={() => { if (p.selected === 'ERAS') p.setSelected(beforeErase.current); else { beforeErase.current = p.selected; p.setSelected('ERAS'); } }} active={p.selected === 'ERAS'}><Eraser className="h-3.5 w-3.5" /></Mini>
+          <Mini title="Eraser – tap again to go back to the previous material (no right click needed)" onClick={() => { p.setUnitType(null); setUnitsOpen(false); if (p.selected === 'ERAS') p.setSelected(beforeErase.current); else { beforeErase.current = p.selected; p.setSelected('ERAS'); } }} active={p.selected === 'ERAS'}><Eraser className="h-3.5 w-3.5" /></Mini>
           <Mini title="Zoom out" onClick={() => p.zoomBy(0.8)}><Minus className="h-3.5 w-3.5" /></Mini>
           <Mini title="Zoom in" onClick={() => p.zoomBy(1.25)}><Plus className="h-3.5 w-3.5" /></Mini>
           <Mini title={mus ? 'Music on (click to turn off)' : 'Music off (click to turn on)'} onClick={() => { soundStart(); setMusic(!mus); setMus(!mus); }} active={mus}>
@@ -131,20 +144,44 @@ export default function Toolbar(p: Props) {
           ))}
         </div>
       </div>
-      {recents.length > 1 && !q && (
+      {unitsOpen && (
+        <div className="flex flex-wrap items-center gap-1 border-t border-border px-1.5 py-1">
+          <span className="mr-1 font-mono text-[9px] uppercase tracking-wider text-muted-foreground">Team</span>
+          {([1, 2] as const).map((team) => (
+            <button key={team} onClick={() => p.setUnitTeam(team)} aria-pressed={p.unitTeam === team}
+              className={cn('rounded border px-2 py-1 font-mono text-[10px] font-bold', p.unitTeam === team ? team === 1 ? 'border-sky-400 bg-sky-500/20 text-sky-200' : 'border-orange-400 bg-orange-500/20 text-orange-200' : 'border-border text-muted-foreground')}>
+              {team === 1 ? 'TEAM 1' : 'TEAM 2'}
+            </button>
+          ))}
+          <span className="mx-1 h-4 w-px bg-border" />
+          {([
+            ['infantry', 'Infantry'],
+            ['sniper', 'Sniper'],
+            ['machine-gunner', 'Machine gunner'],
+            ['tank', 'Tank'],
+          ] as const).map(([kind, label]) => (
+            <button key={kind} onClick={() => p.setUnitType(kind)} aria-pressed={p.unitType === kind}
+              className={cn('rounded border px-2 py-1 text-[10px]', p.unitType === kind ? 'border-primary bg-primary/15 text-primary' : 'border-border text-muted-foreground hover:text-foreground')}>
+              {label}
+            </button>
+          ))}
+          <span className="ml-auto text-[9px] text-muted-foreground">Click the world to deploy · soldiers are temporary</span>
+        </div>
+      )}
+      {recents.length > 1 && !q && !unitsOpen && (
         <div className="flex items-center gap-1 overflow-x-auto px-1.5 pt-0.5">
           <span className="shrink-0 text-[10px] uppercase tracking-wide text-muted-foreground">Recent</span>
           {recents.map((e) => (
-            <button key={e.key} onClick={() => p.setSelected(e.key)} title={`${e.name} – ${e.desc}`}
+            <button key={e.key} onClick={() => { p.setUnitType(null); setUnitsOpen(false); p.setSelected(e.key); }} title={`${e.name} – ${e.desc}`}
               style={{ background: `rgb(${e.color.join(',')})`, color: textOn(e.color) }}
               className={cn('shrink-0 rounded px-1.5 py-0.5 font-mono text-[10px] font-bold', p.selected === e.key ? 'ring-2 ring-foreground' : 'opacity-80 hover:opacity-100')}>{e.key}</button>
           ))}
         </div>
       )}
-      <div className="flex flex-wrap gap-1 px-1.5 py-1">
+      {!unitsOpen && <div className="flex flex-wrap gap-1 px-1.5 py-1">
         {q && items.length === 0 && <div className="px-1 py-0.5 text-[11px] text-muted-foreground">No material matches “{query}”.</div>}
         {shown.map((e) => (
-          <button key={e.key} data-tid={e.key} onClick={() => p.setSelected(e.key)} title={p.locked?.has(e.key) ? `${e.name} – locked (finish missions to unlock)` : `${e.name} – ${e.desc}`}
+          <button key={e.key} data-tid={e.key} onClick={() => { p.setUnitType(null); setUnitsOpen(false); p.setSelected(e.key); }} title={p.locked?.has(e.key) ? `${e.name} – locked (finish missions to unlock)` : `${e.name} – ${e.desc}`}
             style={{ background: `rgb(${e.color.join(',')})`, color: textOn(e.color) }}
             className={cn('cs-press rounded px-2 py-1 font-mono text-[11px] font-bold hover:scale-105',
               p.locked?.has(e.key) ? 'opacity-25 grayscale' : p.selected === e.key ? 'cs-glow ring-2 ring-foreground scale-105' : 'opacity-85',
@@ -158,8 +195,8 @@ export default function Toolbar(p: Props) {
             1PX
           </button>
         )}
-      </div>
-      {cur && (
+      </div>}
+      {cur && !unitsOpen && (
         <div className="flex items-center gap-2 border-t border-border px-2 py-1 text-[11px]">
           <span className="h-3 w-3 shrink-0 rounded-sm" style={{ background: `rgb(${cur.color.join(',')})` }} />
           <span className="shrink-0 font-medium">{cur.name}</span>
