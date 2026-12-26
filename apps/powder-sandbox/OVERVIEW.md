@@ -203,6 +203,7 @@ Quelle: `FIRE.cpp`, `WATR.cpp`, `CO2.cpp`, `O2.cpp`, `H2.cpp`, `COAL.cpp`, `SMKE
 - `src/city/score.ts`: 1 Punkt je zerstörtem Gebäudepixel. `src/city/weapons.ts`: 10 Waffen zum Freikaufen (Stand in localStorage `cellsibar.city`).
 - `src/city/arsenal.ts` (eigene Animation je Waffe) mit gepixelten Bildern in `art.ts` (halber Meter je Bildpunkt).
 - `src/city/matter.ts`: Feuer und Rauch sind echte Pixel der Simulation (Explosionsrauch = SMKE mit ctype 1, `sim.cloudStep`), Druckstoß je Waffe direkt in der Luft; in der Stadt klingt starker Druck schneller ab.
-- Druckwellen ab Druck 40 rollen als Front (`shockFront`) ungeschwächt bis zum Weltrand und warten außerhalb des Ausschnitts; der Fensterrand schluckt die Luftwelle. Atombombe mit Rauchkuppel. Sprengsätze nur in Luft setzbar (`canPlace`), Schlagwerkzeuge überall.
+- Druckwellen ab Druck 40 rollen als Front (`shockFront`) ungeschwächt bis zum Weltrand und warten außerhalb des Ausschnitts; der Fensterrand schluckt die Luftwelle. Atombombe mit Rauchkuppel. Waffen sind überall setzbar.
+- Selbst fliegen (`flight.ts`, `Cockpit.tsx`): Kampfjet (Kanone, Raketen) und Bomber (Bomben, Riesenbombe); WASD/Pfeile, Leertaste, E, Q = Täuschkörper, Esc = Ausstieg; gepixeltes Cockpit mit Hebeln und Schaltern, Kamera folgt.
 - Ebenen in `CityGame.tsx`: Welt, Möbel, fast weißer Rauch, Angriffe, zweistufiges Glühen. `CityToolbar.tsx` (Waffen nach Gruppen, Sichtfilter Normal/Heat/Pressure/Wind, Zahnrad), `CitySettings.tsx` (Grafik/Ton, Stadt, Luft, Physik-Regler).
 - Stadtbrand: nur Möbel brennen (selten entzündet, ~450–550 °C, nach rund 20 s Asche). Zeichnen und Einsturzprüfung laufen nur um den sichtbaren Ausschnitt.
