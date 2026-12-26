@@ -1,6 +1,7 @@
 import type { Sim } from './engine';
 import { STATE, S_POWDER, S_SOLID } from './engine';
 import { ID } from './elements';
+import { drawSoldier, type Pose, type Soldier } from './soldier-art';
 
 export type CombatKind = 'infantry' | 'sniper' | 'machine-gunner' | 'tank';
 export type CombatTeam = 1 | 2;
@@ -13,6 +14,18 @@ export interface CombatUnit {
   dir: -1 | 1;
   hp: number;
   cooldown: number;
+  /** nur für die Animation: Alter, gelaufene Schritte, Schritte seit dem letzten Schuss, Gegner im Visier */
+  age?: number; walk?: number; shot?: number; aim?: boolean;
+}
+
+/** Gefallene Soldaten: nur Darstellung (Sturz, liegen, verblassen) */
+interface Fallen { kind: Soldier; team: CombatTeam; x: number; y: number; dir: -1 | 1; age: number }
+const FALLEN_TICKS = 60;
+const fallenOf = new WeakMap<CombatUnit[], Fallen[]>();
+
+/** Alle Einheiten, Geschosse und Gefallenen entfernen */
+export function clearCombat(units: CombatUnit[], shots: CombatShot[]) {
+  units.length = 0; shots.length = 0; fallenOf.delete(units);
 }
 
 export interface CombatShot {
@@ -172,8 +185,12 @@ export function tickCombat(sim: Sim, units: CombatUnit[], shots: CombatShot[]) {
   for (let unitIndex = 0; unitIndex < units.length; unitIndex++) {
     const unit = units[unitIndex];
     if (unit.cooldown > 0) unit.cooldown--;
+    unit.age = (unit.age ?? 0) + 1;
+    if (unit.shot !== undefined) unit.shot++;
     const targetIndex = nearestEnemy(sim, unit, units, buckets);
+    unit.aim = targetIndex >= 0;
     if (targetIndex >= 0) {
+      unit.walk = 0;
       const target = units[targetIndex], stats = UNIT_STATS[unit.kind];
       unit.dir = target.x < unit.x ? -1 : 1;
       if (unit.cooldown === 0 && shots.length < COMBAT_SHOT_LIMIT) {
@@ -185,8 +202,13 @@ export function tickCombat(sim: Sim, units: CombatUnit[], shots: CombatShot[]) {
           team: unit.team, damage: stats.damage, radius: stats.blast, life: 36,
         });
         unit.cooldown = stats.rate;
+        unit.shot = 0;
       }
-    } else moveUnit(sim, units, unitIndex);
+    } else {
+      const before = unit.x;
+      moveUnit(sim, units, unitIndex);
+      unit.walk = unit.x !== before ? (unit.walk ?? 0) + 1 : 0;
+    }
   }
   rebuildBuckets();
 
@@ -216,15 +238,37 @@ export function tickCombat(sim: Sim, units: CombatUnit[], shots: CombatShot[]) {
     }
     if (hit || --shot.life <= 0 || shot.x < 0 || shot.x >= sim.w || shot.y < 0 || shot.y >= sim.h) shots.splice(i, 1);
   }
-  for (let i = units.length - 1; i >= 0; i--) if (units[i].hp <= 0) units.splice(i, 1);
+  const fallen = (fallenOf.get(units) ?? []).filter((f) => ++f.age < FALLEN_TICKS);
+  for (let i = units.length - 1; i >= 0; i--) {
+    const u = units[i];
+    if (u.hp > 0) continue;
+    if (u.kind !== 'tank' && fallen.length < COMBAT_UNIT_LIMIT) fallen.push({ kind: u.kind, team: u.team, x: u.x, y: u.y, dir: u.dir, age: 0 });
+    units.splice(i, 1);
+  }
+  fallenOf.set(units, fallen);
 }
 
 function targetStatsY(unit: CombatUnit) {
   return unit.y - UNIT_STATS[unit.kind].height * 0.55;
 }
 
-export function drawCombat(ctx: CanvasRenderingContext2D, units: CombatUnit[], shots: CombatShot[], tank?: CanvasImageSource | null) {
+/** Haltung und Bildnummer eines Soldaten (ein Kampfschritt = 1/20 s) */
+export function soldierPose(u: CombatUnit): [Pose, number] {
+  if (u.shot !== undefined && u.shot < 2) return ['fire', u.shot];
+  if (u.aim) return ['aim', 0];
+  if (u.walk) return ['walk', Math.floor(u.walk / 2)];
+  return ['idle', Math.floor((u.age ?? 0) / 12)];
+}
+
+/** Zeichnet in Weltkoordinaten (die Zeichenfläche ist doppelt so fein). true = es ist etwas zu sehen */
+export function drawCombat(ctx: CanvasRenderingContext2D, units: CombatUnit[], shots: CombatShot[], tank?: CanvasImageSource | null): boolean {
+  const fallen = fallenOf.get(units) ?? [];
   ctx.save();
+  for (const f of fallen) {
+    ctx.globalAlpha = Math.min(1, (FALLEN_TICKS - f.age) / 20);
+    drawSoldier(ctx, f.kind, f.team, 'die', f.age < 3 ? 0 : f.age < 6 ? 1 : 2, f.x, f.y, f.dir);
+  }
+  ctx.globalAlpha = 1;
   for (const shot of shots) {
     ctx.fillStyle = shot.team === 1 ? '#8fe4ff' : '#ffbc62';
     ctx.fillRect(Math.round(shot.x), Math.round(shot.y), shot.radius ? 3 : 1, shot.radius ? 2 : 1);
@@ -244,15 +288,8 @@ export function drawCombat(ctx: CanvasRenderingContext2D, units: CombatUnit[], s
       ctx.fillStyle = '#a2a77a'; ctx.fillRect(left + 11, top + 1, 10, 1);
       ctx.fillStyle = '#161a15'; for (let x = left + 3; x < left + stats.width - 2; x += 4) ctx.fillRect(x, top + 10, 2, 1);
     } else {
-      const facing = unit.dir;
-      const px = (dx: number, dy: number, color: string, width = 1, height = 1) => { ctx.fillStyle = color; ctx.fillRect(left + (facing > 0 ? dx : stats.width - dx - width), top + dy, width, height); };
-      const outline = '#141711', armor = unit.team === 1 ? '#586b50' : '#766144', light = unit.team === 1 ? '#8c9a67' : '#b2925d';
-      px(2, 0, outline, 3); px(2, 1, armor, 3); px(1, 2, outline, 5); px(2, 2, armor, 3);
-      px(2, 3, outline, 4, 4); px(3, 3, light, 2, 2); px(1, 4, armor, 6, 3);
-      px(2, 7, outline, 2, 3); px(5, 7, outline, 2, 3); px(2, 8, armor); px(5, 8, armor);
-      const rifle = unit.kind === 'sniper' ? 6 : unit.kind === 'machine-gunner' ? 5 : 3;
-      px(4, 4, outline, rifle, 1); px(7, 3, outline, unit.kind === 'machine-gunner' ? 2 : 1, unit.kind === 'machine-gunner' ? 3 : 1);
-      if (unit.kind === 'sniper') px(4, 2, '#c8c7a4', 4, 1);
+      const [pose, frame] = soldierPose(unit);
+      drawSoldier(ctx, unit.kind, unit.team, pose, frame, unit.x, unit.y, unit.dir);
     }
     ctx.fillStyle = unit.team === 1 ? '#53cfff' : '#ff914f';
     ctx.fillRect(Math.round(unit.x) - 1, top - 2, 3, 1);
@@ -263,4 +300,5 @@ export function drawCombat(ctx: CanvasRenderingContext2D, units: CombatUnit[], s
     ctx.restore();
   }
   ctx.restore();
+  return units.length > 0 || shots.length > 0 || fallen.length > 0;
 }

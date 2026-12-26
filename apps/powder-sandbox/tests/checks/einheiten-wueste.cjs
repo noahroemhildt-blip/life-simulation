@@ -2,7 +2,7 @@ const assert = require('node:assert/strict');
 const dir = process.argv[2];
 const { Sim } = require(dir + '/cityw/sim/engine.js');
 const { ID } = require(dir + '/cityw/sim/elements.js');
-const { spawnCombatUnit, tickCombat, COMBAT_UNIT_LIMIT } = require(dir + '/cityw/sim/warfare.js');
+const { spawnCombatUnit, tickCombat, drawCombat, soldierPose, clearCombat, COMBAT_UNIT_LIMIT } = require(dir + '/cityw/sim/warfare.js');
 const { generateDesertWorld } = require(dir + '/cityw/sim/desert-worldgen.js');
 
 const test = (name, fn) => { fn(); console.log('OK ' + name); };
@@ -55,6 +55,26 @@ test('Panzer-Sprenggranaten beschädigen mehrere dicht stehende Gegner', () => {
   );
   for (let i = 0; i < 50; i++) tickCombat(sim, units, shots);
   assert.equal(units.length, 1, 'one explosive shell should clear the nearby infantry group');
+});
+
+test('Soldaten: laufen, schießen, fallen; alle Bilder lassen sich zeichnen', () => {
+  const sim = new Sim(180, 90), units = [], shots = [], ground = 70;
+  for (let x = 0; x < sim.w; x++) for (let y = ground; y < sim.h; y++) sim.place(y * sim.w + x, ID.STNE);
+  const ctx = { save() {}, restore() {}, fillRect() {} };
+  spawnCombatUnit(sim, units, 'infantry', 1, 20, ground);
+  tickCombat(sim, units, shots); tickCombat(sim, units, shots);
+  assert.equal(soldierPose(units[0])[0], 'walk');
+  units.push({ kind: 'infantry', team: 2, x: units[0].x + 40, y: ground, dir: -1, hp: 1, cooldown: 999 });
+  tickCombat(sim, units, shots);
+  assert.equal(soldierPose(units[0])[0], 'fire');
+  for (let i = 0; i < 20; i++) tickCombat(sim, units, shots);
+  assert.equal(units.length, 1);
+  assert(drawCombat(ctx, units, shots));
+  units.length = 0; shots.length = 0;
+  assert(drawCombat(ctx, units, shots), 'der Gefallene ist noch zu sehen');
+  for (let i = 0; i < 80; i++) tickCombat(sim, units, shots);
+  assert(!drawCombat(ctx, units, shots));
+  clearCombat(units, shots);
 });
 
 test('Seed erzeugt eine hügelige, scrollbare Wüste mit Hütten und Palmen', () => {

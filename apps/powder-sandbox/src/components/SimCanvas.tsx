@@ -17,7 +17,7 @@ import type { GfxOptions } from './gfx';
 import { GpuGfx, initWebGPU } from './gfx-gpu';
 import { GpuAir } from './airgpu';
 import type { GpuResources } from './gfx-gpu';
-import { COMBAT_UNIT_LIMIT, drawCombat, spawnCombatUnit, tickCombat } from '../sim/warfare';
+import { COMBAT_UNIT_LIMIT, clearCombat, drawCombat, spawnCombatUnit, tickCombat } from '../sim/warfare';
 import type { CombatKind, CombatShot, CombatTeam, CombatUnit } from '../sim/warfare';
 import { generateDesertWorld } from '../sim/desert-worldgen';
 
@@ -299,7 +299,7 @@ export default function SimCanvas({ controls, onStatus, onSize, onNotice, onFxAu
       overlay.width = sim.w; overlay.height = sim.h;
       for (const el of [canvas, overlay, combatCanvas, stage]) { el.style.width = `${cw}px`; el.style.height = `${ch}px`; }
       img = new ImageData(sim.w, sim.h);
-      combatCanvas.width = sim.w; combatCanvas.height = sim.h;
+      combatCanvas.width = sim.w * 2; combatCanvas.height = sim.h * 2; // doppelt so fein für die Soldatenbilder
       combatDrawn = false;
       cursorKey = '';
       resetZoom();
@@ -310,7 +310,7 @@ export default function SimCanvas({ controls, onStatus, onSize, onNotice, onFxAu
     /** Replaces the running simulation (used by import) */
     const adopt = (ns: Sim) => {
       sim = ns; simRef.current = ns; attachAir(ns);
-      combatUnits.current.length = 0; combatShots.current.length = 0;
+      clearCombat(combatUnits.current, combatShots.current);
       T.hist.clear(); T.sel = null; T.paste = null; cursorKey = ''; emitStatus();
       resetExportMemory();
       pointer.down = false; pointer.x = -1; pointer.lx = -1; pointer.ly = -1;
@@ -587,11 +587,11 @@ export default function SimCanvas({ controls, onStatus, onSize, onNotice, onFxAu
         }
         emitStatus();
       }
-      if (c.clear) { T.hist.push(sim); sim.clearAll(); combatUnits.current.length = 0; combatShots.current.length = 0; c.clear = false; emitStatus(); }
+      if (c.clear) { T.hist.push(sim); sim.clearAll(); clearCombat(combatUnits.current, combatShots.current); c.clear = false; emitStatus(); }
       if (c.generate !== null) {
         T.hist.push(sim); emitStatus();
         const seed = generateWorld(sim, c.generate > 0 ? c.generate : undefined);
-        combatUnits.current.length = 0; combatShots.current.length = 0;
+        clearCombat(combatUnits.current, combatShots.current);
         c.generate = null;
         onNotice(`World generated · seed ${seed}`);
         c.gameEvent?.('generate');
@@ -599,7 +599,7 @@ export default function SimCanvas({ controls, onStatus, onSize, onNotice, onFxAu
       if (c.generateDesert !== null && c.generateDesert !== undefined) {
         T.hist.push(sim); emitStatus();
         const seed = generateDesertWorld(sim, c.generateDesert > 0 ? c.generateDesert : undefined);
-        combatUnits.current.length = 0; combatShots.current.length = 0;
+        clearCombat(combatUnits.current, combatShots.current);
         c.generateDesert = null;
         onNotice(`Desert generated · seed ${seed} · ${sim.w}×${sim.h}`);
         c.gameEvent?.('generate');
@@ -657,9 +657,10 @@ export default function SimCanvas({ controls, onStatus, onSize, onNotice, onFxAu
       } else if (ctx2d) ctx2d.putImageData(img, 0, 0);
       drawOverlay();
       if (combatUnits.current.length || combatShots.current.length || combatDrawn) {
+        combatCtx.setTransform(1, 0, 0, 1, 0, 0);
         combatCtx.clearRect(0, 0, combatCanvas.width, combatCanvas.height);
-        drawCombat(combatCtx, combatUnits.current, combatShots.current, tankSprite);
-        combatDrawn = combatUnits.current.length > 0 || combatShots.current.length > 0;
+        combatCtx.setTransform(2, 0, 0, 2, 0, 0); combatCtx.imageSmoothingEnabled = false;
+        combatDrawn = drawCombat(combatCtx, combatUnits.current, combatShots.current, tankSprite);
       }
       frames++;
       { const tn = performance.now(); if (tn - lastGameTick > 500) { lastGameTick = tn; try { controls.current.gameTick?.(sim); } catch { /* Kampagne darf die Simulation nie stoppen */ } } } // zeitgesteuert: frames wird alle 400 ms auf 0 gesetzt

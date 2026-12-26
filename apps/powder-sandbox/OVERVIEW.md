@@ -207,3 +207,4 @@ Quelle: `FIRE.cpp`, `WATR.cpp`, `CO2.cpp`, `O2.cpp`, `H2.cpp`, `COAL.cpp`, `SMKE
 - Selbst fliegen (`flight.ts`, `Cockpit.tsx`): Kampfjet (Kanone, Raketen) und Bomber (Bomben, Riesenbombe); WASD/Pfeile, Leertaste, E, Q = Täuschkörper, Esc = Ausstieg; gepixeltes Cockpit mit Hebeln und Schaltern, Kamera folgt.
 - Ebenen in `CityGame.tsx`: Welt, Möbel, fast weißer Rauch, Angriffe, zweistufiges Glühen. `CityToolbar.tsx` (Waffen nach Gruppen, Sichtfilter Normal/Heat/Pressure/Wind, Zahnrad), `CitySettings.tsx` (Grafik/Ton, Stadt, Luft, Physik-Regler).
 - Stadtbrand: nur Möbel brennen (selten entzündet, ~450–550 °C, nach rund 20 s Asche). Zeichnen und Einsturzprüfung laufen nur um den sichtbaren Ausschnitt.
+- Soldaten (Schütze, Scharfschütze, MG) sind gepixelt (`src/sim/soldier-art.ts`): Stehen, Laufen, Zielen, Feuern, Fallen je Team; die Kampf-Zeichenfläche ist doppelt so fein wie die Welt. Der Panzer nutzt noch sein Bild aus `tank-spritesheet.png`.
