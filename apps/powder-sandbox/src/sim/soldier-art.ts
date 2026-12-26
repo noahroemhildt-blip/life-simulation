@@ -1,27 +1,24 @@
+import { BASE, TEAM, blit, type Art } from './pixel';
+
 /** Gepixelte Soldaten (ein Bildpunkt = halber Weltpixel), aus Kopf, Rumpf, Beinen und Waffe zusammengesetzt. Blickrichtung rechts. */
-export type Soldier = 'infantry' | 'sniper' | 'machine-gunner';
+export type Soldier = 'infantry' | 'sniper' | 'machine-gunner' | 'rocketeer';
 export type Pose = 'idle' | 'walk' | 'aim' | 'fire' | 'die';
-type Art = string[];
 
 export const FRAMES: Record<Pose, number> = { idle: 2, walk: 4, aim: 1, fire: 2, die: 4 };
 /** Größe eines Bildes und Lage der Körpermitte; die Füße stehen auf der unteren Kante */
 export const W = 34, H = 28, MID = 11;
 
-const BASE: Record<string, string> = { k: '#11130f', S: '#e0a878', s: '#b07c52', g: '#2b2f36', G: '#767f8c', w: '#a6e4ff', b: '#2a211a', B: '#7a5230', y: '#ffd54a', o: '#ff8c1a', W: '#ffffff' };
-const TEAM = {
-  1: { U: '#5f7a4a', u: '#3f5434', L: '#86a266', T: '#53cfff' },
-  2: { U: '#a98a55', u: '#7a6239', L: '#cdb079', T: '#ff914f' },
-} as const;
-
 const HEAD: Record<Soldier, Art> = {
   infantry: ['..kkkk..', '.kLLUUk.', 'kLUUUUuk', 'kTTTTTTk', 'kkkSSkSk', '.kSSSSk.', '..kssk..'],
   sniper: ['...kkk...', '..kLUUk..', '.kTTTTTk.', 'kuUUUUUuk', '.kSSkSk..', '.kuUUuk..', '..kkkk...'],
   'machine-gunner': ['..kkkkk..', '.kLLUUUk.', 'kLUUUUUuk', 'kTTTTTTTk', 'kuGwwGwwk', '.kSSSSsk.', '..kkkkk..'],
+  rocketeer: ['..kkkk..', '.kLUUUk.', 'kLUUUUuk', 'kTTTTTTk', 'kuwwkwwk', '.kSSSSk.', '..kssk..'],
 };
 const TORSO: Record<Soldier, Art> = {
   infantry: ['.kkkkkk.', 'kLUUUUuk', 'kTTUBUuk', 'kLUUBUuk', 'kUBBUBBk', 'kUBBUBBk', 'kbbbybbk'],
   sniper: ['.kkkkkk.', 'kLuUULuk', 'kTTUuUuk', 'kuLUUuLk', 'kLUuLUuk', 'kUuULuUk', 'kbbbybbk'],
   'machine-gunner': ['.kkkkkkk.', 'kLUUUUyuk', 'kTTUUyUuk', 'kLUUyUUuk', 'kUUyUBBuk', 'kUyUUBBuk', 'kbbbbybbk'],
+  rocketeer: ['.kkkkkk.', 'kLUUUUuk', 'kTTUUBuk', 'kBBUUBuk', 'kBrUBUuk', 'kBBBUUuk', 'kbbbybbk'],
 };
 /** Beine: stehen, vier Schritte, knien */
 const STAND: Art = ['..kUUUUUk..', '..kUUkuuk..', '..kUUkuuk..', '..kUk.kuk..', '..kUk.kuk..', '..kbk.kbk..', '..kbbkkbbk.', '..kkkk.kkk.'];
@@ -37,7 +34,10 @@ const GUN: Record<Soldier, { art: Art; x: number; y: number; tip: [number, numbe
   infantry: { x: -3, y: 1, tip: [16, 2], art: ['......kk.........', '.kkkkkgGkkkkkk...', 'kBBBkgggggGGGGkk.', 'kBBkkSSkkkSSkkk..', '.kkLUUUkkkUUk....', '....kkkk.kkk.....'] },
   sniper: { x: -3, y: 0, tip: [24, 3], art: ['.......kkkkkk...........', '.......kwGggk...........', '.kkkkkkkkgkkkkkkkkk.....', 'kBBBBkggggGGGGGGGGGGGGkk', 'kBBkkkSSkkSSkkkkkkkkkk..', '.kk.kLUUUkUUk...........', '.....kkkk.kk............'] },
   'machine-gunner': { x: -3, y: 1, tip: [19, 2], art: ['.....kkkk...........', '.kkkkGGGGkkkkkkk....', 'kBBkgggggggGkGkGkkk.', 'kBBkggggggggggggggk.', '.kkkkSSyykSSkkkkkkk.', '...kLUkyyyUUk.k..k..', '....kkkkkkkkk.......'] },
+  rocketeer: { x: -6, y: -2, tip: [19, 2], art: ['....kkkkkkkkkkkkkk..', 'kkkkGGGGGGGGGGGGkrk.', 'kgggggggggggggggkrrk', 'kkkkkkkSSkkkSSkkkrk.', '.....kLUUkkkUUk.kk..', '......kkkk.kkk......'] },
 };
+/** Rückstrahl der Panzerfaust */
+const BACKBLAST: Art[] = [['..o..', 'oyyo.', 'yWWWy', 'oyyo.', '..o..'], ['.....', '.o.o.', 'oyyyo', '.o.o.', '.....']];
 const FLASH: Art[] = [['..o..', '.oy..', 'oyWyo', '.oy..', '..o..'], ['.....', 'o.y..', 'yWWyo', 'o.y..', '.....']];
 
 const paste = (grid: string[][], art: Art, x: number, y: number) => art.forEach((row, j) => [...row].forEach((ch, i) => {
@@ -58,6 +58,7 @@ function compose(kind: Soldier, pose: Pose, f: number, armed = true): Art {
   const gun = GUN[kind], gx = MID + gun.x + kick, gy = torsoY + gun.y + (aiming ? 0 : 2);
   if (armed) paste(grid, gun.art, gx, gy);
   if (firing) paste(grid, FLASH[f], gx + gun.tip[0] - 1, gy + gun.tip[1] - 2);
+  if (firing && kind === 'rocketeer') paste(grid, BACKBLAST[f], gx - 5, gy);
   return grid.map((row) => row.join(''));
 }
 
@@ -91,11 +92,5 @@ export function soldierFrame(kind: Soldier, pose: Pose, frame: number): Art {
 export function drawSoldier(ctx: CanvasRenderingContext2D, kind: Soldier, team: 1 | 2, pose: Pose, frame: number, x: number, y: number, dir: 1 | -1) {
   const art = soldierFrame(kind, pose, frame), pal: Record<string, string> = { ...BASE, ...TEAM[team] };
   const left = Math.round((x - (dir > 0 ? MID : W - MID) / 2) * 2) / 2, top = Math.round((y - H / 2) * 2) / 2;
-  art.forEach((row, j) => {
-    for (let i = 0; i < W;) {
-      const ch = row[i]; let n = 1; while (row[i + n] === ch) n++;
-      if (ch !== '.') { ctx.fillStyle = pal[ch]; ctx.fillRect(left + (dir > 0 ? i : W - i - n) / 2, top + j / 2, n / 2, 0.5); }
-      i += n;
-    }
-  });
+  blit(ctx, art, pal, left, top, dir < 0);
 }

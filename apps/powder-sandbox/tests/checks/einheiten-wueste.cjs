@@ -77,6 +77,58 @@ test('Soldaten: laufen, schießen, fallen; alle Bilder lassen sich zeichnen', ()
   clearCombat(units, shots);
 });
 
+const flat = (w = 400, h = 140, ground = 120) => {
+  const sim = new Sim(w, h);
+  for (let x = 0; x < w; x++) for (let y = ground; y < h; y++) sim.place(y * w + x, ID.STNE);
+  return { sim, ground, units: [], shots: [] };
+};
+const dummy = (kind, team, x, y, dir = -1) => ({ kind, team, x, y, dir, hp: 1, cooldown: 9999 });
+const nullCtx = { save() {}, restore() {}, fillRect() {} };
+const run = (s, n) => { for (let i = 0; i < n; i++) { tickCombat(s.sim, s.units, s.shots); drawCombat(nullCtx, s.units, s.shots); } };
+
+test('Fluggeräte fliegen über Hindernisse, Bomber trifft mit Bomben', () => {
+  const s = flat();
+  assert(spawnCombatUnit(s.sim, s.units, 'bomber', 1, 40, 40));
+  assert(s.units[0].y < s.ground - 40, 'der Bomber bleibt in der Luft');
+  s.units.push(dummy('infantry', 2, 200, s.ground));
+  run(s, 260);
+  assert.equal(s.units.filter((u) => u.team === 2).length, 0, 'die Bombe soll treffen');
+  const d = flat();
+  for (let y = 40; y < d.ground; y++) d.sim.place(y * d.sim.w + 100, ID.STNE);
+  spawnCombatUnit(d.sim, d.units, 'drone', 1, 60, 70);
+  run(d, 120);
+  assert(d.units[0].x > 100, 'die Drohne soll die Mauer überfliegen');
+});
+
+test('Artillerie schießt im Bogen über eine Mauer; Panzer zielen nicht auf Flugzeuge', () => {
+  const s = flat();
+  for (let y = 100; y < s.ground; y++) s.sim.place(y * s.sim.w + 120, ID.STNE);
+  s.units.push({ kind: 'artillery', team: 1, x: 40, y: s.ground, dir: 1, hp: 3, cooldown: 0 }, dummy('infantry', 2, 230, s.ground));
+  run(s, 200);
+  assert.equal(s.units.length, 1, 'die Granate soll hinter der Mauer einschlagen');
+  const t = flat();
+  t.units.push({ kind: 'tank', team: 1, x: 40, y: t.ground, dir: 1, hp: 5, cooldown: 0 }, dummy('drone', 2, 90, 90));
+  tickCombat(t.sim, t.units, t.shots);
+  assert.equal(t.shots.length, 0);
+});
+
+test('Abschuss: Flugzeug stürzt ab und brennt aus; Fallschirmjäger landet', () => {
+  const s = flat();
+  spawnCombatUnit(s.sim, s.units, 'jet', 2, 200, 40);
+  s.units[0].hp = 0;
+  run(s, 5);
+  assert.equal(s.units.length, 0);
+  assert(drawCombat(nullCtx, s.units, s.shots), 'das Wrack stürzt noch');
+  run(s, 260);
+  assert(!drawCombat(nullCtx, s.units, s.shots), 'am Ende bleibt nichts übrig');
+  assert(spawnCombatUnit(s.sim, s.units, 'infantry', 1, 100, 30));
+  assert(s.units[0].chute);
+  run(s, 180);
+  assert(!s.units[0].chute);
+  assert.equal(s.units[0].y, s.ground);
+  clearCombat(s.units, s.shots);
+});
+
 test('Seed erzeugt eine hügelige, scrollbare Wüste mit Hütten und Palmen', () => {
   const a = new Sim(1200, 240), b = new Sim(1200, 240);
   generateDesertWorld(a, 8142); generateDesertWorld(b, 8142);

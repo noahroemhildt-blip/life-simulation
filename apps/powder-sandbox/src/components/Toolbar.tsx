@@ -158,14 +158,21 @@ export default function Toolbar(p: Props) {
             ['infantry', 'Infantry'],
             ['sniper', 'Sniper'],
             ['machine-gunner', 'Machine gunner'],
+            ['rocketeer', 'Rocket trooper'],
             ['tank', 'Tank'],
+            ['artillery', 'Artillery'],
+            ['bunker', 'Bunker'],
+            ['drone', 'Drone'],
+            ['helicopter', 'Helicopter'],
+            ['jet', 'Fighter jet'],
+            ['bomber', 'Bomber'],
           ] as const).map(([kind, label]) => (
             <button key={kind} onClick={() => p.setUnitType(kind)} aria-pressed={p.unitType === kind}
               className={cn('rounded border px-2 py-1 text-[10px]', p.unitType === kind ? 'border-primary bg-primary/15 text-primary' : 'border-border text-muted-foreground hover:text-foreground')}>
               {label}
             </button>
           ))}
-          <span className="ml-auto text-[9px] text-muted-foreground">Click the world to deploy · soldiers are temporary</span>
+          <span className="ml-auto text-[9px] text-muted-foreground">Click to deploy · aircraft fly where you click · soldiers parachute from high up</span>
         </div>
       )}
       {recents.length > 1 && !q && !unitsOpen && (

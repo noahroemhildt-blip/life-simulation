@@ -185,22 +185,6 @@ export default function SimCanvas({ controls, onStatus, onSize, onNotice, onFxAu
     warmUp(); // einmalig: gängige Code-Pfade der Simulation vorab heißlaufen lassen (kein Ruckeln beim ersten Malen)
     let sim = simRef.current ?? new Sim(WORLD_W, WORLD_H);
     simRef.current = sim;
-    let tankSprite: HTMLCanvasElement | null = null;
-    const tankSheet = new Image();
-    tankSheet.onload = () => {
-      const sprite = document.createElement('canvas');
-      sprite.width = 68; sprite.height = 34;
-      const sctx = sprite.getContext('2d', { willReadFrequently: true })!;
-      sctx.drawImage(tankSheet, 12, 17, 68, 34, 0, 0, 68, 34);
-      const pixels = sctx.getImageData(0, 0, sprite.width, sprite.height);
-      for (let i = 0; i < pixels.data.length; i += 4) {
-        const r = pixels.data[i], g = pixels.data[i + 1], b = pixels.data[i + 2];
-        if (Math.max(r, g, b) - Math.min(r, g, b) < 7 && r > 100 && r < 155) pixels.data[i + 3] = 0;
-      }
-      sctx.putImageData(pixels, 0, 0);
-      tankSprite = sprite;
-    };
-    tankSheet.src = new URL('../assets/tank-spritesheet.png', import.meta.url).href;
     const T = toolsRef.current;
     let pasteCv: HTMLCanvasElement | null = null, pasteSrc: Clip | null = null;
     // Luft als Strömungsmodell auf der GPU (nur mit WebGPU); ?air=cpu erzwingt die CPU-Luft
@@ -299,7 +283,7 @@ export default function SimCanvas({ controls, onStatus, onSize, onNotice, onFxAu
       overlay.width = sim.w; overlay.height = sim.h;
       for (const el of [canvas, overlay, combatCanvas, stage]) { el.style.width = `${cw}px`; el.style.height = `${ch}px`; }
       img = new ImageData(sim.w, sim.h);
-      combatCanvas.width = sim.w * 2; combatCanvas.height = sim.h * 2; // doppelt so fein für die Soldatenbilder
+      combatCanvas.width = sim.w * 2; combatCanvas.height = sim.h * 2; // doppelt so fein für die Einheitenbilder
       combatDrawn = false;
       cursorKey = '';
       resetZoom();
@@ -379,7 +363,7 @@ export default function SimCanvas({ controls, onStatus, onSize, onNotice, onFxAu
       }
       if (controls.current.unitType && e.button === 0) {
         if (!spawnCombatUnit(sim, combatUnits.current, controls.current.unitType, controls.current.unitTeam ?? 1, pointer.x, pointer.y)) {
-          onNotice(`Deployment failed: place on open ground (unit limit ${COMBAT_UNIT_LIMIT})`);
+          onNotice(`Deployment failed: no free space here (unit limit ${COMBAT_UNIT_LIMIT})`);
         }
         cursorKey = '';
         return;
@@ -660,7 +644,7 @@ export default function SimCanvas({ controls, onStatus, onSize, onNotice, onFxAu
         combatCtx.setTransform(1, 0, 0, 1, 0, 0);
         combatCtx.clearRect(0, 0, combatCanvas.width, combatCanvas.height);
         combatCtx.setTransform(2, 0, 0, 2, 0, 0); combatCtx.imageSmoothingEnabled = false;
-        combatDrawn = drawCombat(combatCtx, combatUnits.current, combatShots.current, tankSprite);
+        combatDrawn = drawCombat(combatCtx, combatUnits.current, combatShots.current);
       }
       frames++;
       { const tn = performance.now(); if (tn - lastGameTick > 500) { lastGameTick = tn; try { controls.current.gameTick?.(sim); } catch { /* Kampagne darf die Simulation nie stoppen */ } } } // zeitgesteuert: frames wird alle 400 ms auf 0 gesetzt
