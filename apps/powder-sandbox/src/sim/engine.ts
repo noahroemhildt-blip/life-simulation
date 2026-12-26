@@ -948,6 +948,19 @@ export class Sim {
     this.pvx[cur] = vx; this.pvy[cur] = vy; this.moved[cur] = this.frame;
   }
 
+  /** Explosionswolke (Stadt, Rauch mit ctype 1): quillt mit eigenem Schwung, wird vom Wind nur leicht verweht und löst sich langsam auf */
+  cloudStep(i: number, x: number, y: number) {
+    this.chg[this.chk(i)] = 1; this.moved[i] = this.frame;
+    if (this.life[i] <= 1) { this.type[i] = 0; return; }
+    this.life[i]--;
+    const c = this.cell(x, y), clamp = (v: number) => Math.max(-2, Math.min(2, v));
+    const vx = clamp(this.pvx[i] * 0.98 + this.vx[c] * 0.015), vy = clamp(this.pvy[i] * 0.98 + this.vy[c] * 0.015 - 0.001);
+    const nx = x + Math.floor(vx + rnd() + (rnd() < 0.08 ? (rnd() < 0.5 ? -1 : 1) : 0)), ny = y + Math.floor(vy + rnd());
+    let cur = i;
+    if (nx >= 0 && ny >= 0 && nx < this.w && ny < this.h && !(this.win && (nx < this.win.x0 || nx >= this.win.x1)) && !this.type[ny * this.w + nx]) { cur = ny * this.w + nx; this.swap(i, cur); }
+    this.pvx[cur] = vx; this.pvy[cur] = vy; this.moved[cur] = this.frame;
+  }
+
   /** Möbelstück anzünden: brennt rund 20 s (Zählung in Brandschritten zu 4 Bildern) */
   kindle(i: number) { if (this.tint[i] & 0x2000 && !this.burn[i]) { this.burn[i] = 260 + ((rnd() * 80) | 0); this.chg[this.chk(i)] = 1; } }
 
@@ -963,7 +976,10 @@ export class Sim {
       this.chg[this.chk(i)] = 1;
       for (const j of [i - w, i - 1, i + 1, i + w]) {
         const tj = type[j];
-        if (!tj) { if (rnd() < (j === i - w ? 0.05 : 0.01)) this.place(j, ID.FIRE, 550); }
+        if (!tj) {
+          if (j === i - w && rnd() < 0.03) { this.place(j, ID.SMKE, 70); this.ctype[j] = 1; } // Brandrauch
+          else if (rnd() < (j === i - w ? 0.05 : 0.01)) this.place(j, ID.FIRE, 550);
+        }
         else if (tint[j] & 0x2000 && temp[j] < 380) temp[j] += 10;
       }
       if (!--burn[i]) { this.place(i, PWDR, temp[i] * 0.6); this.ctype[i] = ID.ASH; this.tint[i] = 0; } // abgebrannt
@@ -1467,6 +1483,7 @@ export class Sim {
     if (S.selfHeat) temp[i] += S.selfHeat;
     if (t === ID.NEON && life[i] > 0) life[i]--;
     if (this.city && t === DSTG) { this.dustStep(i, x, y); return; }
+    if (this.city && t === ID.SMKE && this.ctype[i] === 1) { this.cloudStep(i, x, y); return; }
     if (this.city && t === ID.FIRE && temp[i] < 250) { this.burnOut(i); return; } // Stadt: zu kalte Flamme erlischt
     if (e.life) {
       if (--life[i] <= 0) {

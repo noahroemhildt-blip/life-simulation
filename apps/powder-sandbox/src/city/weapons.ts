@@ -1,28 +1,37 @@
 /** City Destroy – zehn Waffen (jede stärker und teurer als die vorige) und ihre Wirkung auf die Welt. */
 import { ELEMENTS as E, ID } from '../sim/elements';
 import { PWDR, type Sim } from '../sim/engine';
+import { blastPressure } from './matter';
 
 export interface Weapon {
-  name: string; price: number;
+  name: string; desc: string; price: number;
+  /** Gruppe in der Waffenleiste (Index in CATEGORIES) */
+  cat: number; color: string;
   /** Wirkradius in Weltpixeln (1 px = 1 m) */
   r: number;
   /** Bilder bis zum nächsten Einsatz */
   cooldown: number;
+  /** Druckspitze (0 = reiner Aufprall), Reichweite der Druckwelle in Pixeln */
+  p: number; reach: number;
+  /** Anzahl Flammen- und Rauchpixel je Einschlag */
+  flames: number; fumes: number;
   /** setzt den Umkreis in Brand */
   fire?: boolean;
 }
 
+export const CATEGORIES = ['Impact', 'Explosives', 'Air strike', 'Cataclysm'];
+
 export const WEAPONS: Weapon[] = [
-  { name: 'Hammer', price: 0, r: 2, cooldown: 12 },
-  { name: 'Wrecking ball', price: 150, r: 4, cooldown: 24 },
-  { name: 'Grenade', price: 500, r: 6, cooldown: 30 },
-  { name: 'Dynamite', price: 1200, r: 9, cooldown: 40 },
-  { name: 'Firebomb', price: 2500, r: 11, cooldown: 60, fire: true },
-  { name: 'Rocket', price: 5000, r: 15, cooldown: 70 },
-  { name: 'Air bomb', price: 9000, r: 14, cooldown: 100 },
-  { name: 'Cluster bomb', price: 15000, r: 12, cooldown: 140 },
-  { name: 'Meteor', price: 25000, r: 36, cooldown: 200, fire: true },
-  { name: 'Nuke', price: 40000, r: 80, cooldown: 420, fire: true },
+  { name: 'Sledgehammer', desc: 'One honest swing', price: 0, cat: 0, color: '#9aa0aa', r: 2, cooldown: 12, p: 0, reach: 0, flames: 0, fumes: 0 },
+  { name: 'Iron Pendulum', desc: 'Wrecking ball, pure momentum', price: 150, cat: 0, color: '#6f7684', r: 4, cooldown: 24, p: 0, reach: 0, flames: 0, fumes: 0 },
+  { name: 'Hornet Grenade', desc: 'Short fuse, sharp sting', price: 500, cat: 1, color: '#6fa055', r: 6, cooldown: 30, p: 60, reach: 24, flames: 30, fumes: 90 },
+  { name: "Miner's Bundle", desc: 'Three sticks of dynamite', price: 1200, cat: 1, color: '#d7453f', r: 9, cooldown: 40, p: 150, reach: 36, flames: 80, fumes: 240 },
+  { name: 'Hellfire Flask', desc: 'Lots of fire, hardly any pressure', price: 2500, cat: 1, color: '#ff8c1a', r: 11, cooldown: 60, p: 6, reach: 26, flames: 450, fumes: 260, fire: true },
+  { name: 'Javelin Rocket', desc: 'Flat and fast, punches through', price: 5000, cat: 2, color: '#d9dee8', r: 15, cooldown: 70, p: 260, reach: 52, flames: 160, fumes: 500 },
+  { name: 'Triple Thunder', desc: 'A bomber drops three blockbusters', price: 9000, cat: 2, color: '#7d8a6c', r: 14, cooldown: 100, p: 200, reach: 48, flames: 130, fumes: 380 },
+  { name: 'Steel Rain', desc: 'Splits into eight bomblets', price: 15000, cat: 2, color: '#f2c230', r: 12, cooldown: 140, p: 90, reach: 32, flames: 40, fumes: 120 },
+  { name: 'Starfall', desc: 'A burning rock from orbit', price: 25000, cat: 3, color: '#ff6a2a', r: 36, cooldown: 200, p: 450, reach: 95, flames: 700, fumes: 1800, fire: true },
+  { name: 'Sunbreaker', desc: 'Nuclear warhead', price: 40000, cat: 3, color: '#b7f23a', r: 80, cooldown: 420, p: 2600, reach: 240, flames: 1500, fumes: 2500, fire: true },
 ];
 
 /** Einschlag bei (cx, cy): Kern verdampft zu Staub, darum bricht alles zu fortgeschleuderten Trümmern, außen Risse; dazu Druckstoß und ggf. Brand */
@@ -43,7 +52,6 @@ export function strike(sim: Sim, cx: number, cy: number, wp: Weapon) {
     if (wp.fire && Math.random() < 0.3) { sim.temp[i] = Math.max(sim.temp[i], 400); sim.kindle(i); }
     sim.chg[sim.chk(i)] = 1;
   }
-  sim.addPressure(cx, cy, Math.min(120, r * 1.5));
-  if (r >= 60) for (let k = 0; k < 12; k++) sim.addPressure(Math.round(cx + Math.cos(k / 2) * r * 0.7), Math.round(cy - Math.abs(Math.sin(k / 2)) * r * 0.5), 80); // Atombombe: riesige Druckwelle
+  blastPressure(sim, cx, cy, wp.p, wp.reach);
   sim.wakeRect(cx - R, cy - R, cx + R, cy + R);
 }

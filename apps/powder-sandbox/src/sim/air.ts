@@ -191,7 +191,7 @@ export const airMethods = {
       const c = y * cw + x;
       const dp = vx[c - 1] - vx[c + 1] + vy[c - cw] - vy[c + cw];
       // starke Stoßwellen verlieren weniger als leises Rauschen: so tragen große Ladungen ihren Druck weiter als kleine
-      pv[c] = pv[c] * (this.city && pv[c] > 2 ? 0.997 : AIR_PLOSS) + dp * AIR_TSTEPP * 0.5;
+      pv[c] = pv[c] * (this.city && (pv[c] > 2 || pv[c] < -2) ? 0.99 : AIR_PLOSS) + dp * AIR_TSTEPP * 0.5;
     }
     for (let y = 1; y < ch - 1; y++) for (let x = Math.max(1, Ve.lo[y]), xe = Math.min(cw - 2, Ve.hi[y]); x <= xe; x++) {
       const c = y * cw + x;

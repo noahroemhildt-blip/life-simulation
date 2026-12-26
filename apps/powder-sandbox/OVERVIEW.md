@@ -199,7 +199,9 @@ Quelle: `FIRE.cpp`, `WATR.cpp`, `CO2.cpp`, `O2.cpp`, `H2.cpp`, `COAL.cpp`, `SMKE
 
 ## Hauptbildschirm und City-Destroy-Spiel
 - `src/App.tsx`: Menü mit zwei Modi. `src/Sandbox.tsx`: Sandbox wie vor City Destroy (plus „Main menu“).
-- `src/city/CityGame.tsx`: eigener Modus ohne Sandbox-Oberfläche und Tastenkürzel; Tippen = Waffe, Ziehen/Rad = verschieben; Einstellungen nur Ton.
+- `src/city/CityGame.tsx`: eigener Modus ohne Sandbox-Oberfläche und Tastenkürzel; Tippen = Waffe, Ziehen/Rad = verschieben; Leiste unten mit Waffen, Sichtfiltern und vollständigen Einstellungen.
 - `src/city/score.ts`: 1 Punkt je zerstörtem Gebäudepixel. `src/city/weapons.ts`: 10 Waffen zum Freikaufen (Stand in localStorage `cellsibar.city`).
-- `src/city/arsenal.ts` (eigene Animation je Waffe; Fliegerbombe = Flugzeug mit 3 Bomben, Atombombe mit Atompilz) und `src/city/fx.ts` (Feuerball, heller Rauch, Funken, Druckring, Blitz). Ebenen in `CityGame.tsx`: Welt, Möbel, Rauch, Angriffe, Glühen (screen); Schalter Normal/Pressure/Heat.
+- `src/city/arsenal.ts` (eigene Animation je Waffe) mit gepixelten Bildern in `art.ts` (halber Meter je Bildpunkt).
+- `src/city/matter.ts`: Feuer und Rauch sind echte Pixel der Simulation (Explosionsrauch = SMKE mit ctype 1, `sim.cloudStep`), Druckstoß je Waffe direkt in der Luft; in der Stadt klingt starker Druck schneller ab.
+- Ebenen in `CityGame.tsx`: Welt, Möbel, fast weißer Rauch, Angriffe, zweistufiges Glühen. `CityToolbar.tsx` (Waffen nach Gruppen, Sichtfilter Normal/Heat/Pressure/Wind, Zahnrad), `CitySettings.tsx` (Grafik/Ton, Stadt, Luft, Physik-Regler).
 - Stadtbrand: nur Möbel brennen (selten entzündet, ~450–550 °C, nach rund 20 s Asche). Zeichnen und Einsturzprüfung laufen nur um den sichtbaren Ausschnitt.

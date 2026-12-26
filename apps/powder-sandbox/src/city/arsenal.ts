@@ -1,38 +1,50 @@
-/** City Destroy – Angriffe: jede Waffe hat ihre eigene Animation; beim Einschlag wirken strike() (Welt) und Fx (Optik). */
-import { ELEMENTS as E } from '../sim/elements';
+/** City Destroy – Angriffe: jede Waffe hat eigene Bilder (art.ts); Feuer, Rauch und Druck sind echte Stoffe (matter.ts). */
+import { ELEMENTS as E, ID } from '../sim/elements';
 import type { Sim } from '../sim/engine';
-import type { Fx } from './fx';
+import { BOMB, BOMBER, BOMBLET, CANISTER, DYNAMITE, GRENADE, GRENADE_ARMED, HAMMER, IRON_BALL, METEOR, MOLOTOV, NUKE, ROCKET, SHELL, SPARK, blit, type Art } from './art';
+import { Cam, blastPressure, fire, put, smoke } from './matter';
 import { WEAPONS, strike, type Weapon } from './weapons';
 
 /** Ein laufender Angriff: step() liefert false, wenn er vorbei ist; Koordinaten in Weltpixeln */
 export interface Actor { step(): boolean; draw(ctx: CanvasRenderingContext2D, x0: number): void }
-export interface World { sim: Sim; fx: Fx; add(a: Actor): void; /** linke/obere/rechte Kante des sichtbaren Bereichs */ view(): { left: number; top: number; right: number } }
+export interface World { sim: Sim; cam: Cam; add(a: Actor): void; /** linke/obere/rechte Kante des sichtbaren Bereichs */ view(): { left: number; top: number; right: number } }
 
 const solid = (sim: Sim, x: number, y: number) => {
   const X = Math.round(x), Y = Math.round(y);
   if (X < 0 || Y < 0 || X >= sim.w || Y >= sim.h) return Y >= sim.h;
   const t = sim.type[Y * sim.w + X]; return !!t && E[t].state !== 'gas';
 };
-const rect = (c: CanvasRenderingContext2D, x: number, y: number, w: number, h: number, col: string) => { c.fillStyle = col; c.fillRect(x, y, w, h); };
-const disc = (c: CanvasRenderingContext2D, x: number, y: number, r: number, col: string) => { c.fillStyle = col; c.beginPath(); c.arc(x, y, r, 0, Math.PI * 2); c.fill(); };
-
-function boom(w: World, x: number, y: number, wp: Weapon, smoke = 1) {
-  const X = Math.max(0, Math.min(w.sim.w - 1, Math.round(x))), Y = Math.max(0, Math.min(w.sim.h - 1, Math.round(y)));
-  strike(w.sim, X, Y, wp); w.fx.explosion(X, Y, wp.r, smoke);
+/** Pixelgerade (für Ketten, Ausleger, Leinen) */
+function line(c: CanvasRenderingContext2D, x1: number, y1: number, x2: number, y2: number, col: string, dash = 0) {
+  const n = Math.max(1, Math.ceil(Math.max(Math.abs(x2 - x1), Math.abs(y2 - y1)) * 2));
+  c.fillStyle = col;
+  for (let k = 0; k <= n; k++) if (!dash || k % (dash * 2) < dash) c.fillRect(Math.round((x1 + ((x2 - x1) * k) / n) * 2) / 2, Math.round((y1 + ((y2 - y1) * k) / n) * 2) / 2, 0.5, 0.5);
 }
 
-/** Flugbahn von a nach b in n Bildern mit Bogenhöhe `arc` */
-function thrown(w: World, tx: number, ty: number, n: number, arc: number, look: (c: CanvasRenderingContext2D, x: number, y: number, t: number) => void, land: (x: number, y: number) => void, trail?: (x: number, y: number) => void): Actor {
-  const sx = Math.max(w.view().left + 4, tx - 70), sy = ty - 20;
+/** Echtes Feuer und echter Rauch der Waffe an (x, y); wird beim Feuer-Werfer breit am Boden verteilt */
+function burst(w: World, x: number, y: number, wp: Weapon, part = 1) {
+  const r = wp.r;
+  fire(w.sim, x, y, Math.max(3, r * 0.8), Math.round(wp.flames * part), 0.4 + r / 18, 14 + r);
+  smoke(w.sim, x, y - r * 0.3, Math.max(4, r * 1.1), Math.round(wp.fumes * part), 0.2 + r / 40, -0.3, 350 + r * 8);
+}
+function boom(w: World, x: number, y: number, wp: Weapon) {
+  const X = Math.max(0, Math.min(w.sim.w - 1, Math.round(x))), Y = Math.max(0, Math.min(w.sim.h - 1, Math.round(y)));
+  strike(w.sim, X, Y, wp); burst(w, X, Y, wp);
+  if (wp.p) w.cam.hit(Math.min(1, wp.p / 800), Math.min(20, 1 + wp.p / 50));
+}
+
+/** Wurf von links in n Bildern mit Bogenhöhe `arc` */
+function thrown(w: World, tx: number, ty: number, n: number, arc: number, look: (t: number) => Art, land: (x: number, y: number) => void, trail?: (x: number, y: number, t: number) => void): Actor {
+  const sx = Math.max(w.view().left + 4, tx - 80), sy = ty - 24;
   let t = 0, x = sx, y = sy;
   return {
     step() {
       t++; const k = t / n; x = sx + (tx - sx) * k; y = sy + (ty - sy) * k - Math.sin(k * Math.PI) * arc;
-      trail?.(x, y);
+      trail?.(x, y, t);
       if (t >= n || (k > 0.3 && solid(w.sim, x, y))) { land(x, y); return false; }
       return true;
     },
-    draw(c, x0) { look(c, x - x0, y, t); },
+    draw(c, x0) { blit(c, look(t), x - x0, y); },
   };
 }
 
@@ -42,133 +54,173 @@ function fused(w: World, x: number, y: number, n: number, wp: Weapon, look: (c: 
   return { step() { spark?.(t); if (--t > 0) return true; boom(w, x, y, wp); return false; }, draw(c, x0) { look(c, x - x0, y, t); } };
 }
 
-/** Fallende Bombe mit Schwerkraft */
-function bomb(w: World, x: number, y: number, vx: number, vy: number, hit: (x: number, y: number) => void, size = 2): Actor {
+/** Fallende Bombe mit Schwerkraft; das Bild kippt mit der Flugbahn */
+function bomb(w: World, x: number, y: number, vx: number, vy: number, hit: (x: number, y: number) => void, art?: Art[]): Actor {
+  let t = 0;
   return {
     step() {
-      vy += 0.08; const n = Math.ceil(Math.max(Math.abs(vx), Math.abs(vy)));
+      t++; vy += 0.08; const n = Math.ceil(Math.max(Math.abs(vx), Math.abs(vy)));
       for (let k = 0; k < n; k++) { x += vx / n; y += vy / n; if (y > 0 && solid(w.sim, x, y)) { hit(x, y); return false; } }
       return y < w.sim.h;
     },
-    draw(c, x0) { rect(c, x - x0 - size / 2, y - size * 2, size, size * 2.4, '#2c2f36'); rect(c, x - x0 - size, y - size * 2.4, size * 2, size * 0.6, '#5a5f6a'); rect(c, x - x0 - size / 2, y, size, 1, '#d33'); },
+    draw(c, x0) {
+      if (art) { blit(c, art[(t >> 3) % art.length], x - x0, y); return; }
+      const steep = Math.atan2(vy, Math.abs(vx));
+      blit(c, BOMB[steep < 0.5 ? 0 : steep < 1.15 ? 1 : 2], x - x0, y - 2, vx < 0);
+    },
   };
 }
 
 const LAUNCH: ((w: World, x: number, y: number, wp: Weapon) => void)[] = [
-  // Hammer: schwingt herab
+  // Vorschlaghammer: ausholen, schwingen, aufschlagen
   (w, x, y, wp) => {
     let t = 0;
     w.add({
-      step() { t++; if (t === 10) { strike(w.sim, x, y, wp); w.fx.sparks(x, y, 10, 0.6); w.fx.smoke(x, y, 2, 0, -0.1, 60); w.fx.shake = 3; } return t < 18; },
-      draw(c, x0) { c.save(); c.translate(x - x0 - 8, y + 2); c.rotate(-1.9 + Math.min(1, (t / 10) ** 2) * 1.9 + 0); rect(c, 0, -1.5, 10, 1.5, '#8a5a32'); rect(c, 7, -5, 5, 8, '#9aa0aa'); rect(c, 7, -5, 5, 1.5, '#d5d9e0'); c.restore(); },
+      step() {
+        t++;
+        if (t === 14) { strike(w.sim, x, y, wp); for (let k = 0; k < 14; k++) if (!solid(w.sim, x, y - 1) && x > 0 && x < w.sim.w - 1) w.sim.spawnDust((y - 1 - (k % 3)) * w.sim.w + x + (k % 5) - 2, (Math.random() - 0.5) * 3, -Math.random()); w.cam.hit(0, 3); }
+        return t < 24;
+      },
+      draw(c, x0) {
+        const f = t < 9 ? 0 : t < 13 ? 1 : 2;
+        blit(c, HAMMER[f], x - x0 - [7, 4, 4][f], y - [7, 6, 0][f]);
+      },
     });
   },
-  // Abrissbirne: Kranausleger, Kugel pendelt heran
+  // Abrissbirne: Ausleger, Kette, Kugel pendelt heran
   (w, x, y, wp) => {
     let t = 0; const L = 55, px = x, py = y - L;
-    const angle = () => -1.15 * Math.cos(Math.min(1.25, t / 40) * Math.PI * 0.5) * (t < 40 ? 1 : 0) + (t >= 40 ? Math.sin((t - 40) / 12) * 0.35 * Math.max(0, 1 - (t - 40) / 40) : 0);
+    const angle = () => (t < 40 ? -1.15 * Math.cos((t / 40) * Math.PI * 0.5) : Math.sin((t - 40) / 12) * 0.35 * Math.max(0, 1 - (t - 40) / 40));
     w.add({
-      step() { t++; if (t === 40) { boomless(w, x, y, wp); } return t < 80; },
+      step() {
+        t++;
+        if (t === 40) { strike(w.sim, x, y, wp); smoke(w.sim, x, y, 7, 50, 0.6, -0.1, 160); w.cam.hit(0, 7); }
+        return t < 85;
+      },
       draw(c, x0) {
-        const a = angle(), bx = px + Math.sin(a) * L - x0, by = py + Math.cos(a) * L;
-        rect(c, px - x0 - 45, py - 3, 48, 2, '#e3b21b'); rect(c, px - x0 - 45, py - 3, 3, 60, '#c79a12');
-        c.strokeStyle = '#b9bdc6'; c.lineWidth = 0.8; c.beginPath(); c.moveTo(px - x0, py - 1); c.lineTo(bx, by); c.stroke();
-        disc(c, bx, by, 4.5, '#1f2127'); disc(c, bx - 1.4, by - 1.4, 1.4, '#6d727e');
+        const a = angle(), ax = px - x0, bx = ax + Math.sin(a) * L, by = py + Math.cos(a) * L;
+        for (const dy of [-4, -1.5]) line(c, ax - 48, py + dy, ax + 3, py + dy, '#f2c230');
+        for (let k = -48; k < 0; k += 5) { line(c, ax + k, py - 4, ax + k + 2.5, py - 1.5, '#b98d14'); line(c, ax + k + 2.5, py - 1.5, ax + k + 5, py - 4, '#b98d14'); }
+        for (const dx of [-48, -45]) line(c, ax + dx, py - 4, ax + dx, py + 62, '#d9a91c');
+        line(c, ax, py - 1, bx, by - 4, '#d9dee8', 3); line(c, ax, py - 1, bx, by - 4, '#6b7385');
+        blit(c, IRON_BALL, bx, by);
       },
     });
   },
-  // Granate: geworfen, blinkt, explodiert
-  (w, x, y, wp) => w.add(thrown(w, x, y, 45, 30, (c, X, Y, t) => { disc(c, X, Y, 2.2, '#3f5a2a'); rect(c, X + Math.cos(t / 3) - 0.5, Y + Math.sin(t / 3) * 2 - 2.5, 1.5, 1.5, '#c9c9c9'); },
-    (X, Y) => w.add(fused(w, X, Y - 1, 40, wp, (c, a, b, left) => { disc(c, a, b, 2.2, '#3f5a2a'); if (left % 10 < 5) disc(c, a, b - 2, 1, '#ff3b30'); })))),
-  // Dynamit: Bündel mit brennender Lunte
-  (w, x, y, wp) => w.add(fused(w, x, y, 80, wp,
-    (c, a, b, left) => { for (let k = -1; k <= 1; k++) { rect(c, a + k * 2 - 0.8, b - 5, 1.6, 6, '#c92a2a'); } rect(c, a - 3, b - 3, 6, 1.2, '#2b2b2b'); rect(c, a, b - 5 - left / 12, 0.7, left / 12, '#d8c38a'); disc(c, a + 0.3, b - 5 - left / 12, 1.2, '#ffd54a'); },
-    (left) => { w.fx.sparks(x, y - 5 - left / 12, 1, 0.4); })),
-  // Brandbombe: Molotowflasche zieht eine Flammenspur
-  (w, x, y, wp) => w.add(thrown(w, x, y, 48, 40, (c, X, Y, t) => { c.save(); c.translate(X, Y); c.rotate(t / 5); rect(c, -1.2, -3, 2.4, 5, '#4f8f5a'); rect(c, -0.6, -5, 1.2, 2, '#d9c9a0'); c.restore(); },
-    (X, Y) => { boom(w, X, Y, wp, 1.4); for (let k = 0; k < 40; k++) w.fx.fire(X + (Math.random() - 0.5) * 30, Y - Math.random() * 3, 1.5 + Math.random() * 3, (Math.random() - 0.5) * 0.3, -0.05, 60 + Math.random() * 120); },
-    (X, Y) => w.fx.fire(X, Y - 4, 1.6, 0, -0.1, 16))),
-  // Rakete: kommt waagrecht herein, beschleunigt, Rauchfahne
+  // Handgranate: geworfen und überschlägt sich, blinkt, explodiert
+  (w, x, y, wp) => w.add(thrown(w, x, y, 45, 30, (t) => GRENADE[(t >> 2) % 4], (X, Y) => w.add(fused(w, X, Y - 2, 40, wp, (c, a, b, left) => blit(c, left % 10 < 5 ? GRENADE_ARMED : GRENADE[0], a, b))))),
+  // Dynamitbündel: die Lunte brennt herunter
+  (w, x, y, wp) => w.add(fused(w, x, y - 3, 90, wp,
+    (c, a, b, left) => {
+      blit(c, DYNAMITE, a, b);
+      const len = left / 10;
+      line(c, a, b - 3, a + Math.sin(len) * 1.5, b - 3 - len, '#cfc8b4');
+      blit(c, SPARK[(left >> 2) & 1], a + Math.sin(len) * 1.5, b - 3 - len);
+    },
+    (left) => { if (left % 9 === 0) put(w.sim, ID.FIRE, x, y - 7 - left / 10, 8, 500, 0, -0.5); })),
+  // Brandflasche: überschlägt sich, zieht Flammen, zerplatzt zu einem Feuerteppich
+  (w, x, y, wp) => w.add(thrown(w, x, y, 48, 40, (t) => MOLOTOV[(t >> 2) % 4],
+    (X, Y) => {
+      boom(w, X, Y, wp);
+      for (let k = -18; k <= 18; k += 3) fire(w.sim, X + k, Y - 2, 2.5, 9, 0.3, 90);
+    },
+    (X, Y, t) => { if (t % 2 === 0) fire(w.sim, X, Y - 3, 1.5, 2, 0.2, 14); })),
+  // Rakete: kommt flach herein, beschleunigt, echte Rauchfahne
   (w, x, y, wp) => {
-    let X = w.view().left - 8, v = 1.2; const Y = (X2: number) => y - Math.max(0, x - X2) * 0.15;
+    let X = w.view().left - 14, v = 1.2, t = 0; const Y = (X2: number) => y - Math.max(0, x - X2) * 0.15;
     w.add({
       step() {
-        v = Math.min(6, v + 0.12);
-        for (let k = 0; k < Math.ceil(v); k++) { X += v / Math.ceil(v); if (X >= x || solid(w.sim, X + 5, Y(X))) { boom(w, Math.min(X + 5, x), Y(X), wp); return false; } }
-        w.fx.smoke(X - 8, Y(X), 2, -0.15, -0.05, 90, 220); w.fx.fire(X - 6, Y(X), 1.8, -0.5, 0, 9);
+        t++; v = Math.min(6, v + 0.12);
+        for (let k = 0; k < Math.ceil(v); k++) { X += v / Math.ceil(v); if (X >= x || solid(w.sim, X + 7, Y(X))) { boom(w, Math.min(X + 7, x), Y(X), wp); return false; } }
+        smoke(w.sim, X - 10, Y(X), 2, 9, 0.2, -0.05, 160); fire(w.sim, X - 8, Y(X), 1, 2, 0.3, 6);
         return true;
       },
-      draw(c, x0) { const a = X - x0, b = Y(X); rect(c, a - 5, b - 1.5, 10, 3, '#d9dde4'); rect(c, a + 5, b - 1, 2.5, 2, '#d33'); rect(c, a - 6, b - 3, 2.5, 6, '#d33'); },
+      draw(c, x0) { blit(c, ROCKET[(t >> 1) & 1], X - x0, Y(X)); },
     });
   },
-  // Fliegerbombe: Flugzeug wirft drei kleine Bomben
+  // Bomber: fliegt über den Bildschirm und wirft drei Bomben
   (w, x, y, wp) => {
-    const v = w.view(), alt = Math.max(8, v.top + 14); let px = v.left - 20, dropped = 0; const vx = 3;
-    const fall = (tx: number) => Math.sqrt((2 * Math.max(10, y - alt)) / 0.08) * vx * 0.35;
+    const v = w.view(), alt = Math.max(12, v.top + 16); let px = v.left - 24, dropped = 0, t = 0; const vx = 2.4;
+    const lead = () => Math.sqrt((2 * Math.max(10, y - alt)) / 0.08) * vx * 0.35;
     w.add({
       step() {
-        px += vx;
-        const tx = x + (dropped - 1) * 18;
-        if (dropped < 3 && px >= tx - fall(tx)) { dropped++; w.add(bomb(w, px, alt + 5, vx * 0.35, 0, (X, Y) => boom(w, X, Y, wp))); }
-        return px < v.right + 30;
+        t++; px += vx;
+        if (dropped < 3 && px >= x + (dropped - 1) * 22 - lead()) { dropped++; w.add(bomb(w, px, alt + 6, vx * 0.35, 0, (X, Y) => boom(w, X, Y, wp))); }
+        if (t % 3 === 0) smoke(w.sim, px - 16, alt, 1, 1, 0.1, 0, 90);
+        return px < v.right + 36;
       },
-      draw(c, x0) { const a = px - x0; rect(c, a - 12, alt - 2, 22, 5, '#8b93a3'); disc(c, a + 10, alt + 0.5, 2.5, '#8b93a3'); rect(c, a - 4, alt + 1, 8, 7, '#6b7385'); rect(c, a - 13, alt - 8, 4, 7, '#6b7385'); rect(c, a + 5, alt - 1, 4, 2, '#8fd3ff'); },
+      draw(c, x0) { blit(c, BOMBER[t & 1], px - x0, alt); },
     });
   },
-  // Streubombe: Behälter öffnet sich in der Luft in acht Bomblets
+  // Stahlregen: Behälter bricht in der Luft auf, acht Bomblets streuen
   (w, x, y, wp) => {
-    let Y = w.view().top - 6; const open = Y + (y - Y) * 0.5;
+    let Y = w.view().top - 8; const open = Y + (y - Y) * 0.5;
     w.add({
       step() {
         Y += 2.2;
         if (Y < open && !solid(w.sim, x, Y)) return true;
-        w.fx.smoke(x, Y, 4, 0, 0, 80, 230); w.fx.sparks(x, Y, 14, 1);
-        for (let k = 0; k < 8; k++) w.add(bomb(w, x, Y, (k - 3.5) * 0.28, -0.4 - Math.random() * 0.5, (X, B) => boom(w, X, B, wp, 0.6), 1.4));
+        smoke(w.sim, x, Y, 5, 60, 0.7, 0, 140); fire(w.sim, x, Y, 3, 25, 1, 10);
+        for (let k = 0; k < 8; k++) w.add(bomb(w, x, Y, (k - 3.5) * 0.28, -0.4 - Math.random() * 0.5, (X, B) => boom(w, X, B, wp), BOMBLET));
+        for (const side of [-1, 1]) { let sx = x, sy = Y, svy = -1; w.add({ step() { sx += side * 0.8; sy += svy += 0.1; return sy < w.sim.h && !solid(w.sim, sx, sy); }, draw(c, x0) { blit(c, SHELL, sx - x0 + side * 2, sy, side > 0); } }); }
         return false;
       },
-      draw(c, x0) { rect(c, x - x0 - 3, Y - 8, 6, 11, '#57606f'); rect(c, x - x0 - 3, Y - 4, 6, 1.5, '#f2c400'); },
+      draw(c, x0) { blit(c, CANISTER, x - x0, Y); },
     });
   },
-  // Meteor: glühender Brocken mit Feuerschweif, schräg von oben
+  // Meteor: glühender Brocken mit echtem Feuerschweif, schräg von oben
   (w, x, y, wp) => {
-    let t = 0; const n = 70, sx = x + 110, sy = y - 210; let X = sx, Y = sy;
+    let t = 0; const n = 75, sx = x + 120, sy = y - 220; let X = sx, Y = sy;
     w.add({
       step() {
         t++; X = sx + ((x - sx) * t) / n; Y = sy + ((y - sy) * t) / n;
-        w.fx.fire(X + 4, Y - 7, 5 + Math.random() * 3, 0.2, -0.4, 26); if (t % 2) w.fx.smoke(X + 8, Y - 14, 4, 0.1, -0.2, 200, 170);
-        if (t >= n || (t > 20 && solid(w.sim, X, Y + 7))) { boom(w, X, Math.min(y, Y + 7), wp, 1.8); return false; }
+        fire(w.sim, X + 4, Y - 8, 6, 26, 0.6, 16); smoke(w.sim, X + 9, Y - 17, 5, 14, 0.2, -0.2, 260);
+        if (t >= n || (t > 20 && solid(w.sim, X, Y + 8))) { boom(w, X, Math.min(y, Y + 8), wp); return false; }
         return true;
       },
-      draw(c, x0) { disc(c, X - x0, Y, 8, '#4a2c20'); disc(c, X - x0 - 2, Y + 2, 5, '#ff6a1a'); disc(c, X - x0 - 3, Y + 3, 2.5, '#ffd27a'); },
+      draw(c, x0) { blit(c, METEOR[(t >> 2) % 3], X - x0, Y); },
     });
   },
-  // Atombombe: sinkt am Fallschirm, Blitz, Druckwelle, Atompilz
+  // Atombombe am Fallschirm: Blitz, Druckwellen, Pilz aus echtem Rauch und Feuer
   (w, x, y, wp) => {
-    let Y = w.view().top;
+    let Y = w.view().top, t = 0;
     w.add({
       step() {
-        Y += 1.1;
-        if (Y < y && !solid(w.sim, x, Y + 7)) return true;
-        const at = Math.min(y, Y + 7);
-        strike(w.sim, x, Math.round(at), wp); w.fx.explosion(x, at, 60, 1); w.fx.mushroom(x, at);
-        let t = 0; // Nachbeben: zweite und dritte Druckwelle
-        w.add({ step() { t++; if (t === 12 || t === 28) { w.sim.addPressure(x - t * 2, Math.round(at) - 6, 100); w.sim.addPressure(x + t * 2, Math.round(at) - 6, 100); } return t < 30; }, draw() {} });
+        t++; Y += 1.1;
+        if (Y < y && !solid(w.sim, x, Y + 6)) return true;
+        const at = Math.round(Math.min(y, Y + 6));
+        boom(w, x, at, wp); w.cam.hit(1.6, 26);
+        w.add(mushroom(w, x, at));
         return false;
       },
       draw(c, x0) {
-        const a = x - x0;
-        c.fillStyle = '#e8e4d8'; c.beginPath(); c.arc(a, Y - 16, 9, Math.PI, 0); c.fill();
-        c.strokeStyle = '#aaa'; c.lineWidth = 0.5; c.beginPath(); c.moveTo(a - 9, Y - 16); c.lineTo(a, Y - 6); c.lineTo(a + 9, Y - 16); c.stroke();
-        disc(c, a, Y, 4.5, '#3b4230'); rect(c, a - 4, Y - 7, 8, 3, '#2c3224'); rect(c, a - 4.5, Y - 1, 9, 1.5, '#f2c400');
+        const a = x - x0 + Math.round(Math.sin(t / 25) * 2);
+        blit(c, NUKE.chute, a, Y - 20);
+        blit(c, NUKE.bomb, a, Y - 4);
       },
     });
   },
 ];
 
-/** Abrissbirne: Wucht ohne Feuerball */
-function boomless(w: World, x: number, y: number, wp: Weapon) {
-  strike(w.sim, x, y, wp); w.fx.sparks(x, y, 14, 0.8); w.fx.shake = 6;
-  for (let k = 0; k < 6; k++) w.fx.smoke(x + (Math.random() - 0.5) * 8, y + (Math.random() - 0.5) * 6, 2 + Math.random() * 2, (Math.random() - 0.5) * 0.4, -0.1, 110);
+/** Atompilz: Bodenwalze, Stiel und ein aufsteigender, breiter werdender Hut; dazu zwei Nachbeben */
+function mushroom(w: World, x: number, at: number): Actor {
+  let t = 0;
+  const rnd = () => Math.random() * 2 - 1;
+  return {
+    step() {
+      t++;
+      if (t === 14 || t === 34) for (const s of [-1, 1]) blastPressure(w.sim, x + s * t * 3, at - 8, 1200, 80);
+      if (t < 50) for (const s of [-1, 1]) smoke(w.sim, x + s * t * 2.4, at - 4, 5, 18, 0.3, -0.05, 420);
+      const top = Math.max(78, at - 24 - t * 1.1), r = 14 + Math.min(46, t * 0.4);
+      // Stiel: schmaler als der Hut
+      for (let k = 0; k < 16; k++) put(w.sim, ID.SMKE, x + rnd() * (4 + Math.random() * 4), top + Math.random() * (at - top), 500 + Math.random() * 400, 70, rnd() * 0.05, -0.12);
+      // Hut: flache Kuppe mit zwei nach außen und unten rollenden Wülsten
+      for (let k = 0; k < 46; k++) { const a = rnd(), b = rnd(); if (a * a + b * b < 1) put(w.sim, ID.SMKE, x + a * r, top + b * r * 0.42, 500 + Math.random() * 500, 70, a * 0.2, -0.08); }
+      for (const side of [-1, 1]) for (let k = 0; k < 8; k++) put(w.sim, ID.SMKE, x + side * r * (0.8 + Math.random() * 0.25), top + r * 0.2 + rnd() * r * 0.2, 500, 70, side * 0.2, 0.22);
+      if (t < 90) fire(w.sim, x + rnd() * r * 0.4, top + rnd() * 4, r * 0.25, 10, 0.3, 22);
+      return t < 220;
+    },
+    draw() {},
+  };
 }
 
 export const launch = (w: World, k: number, x: number, y: number) => LAUNCH[k](w, x, y, WEAPONS[k]);
