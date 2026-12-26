@@ -2,7 +2,7 @@
 import { ELEMENTS as E, ID } from '../sim/elements';
 import type { Sim } from '../sim/engine';
 import { BOMB, BOMBER, BOMBLET, CANISTER, DYNAMITE, GRENADE, GRENADE_ARMED, HAMMER, IRON_BALL, METEOR, MOLOTOV, NUKE, ROCKET, SHELL, SPARK, blit, type Art } from './art';
-import { Cam, blastPressure, fire, put, smoke } from './matter';
+import { Cam, blastPressure, fire, put, shockFront, smoke } from './matter';
 import { WEAPONS, strike, type Weapon } from './weapons';
 
 /** Ein laufender Angriff: step() liefert false, wenn er vorbei ist; Koordinaten in Weltpixeln */
@@ -30,6 +30,7 @@ function burst(w: World, x: number, y: number, wp: Weapon, part = 1) {
 function boom(w: World, x: number, y: number, wp: Weapon) {
   const X = Math.max(0, Math.min(w.sim.w - 1, Math.round(x))), Y = Math.max(0, Math.min(w.sim.h - 1, Math.round(y)));
   strike(w.sim, X, Y, wp); burst(w, X, Y, wp);
+  if (wp.p >= 40) for (const s of [-1, 1] as const) w.add(shockFront(w.sim, X + s * Math.min(wp.r, 40), Y, s, wp.p));
   if (wp.p) w.cam.hit(Math.min(1, wp.p / 800), Math.min(20, 1 + wp.p / 50));
 }
 
@@ -109,15 +110,15 @@ const LAUNCH: ((w: World, x: number, y: number, wp: Weapon) => void)[] = [
   },
   // Handgranate: geworfen und überschlägt sich, blinkt, explodiert
   (w, x, y, wp) => w.add(thrown(w, x, y, 45, 30, (t) => GRENADE[(t >> 2) % 4], (X, Y) => w.add(fused(w, X, Y - 2, 40, wp, (c, a, b, left) => blit(c, left % 10 < 5 ? GRENADE_ARMED : GRENADE[0], a, b))))),
-  // Dynamitbündel: die Lunte brennt herunter
-  (w, x, y, wp) => w.add(fused(w, x, y - 3, 90, wp,
+  // Dynamitbündel: fällt auf die Fläche darunter, die Lunte brennt herunter
+  (w, x, cy, wp) => { let y = cy; while (y < w.sim.h - 4 && !solid(w.sim, x, y + 4)) y++; w.add(fused(w, x, y - 3, 90, wp,
     (c, a, b, left) => {
       blit(c, DYNAMITE, a, b);
       const len = left / 10;
       line(c, a, b - 3, a + Math.sin(len) * 1.5, b - 3 - len, '#cfc8b4');
       blit(c, SPARK[(left >> 2) & 1], a + Math.sin(len) * 1.5, b - 3 - len);
     },
-    (left) => { if (left % 9 === 0) put(w.sim, ID.FIRE, x, y - 7 - left / 10, 8, 500, 0, -0.5); })),
+    (left) => { if (left % 9 === 0) put(w.sim, ID.FIRE, x, y - 7 - left / 10, 8, 500, 0, -0.5); })); },
   // Brandflasche: überschlägt sich, zieht Flammen, zerplatzt zu einem Feuerteppich
   (w, x, y, wp) => w.add(thrown(w, x, y, 48, 40, (t) => MOLOTOV[(t >> 2) % 4],
     (X, Y) => {
@@ -190,6 +191,7 @@ const LAUNCH: ((w: World, x: number, y: number, wp: Weapon) => void)[] = [
         const at = Math.round(Math.min(y, Y + 6));
         boom(w, x, at, wp); w.cam.hit(1.6, 26);
         w.add(mushroom(w, x, at));
+        w.add(dome(w, x, at));
         return false;
       },
       draw(c, x0) {
@@ -200,6 +202,23 @@ const LAUNCH: ((w: World, x: number, y: number, wp: Weapon) => void)[] = [
     });
   },
 ];
+
+/** Riesige Rauchkuppel: wächst vom Einschlag aus, bis sie alles füllt */
+function dome(w: World, x: number, at: number): Actor {
+  let t = 0;
+  return {
+    step() {
+      t++;
+      const R = Math.min(300, 30 + t * 2.4);
+      for (let k = 0; k < 380; k++) {
+        const a = Math.PI * Math.random(), d = Math.sqrt(Math.random()), c = Math.cos(a), s = Math.sin(a);
+        put(w.sim, ID.SMKE, x + c * d * R, at - s * d * R, 700 + Math.random() * 600, 70, c * d * 0.5, -s * d * 0.3);
+      }
+      return t < 170;
+    },
+    draw() {},
+  };
+}
 
 /** Atompilz: Bodenwalze, Stiel und ein aufsteigender, breiter werdender Hut; dazu zwei Nachbeben */
 function mushroom(w: World, x: number, at: number): Actor {
@@ -223,4 +242,6 @@ function mushroom(w: World, x: number, at: number): Actor {
   };
 }
 
+/** Sprengsätze lassen sich nur in Luft setzen; die Schlagwerkzeuge (Hammer, Abrissbirne) dürfen auf Material zielen */
+export const canPlace = (sim: Sim, k: number, x: number, y: number) => WEAPONS[k].cat === 0 || !solid(sim, x, y);
 export const launch = (w: World, k: number, x: number, y: number) => LAUNCH[k](w, x, y, WEAPONS[k]);

@@ -11,10 +11,10 @@ import { collapseStep, initCity } from './collapse';
 import { drawProps } from './overlay';
 import { harvest, targets } from './score';
 import { WEAPONS } from './weapons';
-import { Cam } from './matter';
+import { Cam, absorbEdges } from './matter';
 import CityToolbar, { type CityView } from './CityToolbar';
 import CitySettings, { OPTIONS, type CityOptions } from './CitySettings';
-import { launch, type Actor, type World } from './arsenal';
+import { canPlace, launch, type Actor, type World } from './arsenal';
 import { ID } from '../sim/elements';
 
 const KEY = 'cellsibar.city';
@@ -80,12 +80,18 @@ export default function CityGame({ onMenu }: { onMenu: () => void }) {
       const wp = WEAPONS[weaponRef.current];
       if (frames < ready) return;
       ready = frames + wp.cooldown;
-      launch(world, weaponRef.current, Math.floor((px - tx) / s), Math.floor((py - ty) / s));
+      const X = Math.floor((px - tx) / s), Y = Math.floor((py - ty) / s);
+      if (!canPlace(sim, weaponRef.current, X, Y)) { ready = frames; denied = { x: X, y: Y, until: frames + 30 }; return; }
+      launch(world, weaponRef.current, X, Y);
     };
 
+    let hover: { x: number; y: number } | null = null, denied = { x: 0, y: 0, until: 0 };
+    const leave = () => { hover = null; };
+    canvas.addEventListener('pointerleave', leave);
     let drag: { x: number; y: number; moved: boolean } | null = null;
     const down = (e: PointerEvent) => { soundStart(); if (!e.isPrimary) return; canvas.setPointerCapture(e.pointerId); drag = { x: e.clientX, y: e.clientY, moved: false }; };
     const move = (e: PointerEvent) => {
+      if (e.pointerType === 'mouse') { const r = box.getBoundingClientRect(); hover = { x: e.clientX - r.left, y: e.clientY - r.top }; }
       if (!drag || !e.isPrimary) return;
       const dx = e.clientX - drag.x, dy = e.clientY - drag.y;
       if (!drag.moved && Math.hypot(dx, dy) < 8) return;
@@ -110,6 +116,7 @@ export default function CityGame({ onMenu }: { onMenu: () => void }) {
       const o = optRef.current;
       airCfg.off = !o.air; sim.openEdges.floor = o.floor; sim.openEdges.walls = o.walls; sim.openEdges.ceil = o.ceil;
       sim.step();
+      absorbEdges(sim);
       if (frames % 12 === 0) collapseStep(sim, st);
       if (frames % 15 === 0) { const got = harvest(sim, goal); if (got) setSave((v) => ({ ...v, points: v.points + got })); }
       if (frames % 4 === 0) soundSample(sim, null);
@@ -170,6 +177,13 @@ export default function CityGame({ onMenu }: { onMenu: () => void }) {
         }
       }
       for (const a of actors) a.draw(actx, win.x0);
+      // Zielmarke: grün = hier setzbar, rotes Kreuz = Material im Weg
+      const mark = (X: number, Y: number, ok: boolean) => {
+        actx.fillStyle = ok ? '#7dff8a' : '#ff3b30';
+        for (let n = 2; n <= 5; n++) for (const [a, b] of ok ? [[n, 0], [-n, 0], [0, n], [0, -n]] : [[n - 2, n - 2], [2 - n, n - 2], [n - 2, 2 - n], [2 - n, 2 - n]]) actx.fillRect(X - win.x0 + a, Y + b, 1, 1);
+      };
+      if (hover) { const X = Math.floor((hover.x - tx) / s), Y = Math.floor((hover.y - ty) / s); mark(X, Y, canPlace(sim, weaponRef.current, X, Y)); }
+      if (frames < denied.until) mark(denied.x, denied.y, false);
       flash.style.opacity = String(o.flash ? Math.min(0.9, cam.flash) : 0);
     };
     const loop = (now: number) => {
