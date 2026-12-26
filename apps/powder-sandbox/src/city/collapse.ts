@@ -26,7 +26,9 @@ function flood(sim: Sim, st: CityState) {
   const { w, h, type } = sim, dist = st.dist;
   dist.fill(FREE);
   let cur: number[] = [], next: number[] = [];
-  for (let i = 0; i < w * h; i++) {
+  // nur um den sichtbaren Ausschnitt (mit Rand breiter als jedes Gebäude)
+  const lo = Math.max(0, (sim.win?.x0 ?? 0) - 128), hi = Math.min(w, (sim.win?.x1 ?? w) + 128);
+  for (let yy = 0; yy < h; yy++) for (let xx = lo, i = yy * w + lo; xx < hi; xx++, i++) {
     const t = type[i]; if (!isSolid(t)) continue;
     const y = (i / w) | 0, b = y + 1 < h ? type[i + w] : ID.WALL;
     if (t === ID.WALL || (y >= st.ground && b !== 0 && E[b].state !== 'gas')) { dist[i] = 0; cur.push(i); }
@@ -36,7 +38,7 @@ function flood(sim: Sim, st: CityState) {
       const i = cur.pop()!; if (dist[i] !== d) continue;
       const x = i % w, y = (i / w) | 0;
       for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) {
-        const X = x + dx, Y = y + dy; if (X < 0 || Y < 0 || X >= w || Y >= h) continue;
+        const X = x + dx, Y = y + dy; if (X < lo || Y < 0 || X >= hi || Y >= h) continue;
         const j = Y * w + X; if (!isSolid(type[j])) continue;
         const nd = dy < 0 ? d : d + 1; // nach oben: die Last steht auf der Stütze
         if (nd >= dist[j]) continue;

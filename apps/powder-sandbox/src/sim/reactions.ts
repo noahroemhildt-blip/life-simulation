@@ -129,7 +129,7 @@ export const reactMethods = {
   ignite(this: Sim, i: number, x: number, y: number, thermal = false) {
     const t = this.type[i];
     const S = E[this.sub(i)];
-    if (this.city && this.tint[i] && !S.explosive && STATE[t] !== S_GAS && STATE[t] !== S_LIQUID) { this.temp[i] = Math.max(this.temp[i], 600); return; } // Stadtbrand regelt cityBurn (lange Brenndauer)
+    if (this.city && this.tint[i] && !S.explosive && STATE[t] !== S_GAS && STATE[t] !== S_LIQUID) return; // Stadt: nur Möbel brennen, das regelt cityBurn
     if (t === ID.THRM) { this.setPhase(i, ID.METL, 1, 2700); return; }
     if (STATE[t] === S_GAS && S.flammable) {
       // Brennendes Gas: Flamme + heißes Reaktionsgas (CO₂ bzw. Wasserdampf); die Expansion erzeugt einen Druckpuls und erwärmt die Luft
