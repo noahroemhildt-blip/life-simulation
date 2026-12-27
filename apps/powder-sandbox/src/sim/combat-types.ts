@@ -45,6 +45,8 @@ export interface CombatShot {
   ammo?: Ammo;
   /** Fallbeschleunigung für Bogengeschosse und Bomben */
   g?: number;
+  /** Abschussort: so weit reicht die Leuchtspur zurück */
+  ox?: number; oy?: number;
 }
 
 export interface Stats {
@@ -79,4 +81,7 @@ export const UNIT_STATS: Record<CombatKind, Stats> = {
   bomber: { width: 34, height: 11, speed: 1, range: 0, rate: 9, shotSpeed: 0, hp: 18, damage: 4, blast: 13, power: 28, muzzle: [1, 1], mark: 15, ammo: 'bomb', air: true },
 };
 const SOLDIERS = new Set<CombatKind>(['infantry', 'sniper', 'machine-gunner', 'rocketeer', 'grenadier', 'medic', 'engineer']);
+/** Gepanzert: Handfeuerwaffen und Handgranaten richten nichts aus */
+const ARMORED = new Set<CombatKind>(['tank', 'artillery', 'bunker', 'helicopter', 'jet', 'bomber']);
+export const canHarm = (ammo: Ammo | undefined, kind: CombatKind) => !ARMORED.has(kind) || ammo === 'rocket' || ammo === 'shell' || ammo === 'arty' || ammo === 'bomb';
 export const isSoldier = (kind: CombatKind): kind is Soldier => SOLDIERS.has(kind);

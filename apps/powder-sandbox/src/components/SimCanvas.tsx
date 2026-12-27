@@ -362,7 +362,9 @@ export default function SimCanvas({ controls, onStatus, onSize, onNotice, onFxAu
         controls.current.gameEvent?.('paste');
         emitStatus(); return;
       }
-      if (controls.current.unitType && e.button === 0) {
+      // Einheiten werden nur mit dem Pinsel abgesetzt; Linie und Kreis tun im Units-Reiter nichts
+      if (controls.current.unitType && (controls.current.tool === 'line' || controls.current.tool === 'circle')) return;
+      if (controls.current.unitType && e.button === 0 && controls.current.tool === 'brush') {
         if (!spawnCombatUnit(sim, combatUnits.current, controls.current.unitType, controls.current.unitTeam ?? 1, pointer.x, pointer.y)) {
           onNotice(`Deployment failed: no free space here (unit limit ${COMBAT_UNIT_LIMIT})`);
         }

@@ -197,3 +197,32 @@ test('Wegsuche: über Buckel, Stufen und Lücken', () => {
   assert(Math.abs(s.units[0].x - 230) < 6, `angekommen: ${s.units[0].x} ${s.units[0].y}`);
   assert.equal(s.units[0].y, s.ground);
 });
+
+test('Panzerung: Handfeuerwaffen wirken nicht, Raketen schon; Sanitäter bleiben verschont', () => {
+  const s = flat();
+  s.units.push({ kind: 'machine-gunner', team: 1, x: 60, y: s.ground, dir: 1, hp: 3, cooldown: 0 }, dummy('tank', 2, 150, s.ground), dummy('medic', 2, 120, s.ground));
+  run(s, 60);
+  assert.equal(s.units.find((u) => u.kind === 'tank').hp, dummy('tank', 2, 0, 0).hp);
+  assert.equal(s.units.find((u) => u.kind === 'medic').hp, dummy('medic', 2, 0, 0).hp);
+  const r = flat();
+  r.units.push({ kind: 'rocketeer', team: 1, x: 60, y: r.ground, dir: 1, hp: 3, cooldown: 0 }, dummy('tank', 2, 150, r.ground));
+  const before = r.units[1].hp;
+  run(r, 80);
+  assert(!r.units.some((u) => u.kind === 'tank' && u.hp === before), 'die Rakete trifft den Panzer');
+});
+
+test('Ineinander gelandete Truppen kommen wieder auseinander', () => {
+  const s = flat();
+  for (let i = 0; i < 2; i++) s.units.push({ kind: 'infantry', team: 1, x: 100, y: s.ground, dir: 1, hp: 3, cooldown: 0, id: i + 1 });
+  for (let i = 0; i < 80; i++) tickCombat(s.sim, s.units, s.shots, { 1: 'hold', 2: 'attack' });
+  assert(Math.abs(s.units[0].x - s.units[1].x) >= 4);
+});
+
+test('Panzer fährt über Kanten hinunter', () => {
+  const s = flat();
+  for (let x = 0; x < 140; x++) for (let y = s.ground - 20; y < s.ground; y++) s.sim.place(y * s.sim.w + x, ID.STNE);
+  spawnCombatUnit(s.sim, s.units, 'tank', 1, 90, s.ground - 20);
+  spawnCombatUnit(s.sim, s.units, 'waypoint', 1, 220, 100);
+  for (let i = 0; i < 700; i++) tickCombat(s.sim, s.units, s.shots, { 1: 'move', 2: 'attack' });
+  assert(s.units[0].x > 200, `Panzer steht bei ${s.units[0].x}`);
+});

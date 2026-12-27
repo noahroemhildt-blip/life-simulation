@@ -8,7 +8,7 @@ export interface Step extends Spot { jump?: boolean }
 
 const DROP = 28, JUMP = 16;
 /** so hohe Kanten werden überwunden (Soldaten klettern auch an Mauerresten hoch) */
-export const climbOf = (kind: CombatKind) => isSoldier(kind) ? 12 : kind === 'tank' ? 6 : 3;
+export const climbOf = (kind: CombatKind) => isSoldier(kind) ? 12 : kind === 'tank' ? 10 : 3;
 const foot = (kind: CombatKind) => Math.max(1, Math.floor(UNIT_STATS[kind].width * 0.3));
 
 /** Ist der Körper über der Standhöhe frei? */
@@ -41,9 +41,9 @@ export function stepFrom(sim: Sim, kind: CombatKind, x: number, y: number, dir: 
   // niedriger Durchschlupf: Soldaten ducken sich
   const duck = isSoldier(kind) && height > 7 ? standAt(sim, nx, y, kind, 3, 4, 7) : null;
   if (duck !== null) return { x: nx, y: duck };
-  if (!isSoldier(kind) || !fits(sim, nx, Math.floor(y), kind, height)) return null;
-  // Lücke: erst springen, sonst herunterspringen
-  for (let gap = 5; gap <= JUMP; gap++) {
+  if (!fits(sim, nx, Math.floor(y), kind, height)) return null;
+  // Lücke: Soldaten springen erst, sonst geht es hinunter (auch Fahrzeuge fahren über Kanten)
+  for (let gap = 5; isSoldier(kind) && gap <= JUMP; gap++) {
     const jx = x + dir * gap;
     if (!fits(sim, jx, Math.floor(y) - 3, kind, height)) break;
     const land = standAt(sim, jx, y, kind, 5, 5, height);
