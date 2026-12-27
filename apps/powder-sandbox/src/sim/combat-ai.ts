@@ -1,11 +1,11 @@
 /** KI der Einheiten: wahrnehmen, Deckung suchen, Moral, Bewegung, Zielwahl, Trupps, Befehle, Sonderrollen. */
 import type { Sim } from './engine';
-import { isSolid, hazardAt, dig, sandbags, explode } from './combat-world';
+import { isSolid, hazardAt, dig, crush, sandbags, explode } from './combat-world';
+import { standAt, stepFrom, findPath } from './combat-path';
 import { UNIT_STATS, isSoldier, COMBAT_SHOT_LIMIT, type CombatShot, type CombatTeam, type CombatUnit, type Ammo } from './combat-types';
 import type { Scene } from './combat-scene';
 
 export const BOMB_G = 0.18, ARTY_G = 0.14;
-const CLIMB = 6; // so hohe Kanten überwinden Soldaten
 const MEMORY = 160;
 
 export const isClear = (sim: Sim, x: number, feet: number, width: number, height: number) => {
@@ -152,6 +152,14 @@ export function environment(sim: Sim, unit: CombatUnit, scene: Scene): boolean {
     if (tick && hazardAt(sim, x, midY(unit)) === 'burn') unit.hp--;
     return true;
   }
+  if (unit.jump) { // Flugbahn des Sprungs
+    const j = unit.jump;
+    j.t = Math.min(1, j.t + Math.max(0.08, stats.speed * 1.6 / Math.max(4, Math.abs(j.x1 - j.x0))));
+    unit.x = j.x0 + (j.x1 - j.x0) * j.t;
+    unit.y = j.y0 + (j.y1 - j.y0) * j.t - Math.sin(Math.PI * j.t) * 5;
+    if (j.t >= 1) { unit.y = j.y1; unit.jump = undefined; }
+    return false;
+  }
   const feet = Math.floor(unit.y), h = heightOf(unit);
   if (tick) {
     const body = hazardAt(sim, x, feet - h * 0.5) ?? hazardAt(sim, x, feet - 1);
@@ -173,41 +181,38 @@ export function environment(sim: Sim, unit: CombatUnit, scene: Scene): boolean {
   return false;
 }
 
-/** ein Schritt am Boden; klettert über Kanten. false = versperrt */
+/** ein Schritt am Boden; klettert, springt und steigt ab. false = versperrt */
 export function walk(sim: Sim, units: CombatUnit[], unit: CombatUnit, speed: number): boolean {
   const stats = UNIT_STATS[unit.kind];
   if (!speed || unit.broken === 'drive') return false;
-  const nx = unit.x + unit.dir * speed, half = stats.width / 2;
-  if (nx < half + 1 || nx >= sim.w - half - 1) return false;
-  const climb = isSoldier(unit.kind) ? CLIMB : 3, height = Math.round(heightOf(unit)), here = Math.floor(unit.y);
+  const height = Math.round(heightOf(unit)), here = Math.floor(unit.y);
+  const next = stepFrom(sim, unit.kind, unit.x, unit.y, unit.dir, speed, height);
+  if (!next) return false;
   // Gefahr voraus: nicht hineinlaufen
-  const ahead = nx + unit.dir * (half + 2);
-  if (!unit.fleeing && (hazardAt(sim, ahead, here - 2) === 'burn' || hazardAt(sim, ahead, here - 1) === 'burn')) return false;
-  const index = units.indexOf(unit);
-  for (let dy = -climb; dy <= 4; dy++) {
-    const feet = here + dy;
-    if (feet <= height || feet >= sim.h) continue;
-    if (!isClear(sim, nx, feet, stats.width, height) || !isSolid(sim, Math.round(nx), feet)) continue;
-    if (occupied(units, nx, feet, unit, index, unit.team)) return false;
-    // hohe Kanten brauchen Zeit
-    if (dy < -2 && (unit.step = (unit.step ?? 0) + 1) < 6) return true;
-    unit.step = 0; unit.x = nx; unit.y = feet;
-    return true;
-  }
-  // Absatz oder Lücke: Soldaten springen bzw. lassen sich bis 20 Pixel fallen
-  if (isSoldier(unit.kind) && isClear(sim, nx, here, stats.width, height)) {
-    for (let d = 5; d <= 20; d++) if (isSolid(sim, Math.round(nx), here + d)) { unit.x = nx; return true; }
-  }
-  return false;
+  const ahead = next.x + unit.dir * (stats.width / 2 + 2);
+  if (!unit.fleeing && (hazardAt(sim, ahead, next.y - 2) === 'burn' || hazardAt(sim, ahead, next.y - 1) === 'burn')) return false;
+  // hinter Kameraden stauen; wer ein Ziel hat, drängt sich nach kurzer Zeit vorbei
+  if (occupied(units, next.x, next.y, unit, units.indexOf(unit), unit.team)) {
+    unit.stuck = (unit.stuck ?? 0) + 1;
+    if (unit.goal === undefined || unit.stuck < 20) return false;
+  } else unit.stuck = 0;
+  if (next.jump) { unit.jump = { x0: unit.x, y0: unit.y, x1: next.x, y1: next.y, t: 0 }; return true; }
+  // hohe Kanten brauchen Zeit, je höher desto länger
+  const rise = here - next.y;
+  if (rise > 3 && (unit.step = (unit.step ?? 0) + 1) < rise) return true;
+  unit.step = 0; unit.x = next.x; unit.y = next.y;
+  return true;
 }
 
 /** Deckung: Stelle in der Nähe, wo Material vor den Beinen liegt, die Augen aber freies Schussfeld haben */
 function findCover(sim: Sim, unit: CombatUnit, threat: { x: number; y: number }): number | null {
   const stats = UNIT_STATS[unit.kind], dir = threat.x < unit.x ? -1 : 1, feet = Math.floor(unit.y);
   for (let d = 0; d <= 24; d += 2) for (const x of d ? [unit.x - dir * d, unit.x + dir * d] : [unit.x]) {
-    if (x < 8 || x > sim.w - 9 || !isSolid(sim, Math.round(x), feet) || !isClear(sim, x, feet, stats.width, 8)) continue;
+    if (x < 8 || x > sim.w - 9) continue;
+    const at = standAt(sim, x, feet, unit.kind, 6, 6, 8);
+    if (at === null) continue;
     const front = Math.round(x + dir * (stats.width / 2 + 2));
-    if (isSolid(sim, front, feet - 3) && !isSolid(sim, front, feet - stats.height + 1)) return x;
+    if (isSolid(sim, front, at - 3) && !isSolid(sim, front, at - stats.height + 1)) return x;
   }
   return null;
 }
@@ -248,15 +253,33 @@ function destination(sim: Sim, scene: Scene, unit: CombatUnit, units: CombatUnit
   return flag ?? 'patrol';
 }
 
+/** zum Ziel: geradeaus, und wenn das nicht geht, dem gesuchten Weg folgen */
 function goTo(sim: Sim, scene: Scene, units: CombatUnit[], unit: CombatUnit, goal: number | 'patrol', speed: number) {
-  if (goal !== 'patrol') {
-    if (Math.abs(goal - unit.x) < 4) return false;
-    unit.dir = goal < unit.x ? -1 : 1;
+  if (unit.jump) return true;
+  let aim = goal === 'patrol' ? null : goal;
+  unit.goal = aim ?? undefined;
+  if (aim !== null) {
+    if (unit.path?.length) {
+      if ((unit.repath ?? 0) < scene.time) unit.path = undefined;
+      else {
+        while (unit.path.length && Math.abs(unit.path[0].x - unit.x) < 1.5) unit.path.shift();
+        if (unit.path.length) aim = unit.path[0].x;
+      }
+    }
+    if (Math.abs(aim - unit.x) < (unit.path?.length ? 0.5 : 4)) return false;
+    unit.dir = aim < unit.x ? -1 : 1;
   }
   const before = unit.x, moved = walk(sim, units, unit, speed);
   if (!moved) {
-    if (unit.kind === 'engineer' && scene.time % 8 === 0 && dig(sim, unit.x, Math.floor(unit.y), unit.dir, UNIT_STATS.engineer.height)) return false;
     if (goal === 'patrol') unit.dir = unit.dir === 1 ? -1 : 1;
+    else if (isSoldier(unit.kind) && !unit.stuck && (unit.repath ?? 0) < scene.time) { // Umweg suchen (nicht in jedem Schritt)
+      unit.repath = scene.time + 60;
+      unit.path = findPath(sim, unit.kind, unit, goal) ?? undefined;
+      if (unit.path) return false;
+    }
+    // Panzer walzen sich durch Schutt und Mauerreste
+    if (unit.kind === 'tank' && unit.broken !== 'drive' && scene.time % 6 === 0) crush(sim, unit.x, Math.floor(unit.y), unit.dir, 10, UNIT_STATS.tank.height);
+    if (goal !== 'patrol' && unit.kind === 'engineer' && !unit.path && scene.time % 8 === 0) dig(sim, unit.x, Math.floor(unit.y), unit.dir, UNIT_STATS.engineer.height);
   }
   return unit.x !== before || moved;
 }
@@ -279,6 +302,7 @@ function medic(sim: Sim, scene: Scene, units: CombatUnit[], unit: CombatUnit): b
 /** Ein Denk- und Bewegungsschritt einer Bodeneinheit */
 export function think(sim: Sim, scene: Scene, units: CombatUnit[], unit: CombatUnit, shots: CombatShot[]) {
   const stats = UNIT_STATS[unit.kind], soldier = isSoldier(unit.kind);
+  if (unit.jump) return;
   const target = findTarget(sim, unit, units);
   unit.aim = !!target;
   if (target) unit.seen = { x: target.x, y: target.y, t: scene.time };

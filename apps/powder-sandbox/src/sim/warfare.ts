@@ -6,6 +6,7 @@ import { isSolid, explode, chip, put, smoke, fire as flames } from './combat-wor
 import { ID } from './elements';
 import { UNIT_STATS, isSoldier, COMBAT_UNIT_LIMIT, type CombatKind, type CombatShot, type CombatTeam, type CombatUnit, type DeployKind, type Orders } from './combat-types';
 import { sceneOf, dropScene, type Scene } from './combat-scene';
+import { standAt } from './combat-path';
 import { isClear, occupied, midY, heightOf, bombRun, flyUnit, environment, findTarget, fire, think, resupply, captureFlags } from './combat-ai';
 
 export * from './combat-types';
@@ -18,10 +19,10 @@ export function clearCombat(units: CombatUnit[], shots: CombatShot[]) {
 }
 
 function openFeet(sim: Sim, x: number, y: number, kind: CombatKind, units: CombatUnit[]): number | null {
-  const { width, height } = UNIT_STATS[kind];
+  const { height } = UNIT_STATS[kind];
   for (let d = 0; d <= 12; d++) {
     for (const feet of d === 0 ? [y] : [y - d, y + d]) {
-      if (feet <= height || feet >= sim.h || !isClear(sim, x, feet, width, height) || !isSolid(sim, Math.round(x), feet)) continue;
+      if (feet <= height || feet >= sim.h || standAt(sim, x, feet, kind, 0, 0) === null) continue;
       if (!occupied(units, x, feet, { kind }, -1)) return feet;
     }
   }

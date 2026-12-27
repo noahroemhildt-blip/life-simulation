@@ -67,7 +67,7 @@ export default function SideBar(p: Props) {
       <input value={p.seed} onChange={(e) => p.setSeed(e.target.value.replace(/\D/g, '').slice(0, 9))} placeholder="seed" title="World seed (empty = random)"
         className="h-6 w-full rounded border border-border bg-background px-0.5 text-center font-mono text-[9px] text-foreground placeholder:text-muted-foreground/60" />
       <Mini title="Generate world from seed (G): caves, earth layers, surface, water – replaces everything" onClick={p.generate}><Mountain className="h-3.5 w-3.5" /></Mini>
-      <Mini title="Generate a long, scrollable desert with rolling dunes, ruined huts and palms using this seed" onClick={p.generateDesert}><Sun className="h-3.5 w-3.5" /></Mini>
+      <Mini title="Generate a long, scrollable desert with rolling dunes, a crumbled desert village and palms using this seed" onClick={p.generateDesert}><Sun className="h-3.5 w-3.5" /></Mini>
       <div className="mt-auto" />
       <Mini title="Settings: graphics, world format, resolution and physics tuning" onClick={() => setOpen((o) => !o)} active={open}><Settings className="h-3.5 w-3.5" /></Mini>
       {lib && <Library controls={p.controls} onClose={() => setLib(false)} loadSlot={p.loadSlot} exportSave={p.exportSave} importSave={p.importSave} notice={p.notice} hasSel={!!st.sel} hasClip={!!st.clip} />}

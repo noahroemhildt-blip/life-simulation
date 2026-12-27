@@ -8,7 +8,8 @@ export { put, smoke, fire };
 export const isSolid = (sim: Sim, x: number, y: number) => {
   if (x < 0 || y < 0 || x >= sim.w || y >= sim.h) return true;
   const t = sim.type[y * sim.w + x];
-  return t !== 0 && (STATE[t] === S_SOLID || STATE[t] === S_POWDER || t === ID.WALL || t === PWDR);
+  // Laub hält weder Schritte noch Kugeln auf
+  return t !== 0 && t !== ID.PLNT && (STATE[t] === S_SOLID || STATE[t] === S_POWDER || t === ID.WALL || t === PWDR);
 };
 
 export type Hazard = 'burn' | 'water' | null;
@@ -88,6 +89,18 @@ export function dig(sim: Sim, x: number, feet: number, dir: 1 | -1, height: numb
     moved = true;
   }
   return moved;
+}
+
+/** Kettenfahrzeug bricht durch: alles Nachgiebige im Weg seines Rumpfs stürzt als Trümmer herab */
+export function crush(sim: Sim, x: number, feet: number, dir: 1 | -1, reach: number, height: number) {
+  for (let dx = -reach; dx <= reach + 3; dx++) for (let dy = 3; dy <= height + 3; dy++) {
+    const X = Math.round(x) + dir * dx, Y = feet - dy;
+    if (X < 1 || Y < 1 || X >= sim.w - 1 || Y >= sim.h - 1) continue;
+    const i = Y * sim.w + X, t = sim.type[i];
+    if (!t || t === ID.WALL || !isSolid(sim, X, Y) || (STATE[t] === S_SOLID && sim.strength(i) > 12)) continue;
+    sim.place(i, 0);
+    if (Math.random() < 0.3) put(sim, ID.CLAY, X - dir * reach, Y, 0, 22);
+  }
 }
 
 /** Sandsäcke: ein kleiner Wall aus echtem Lehm vor dem Pionier */
