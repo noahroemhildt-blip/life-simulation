@@ -59,7 +59,7 @@ const flash = (g: Grid, x: number, y: number, f: number) => {
 };
 
 /** fire: -1 = ruhig, sonst Bild des Schusses. phase: Kette/Rotor/Fahne. bay: Bombenschacht offen. */
-export interface VehiclePose { phase: number; fire: number; up: boolean; bay: boolean; wreck: boolean; tilt: number }
+export interface VehiclePose { phase: number; fire: number; up: boolean; bay: boolean; wreck: boolean; tilt: number; noTrack?: boolean; droop?: boolean }
 export const IDLE: VehiclePose = { phase: 0, fire: -1, up: false, bay: false, wreck: false, tilt: 0 };
 
 const BUILD: Record<Vehicle, (g: Grid, p: VehiclePose) => void> = {
@@ -71,7 +71,7 @@ const BUILD: Record<Vehicle, (g: Grid, p: VehiclePose) => void> = {
     rect(g, 4, 15, 4, 3, 'd');
     poly(g, [[18 + tx, 7 + ty], [34 + tx, 7 + ty], [41 + tx, 10 + ty], [40 + tx, 14 + ty], [15 + tx, 14 + ty], [14 + tx, 11 + ty]], 'U');
     rect(g, 20 + tx, 5 + ty, 8, 2, 'U');
-    const slope = p.wreck ? -0.22 : p.up ? 0.33 : 0, x0 = 40 + tx - kick, y0 = 10 + ty;
+    const slope = p.wreck || p.droop ? -0.22 : p.up ? 0.33 : 0, x0 = 40 + tx - kick, y0 = 10 + ty;
     for (let i = 0; i < 21; i++) { const y = y0 - Math.round(i * slope); set(g, x0 + i, y, 'M'); set(g, x0 + i, y + 1, 'm'); }
     const tipY = y0 - Math.round(20 * slope);
     rect(g, x0 + 19, tipY - 1, 4, 4, 'm');
@@ -82,6 +82,7 @@ const BUILD: Record<Vehicle, (g: Grid, p: VehiclePose) => void> = {
       const [ox, oy] = [[2, 0], [0, 2], [-2, 0], [0, -2]][(ph + cx) % 4];
       set(g, cx + ox, 26 + oy, 'M'); set(g, cx, 26, 'M');
     }
+    if (p.noTrack) { rect(g, 40, 30, 16, 2, '.'); for (let x = 50; x < 70; x += 3) { rect(g, x, 30, 2, 2, 'm'); set(g, x, 30, 'k'); } } // Kette gerissen
     for (let x = 10; x < 46; x += 6) set(g, x, 19, 'L');
     rect(g, 24 + tx, 9 + ty, 4, 4, 'T'); set(g, 25 + tx, 10 + ty, 'W');
     rect(g, 34 + tx, 9 + ty, 3, 1, 'w');
@@ -202,7 +203,7 @@ const BUILD: Record<Vehicle, (g: Grid, p: VehiclePose) => void> = {
 
 const cache = new Map<string, Art>();
 export function vehicleFrame(kind: Vehicle, p: VehiclePose): Art {
-  const key = `${kind}:${p.phase % 12}:${p.fire}:${+p.up}${+p.bay}${+p.wreck}:${p.tilt}`;
+  const key = `${kind}:${p.phase % 12}:${p.fire}:${+p.up}${+p.bay}${+p.wreck}${+!!p.noTrack}${+!!p.droop}:${p.tilt}`;
   let art = cache.get(key);
   if (!art) {
     const { w, h, mid } = VEHICLE_SIZE[kind];

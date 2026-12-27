@@ -50,8 +50,8 @@ test('Panzer-Sprenggranaten beschädigen mehrere dicht stehende Gegner', () => {
   for (let x = 0; x < sim.w; x++) for (let y = ground; y < sim.h; y++) sim.place(y * sim.w + x, ID.STNE);
   units.push(
     { kind: 'tank', team: 1, x: 35, y: ground, dir: 1, hp: 5, cooldown: 0 },
-    { kind: 'infantry', team: 2, x: 88, y: ground, dir: -1, hp: 1, cooldown: 999 },
-    { kind: 'infantry', team: 2, x: 92, y: ground, dir: -1, hp: 1, cooldown: 999 },
+    { kind: 'infantry', team: 2, x: 88, y: ground, dir: -1, hp: 3, cooldown: 999 },
+    { kind: 'infantry', team: 2, x: 92, y: ground, dir: -1, hp: 3, cooldown: 999 },
   );
   for (let i = 0; i < 50; i++) tickCombat(sim, units, shots);
   assert.equal(units.length, 1, 'one explosive shell should clear the nearby infantry group');
@@ -67,7 +67,7 @@ test('Soldaten: laufen, schießen, fallen; alle Bilder lassen sich zeichnen', ()
   units.push({ kind: 'infantry', team: 2, x: units[0].x + 40, y: ground, dir: -1, hp: 1, cooldown: 999 });
   tickCombat(sim, units, shots);
   assert.equal(soldierPose(units[0])[0], 'fire');
-  for (let i = 0; i < 20; i++) tickCombat(sim, units, shots);
+  for (let i = 0; i < 60; i++) tickCombat(sim, units, shots);
   assert.equal(units.length, 1);
   assert(drawCombat(ctx, units, shots));
   units.length = 0; shots.length = 0;
@@ -103,7 +103,7 @@ test('Fluggeräte fliegen über Hindernisse, Bomber trifft mit Bomben', () => {
 test('Artillerie schießt im Bogen über eine Mauer; Panzer zielen nicht auf Flugzeuge', () => {
   const s = flat();
   for (let y = 100; y < s.ground; y++) s.sim.place(y * s.sim.w + 120, ID.STNE);
-  s.units.push({ kind: 'artillery', team: 1, x: 40, y: s.ground, dir: 1, hp: 3, cooldown: 0 }, dummy('infantry', 2, 230, s.ground));
+  s.units.push({ kind: 'artillery', team: 1, x: 40, y: s.ground, dir: 1, hp: 3, cooldown: 0 }, dummy('bunker', 2, 230, s.ground));
   run(s, 200);
   assert.equal(s.units.length, 1, 'die Granate soll hinter der Mauer einschlagen');
   const t = flat();
@@ -127,6 +127,48 @@ test('Abschuss: Flugzeug stürzt ab und brennt aus; Fallschirmjäger landet', ()
   assert(!s.units[0].chute);
   assert.equal(s.units[0].y, s.ground);
   clearCombat(s.units, s.shots);
+});
+
+test('Explosionen reißen Krater, die Wand hält; Einheiten fallen hinein', () => {
+  const s = flat();
+  for (let y = 100; y < s.ground; y++) s.sim.place(y * s.sim.w + 260, ID.WALL);
+  const stone = () => s.sim.type.filter((t) => t === ID.STNE).length, before = stone();
+  s.units.push(dummy('tank', 2, 200, s.ground));
+  s.shots.push({ x: 200, y: s.ground - 2, vx: 0, vy: 1, team: 1, damage: 4, radius: 12, life: 30, ammo: 'bomb' });
+  tickCombat(s.sim, s.units, s.shots);
+  assert(stone() < before - 40, 'Stein soll zu Trümmern werden');
+  assert(s.sim.type.includes(ID.FIRE) && s.sim.type.includes(ID.SMKE), 'echtes Feuer und echter Rauch');
+  assert.equal(s.sim.type[110 * s.sim.w + 260], ID.WALL);
+});
+
+test('Sanitäter heilt, Befehle wirken, Flaggen und Nachschub', () => {
+  const s = flat();
+  spawnCombatUnit(s.sim, s.units, 'medic', 1, 60, s.ground);
+  s.units.push({ kind: 'infantry', team: 1, x: 100, y: s.ground, dir: 1, hp: 1, cooldown: 0 });
+  run(s, 200);
+  assert.equal(s.units[1].hp, 3, 'der Verwundete wird verbunden');
+  const o = flat();
+  spawnCombatUnit(o.sim, o.units, 'infantry', 1, 200, o.ground);
+  for (let i = 0; i < 40; i++) tickCombat(o.sim, o.units, o.shots, { 1: 'hold', 2: 'attack' });
+  assert.equal(o.units[0].x, 200);
+  for (let i = 0; i < 40; i++) tickCombat(o.sim, o.units, o.shots, { 1: 'retreat', 2: 'attack' });
+  assert(o.units[0].x < 190);
+  spawnCombatUnit(o.sim, o.units, 'flag', 1, 120, 50);
+  spawnCombatUnit(o.sim, o.units, 'waypoint', 1, 120, 50);
+  for (let i = 0; i < 260; i++) tickCombat(o.sim, o.units, o.shots, { 1: 'move', 2: 'attack' });
+  assert(Math.abs(o.units[0].x - 120) < 6);
+  o.units[0].mag = 0; o.units[0].ammo = 0;
+  for (let i = 0; i < 12; i++) tickCombat(o.sim, o.units, o.shots, { 1: 'hold', 2: 'attack' });
+  assert(o.units[0].mag > 0, 'die eigene Flagge liefert Nachschub');
+});
+
+test('Deckung: unter Beschuss hinter eine Kante', () => {
+  const s = flat();
+  for (let x = 108; x < 111; x++) for (let y = s.ground - 5; y < s.ground; y++) s.sim.place(y * s.sim.w + x, ID.STNE);
+  s.units.push({ kind: 'infantry', team: 1, x: 94, y: s.ground, dir: 1, hp: 3, cooldown: 0, suppression: 60 }, dummy('bunker', 2, 160, s.ground));
+  let covered = false;
+  for (let i = 0; i < 60; i++) { if (s.units[0]) s.units[0].suppression = 60; tickCombat(s.sim, s.units, s.shots); covered ||= s.units[0]?.cover !== undefined; }
+  assert(covered, 'er soll Deckung suchen');
 });
 
 test('Seed erzeugt eine hügelige, scrollbare Wüste mit Hütten und Palmen', () => {

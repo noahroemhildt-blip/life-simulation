@@ -18,7 +18,7 @@ import { GpuGfx, initWebGPU } from './gfx-gpu';
 import { GpuAir } from './airgpu';
 import type { GpuResources } from './gfx-gpu';
 import { COMBAT_UNIT_LIMIT, clearCombat, drawCombat, spawnCombatUnit, tickCombat } from '../sim/warfare';
-import type { CombatKind, CombatShot, CombatTeam, CombatUnit } from '../sim/warfare';
+import type { CombatShot, CombatTeam, CombatUnit, DeployKind, Orders } from '../sim/warfare';
 import { generateDesertWorld } from '../sim/desert-worldgen';
 
 // Fixed world size (same number of simulation pixels on every device, desktop or tablet, 16:10).
@@ -59,7 +59,8 @@ export interface Controls {
   /** Generate a world: seed number (0 = random seed); null = nothing to do */
   generate: number | null;
   generateDesert?: number | null;
-  unitType?: CombatKind | null;
+  unitType?: DeployKind | null;
+  orders?: Orders;
   unitTeam?: CombatTeam;
   /** Neue, leere Welt dieser Größe (Format/Auflösung ändern); ersetzt die laufende Simulation */
   resize?: { w: number; h: number } | null;
@@ -228,7 +229,7 @@ export default function SimCanvas({ controls, onStatus, onSize, onNotice, onFxAu
     const octx = overlay.getContext('2d')!;
     const combatCtx = combatCanvas.getContext('2d')!;
     let img = new ImageData(sim.w, sim.h);
-    let combatDrawn = false;
+    let combatDrawn = false, combatPlaced = false; // Flaggen und Kisten allein sollen auch sofort erscheinen
     let cursorKey = '', gfxFails = 0;
     // Schutz der Bildrate: fällt sie mit Effekten unter 55 FPS, werden die Effekte kurz abgeschaltet und verglichen.
     // Läuft es ohne deutlich schneller, bleiben sie aus (die Simulation soll durch die Grafik nie langsamer werden).
@@ -365,6 +366,7 @@ export default function SimCanvas({ controls, onStatus, onSize, onNotice, onFxAu
         if (!spawnCombatUnit(sim, combatUnits.current, controls.current.unitType, controls.current.unitTeam ?? 1, pointer.x, pointer.y)) {
           onNotice(`Deployment failed: no free space here (unit limit ${COMBAT_UNIT_LIMIT})`);
         }
+        combatPlaced = true;
         cursorKey = '';
         return;
       }
@@ -612,7 +614,7 @@ export default function SimCanvas({ controls, onStatus, onSize, onNotice, onFxAu
       else if (airG && airRetry.n && performance.now() - airRetry.since > 60000) airRetry.n = 0;
       const stepSimulation = () => {
         sim.step();
-        if (++combatSteps % 3 === 0) tickCombat(sim, combatUnits.current, combatShots.current);
+        if (++combatSteps % 3 === 0) tickCombat(sim, combatUnits.current, combatShots.current, controls.current.orders);
       };
       if (c.stepOnce) { stepSimulation(); c.stepOnce = false; }
       else {
@@ -640,11 +642,12 @@ export default function SimCanvas({ controls, onStatus, onSize, onNotice, onFxAu
         }
       } else if (ctx2d) ctx2d.putImageData(img, 0, 0);
       drawOverlay();
-      if (combatUnits.current.length || combatShots.current.length || combatDrawn) {
+      if (combatUnits.current.length || combatShots.current.length || combatDrawn || combatPlaced) {
         combatCtx.setTransform(1, 0, 0, 1, 0, 0);
         combatCtx.clearRect(0, 0, combatCanvas.width, combatCanvas.height);
         combatCtx.setTransform(2, 0, 0, 2, 0, 0); combatCtx.imageSmoothingEnabled = false;
         combatDrawn = drawCombat(combatCtx, combatUnits.current, combatShots.current);
+        combatPlaced = false;
       }
       frames++;
       { const tn = performance.now(); if (tn - lastGameTick > 500) { lastGameTick = tn; try { controls.current.gameTick?.(sim); } catch { /* Kampagne darf die Simulation nie stoppen */ } } } // zeitgesteuert: frames wird alle 400 ms auf 0 gesetzt
