@@ -59,7 +59,8 @@ export function explode(sim: Sim, x: number, y: number, radius: number, power: n
   }
   fire(sim, x, y, R * 0.55, Math.round(R * R * 0.6), 1.2, 16, 850);
   smoke(sim, x, y - 1, R * 0.8, Math.round(R * R * 0.7), 0.7, -0.4, 220);
-  blastPressure(sim, x, y, power * 0.5, R * 2.5);
+  // kräftige Druckwelle (schwere Munition deutlich stärker)
+  blastPressure(sim, x, y, power * power * 0.4, R * 3.5);
 }
 
 /** Geschosseinschlag: lockert ein schwaches Korn und wirft es hoch */
@@ -83,7 +84,7 @@ export function dig(sim: Sim, x: number, feet: number, dir: 1 | -1, height: numb
     const X = Math.round(x) + dir * (3 + k), Y = feet - dy;
     if (X < 1 || Y < 1 || X >= sim.w - 1 || Y >= sim.h - 1) continue;
     const i = Y * sim.w + X, t = sim.type[i];
-    if (!t || t === ID.WALL || !isSolid(sim, X, Y) || (STATE[t] === S_SOLID && sim.strength(i) > 12)) continue;
+    if (!t || t === ID.WALL || !isSolid(sim, X, Y) || (STATE[t] === S_SOLID && sim.strength(i) > 16)) continue;
     if (STATE[t] === S_SOLID) { const sid = sim.sub(i); sim.place(i, PWDR, sim.temp[i]); sim.ctype[i] = sid; }
     sim.place(i, 0);
     moved = true;
@@ -97,7 +98,7 @@ export function crush(sim: Sim, x: number, feet: number, dir: 1 | -1, reach: num
     const X = Math.round(x) + dir * dx, Y = feet - dy;
     if (X < 1 || Y < 1 || X >= sim.w - 1 || Y >= sim.h - 1) continue;
     const i = Y * sim.w + X, t = sim.type[i];
-    if (!t || t === ID.WALL || !isSolid(sim, X, Y) || (STATE[t] === S_SOLID && sim.strength(i) > 12)) continue;
+    if (!t || t === ID.WALL || !isSolid(sim, X, Y) || (STATE[t] === S_SOLID && sim.strength(i) > 16)) continue;
     sim.place(i, 0);
     if (Math.random() < 0.3) put(sim, ID.CLAY, X - dir * reach, Y, 0, 22);
   }

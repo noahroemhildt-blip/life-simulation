@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { Atom, Download, Eraser, FlaskConical, Minus, Music, Plus, Pause, Play, Shield, SkipForward, Upload, Volume2, VolumeX, ZoomIn } from 'lucide-react';
+import { Atom, Download, Eraser, FlaskConical, Minus, Music, Plus, Pause, Play, SkipForward, Upload, Volume2, VolumeX, ZoomIn } from 'lucide-react';
 import { musicOn, setMusic, setSound, soundOn, soundStart } from './sound';
 import { Tool, ViewMode } from './SimCanvas';
 import { cn } from '@project/components/lib/utils';
@@ -96,23 +96,18 @@ export default function Toolbar(p: Props) {
           className={cn('cs-press flex h-6 shrink-0 items-center gap-1 rounded-full border px-2 text-[11px] font-medium', expert ? 'border-primary bg-primary text-primary-foreground' : 'border-border text-muted-foreground hover:text-foreground')}>
           <FlaskConical className="h-3 w-3" />Expert
         </button>
-        <button onClick={() => {
-          const next = !unitsOpen;
-          setUnitsOpen(next);
-          p.setUnitType(next ? p.unitType ?? 'infantry' : null);
-          setTableOpen(false);
-        }} aria-pressed={unitsOpen} title="Deploy and configure combat units"
-          className={cn('cs-press flex h-6 shrink-0 items-center gap-1 rounded-full border px-2 text-[11px] font-medium', unitsOpen ? 'border-primary bg-primary text-primary-foreground' : 'border-border text-muted-foreground hover:text-foreground')}>
-          <Shield className="h-3 w-3" />Units
-        </button>
         {expert && <Mini title="Periodic table – all 118 elements (Esc closes)" onClick={() => setTableOpen((o) => !o)} active={tableOpen}><Atom className="h-3.5 w-3.5" /></Mini>}
         {CATEGORIES.filter(catShown).map((c) => (
-          <button key={c.id} data-tid={`cat:${c.id}`} onClick={() => { setQuery(''); p.setTab(c.id); }}
+          <button key={c.id} data-tid={`cat:${c.id}`} onClick={() => { setQuery(''); setUnitsOpen(false); p.setUnitType(null); p.setTab(c.id); }}
             className={cn('cs-press whitespace-nowrap rounded px-2.5 py-0.5 text-xs',
-              !q && p.tab === c.id ? 'bg-primary text-primary-foreground font-medium' : 'text-muted-foreground hover:text-foreground')}>
+              !q && !unitsOpen && p.tab === c.id ? 'bg-primary text-primary-foreground font-medium' : 'text-muted-foreground hover:text-foreground')}>
             {c.label}
           </button>
         ))}
+        <button data-tid="cat:units" onClick={() => { setQuery(''); setUnitsOpen(true); p.setUnitType(p.unitType ?? 'infantry'); setTableOpen(false); }} aria-pressed={unitsOpen} title="Deploy combat units (with the brush tool)"
+          className={cn('cs-press whitespace-nowrap rounded px-2.5 py-0.5 text-xs', unitsOpen ? 'bg-primary text-primary-foreground font-medium' : 'text-muted-foreground hover:text-foreground')}>
+          Units
+        </button>
         <input id="el-search" value={query} onChange={(e) => setQuery(e.target.value.slice(0, 30))} placeholder="Search…  ( / )" title="Search all materials by name, symbol or description (/) · Esc clears"
           onKeyDown={(e) => { if (e.key === 'Escape') { setQuery(''); (e.target as HTMLInputElement).blur(); } else if (e.key === 'Enter' && items[0]) { p.setUnitType(null); setUnitsOpen(false); p.setSelected(items[0].key); setQuery(''); (e.target as HTMLInputElement).blur(); } }}
           className="h-6 w-28 shrink-0 rounded border border-border bg-background px-1.5 text-[11px] placeholder:text-muted-foreground/60" />
@@ -186,7 +181,7 @@ export default function Toolbar(p: Props) {
               {label}
             </button>
           ))}
-          <span className="ml-auto text-[9px] text-muted-foreground">Click to deploy · aircraft fly where you click · soldiers parachute from high up</span>
+          <span className="ml-auto text-[9px] text-muted-foreground">Brush tool (B): click to deploy · aircraft fly where you click · soldiers parachute from high up</span>
         </div>
       )}
       {recents.length > 1 && !q && !unitsOpen && (

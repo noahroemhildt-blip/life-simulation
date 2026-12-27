@@ -14,13 +14,15 @@ export interface Crate { x: number; y: number; team: CombatTeam }
 export interface Noise { x: number; y: number; team: CombatTeam; loud: number }
 export interface Scene {
   fallen: Fallen[]; wrecks: Wreck[]; flags: Flag[]; crates: Crate[]; noise: Noise[];
+  /** Querschläger an Panzerung */
+  sparks: { x: number; y: number; t: number }[];
   waypoint: Partial<Record<CombatTeam, number>>; orders: Orders; time: number; ids: number;
 }
 
 const scenes = new WeakMap<CombatUnit[], Scene>();
 export const sceneOf = (units: CombatUnit[]) => {
   let s = scenes.get(units);
-  if (!s) scenes.set(units, (s = { fallen: [], wrecks: [], flags: [], crates: [], noise: [], waypoint: {}, orders: { ...DEFAULT_ORDERS }, time: 0, ids: 1 }));
+  if (!s) scenes.set(units, (s = { fallen: [], wrecks: [], flags: [], crates: [], noise: [], sparks: [], waypoint: {}, orders: { ...DEFAULT_ORDERS }, time: 0, ids: 1 }));
   return s;
 };
 export const dropScene = (units: CombatUnit[]) => { scenes.delete(units); };

@@ -4,7 +4,7 @@ import { drawSoldier, type Pose } from './soldier-art';
 import { drawChute, drawVehicle, IDLE } from './vehicle-art';
 import { isSolid, explode, chip, put, smoke, fire as flames } from './combat-world';
 import { ID } from './elements';
-import { UNIT_STATS, isSoldier, COMBAT_UNIT_LIMIT, type CombatKind, type CombatShot, type CombatTeam, type CombatUnit, type DeployKind, type Orders } from './combat-types';
+import { UNIT_STATS, isSoldier, canHarm, COMBAT_UNIT_LIMIT, type CombatKind, type CombatShot, type CombatTeam, type CombatUnit, type DeployKind, type Orders } from './combat-types';
 import { sceneOf, dropScene, type Scene } from './combat-scene';
 import { standAt } from './combat-path';
 import { isClear, occupied, midY, heightOf, bombRun, flyUnit, environment, findTarget, fire, think, resupply, captureFlags } from './combat-ai';
@@ -110,7 +110,7 @@ function damageAt(units: CombatUnit[], shot: CombatShot, x: number, y: number) {
     const dx = Math.max(0, Math.abs(unit.x - x) - stats.width * 0.35);
     const dy = Math.max(0, Math.abs(midY(unit) - y) - stats.height * 0.35);
     const d2 = dx * dx + dy * dy;
-    if (unit.team !== shot.team && d2 <= radius * radius) harm(unit, shot.damage);
+    if (unit.team !== shot.team && d2 <= radius * radius && canHarm(shot.ammo, unit.kind)) harm(unit, shot.damage);
     else if (d2 <= radius * radius * 9) unit.suppression = Math.min(120, (unit.suppression ?? 0) + 45);
   }
 }
@@ -127,6 +127,7 @@ function damageSmoke(sim: Sim, scene: Scene, u: CombatUnit) {
 /** Gefallene und Wracks weiterbewegen */
 function tickScene(sim: Sim, scene: Scene) {
   scene.time++;
+  scene.sparks = scene.sparks.filter((k) => ++k.t < 3);
   scene.fallen = scene.fallen.filter((f) => {
     if (f.y < sim.h - 1 && !isSolid(sim, Math.round(f.x), Math.floor(f.y))) f.y += 1; // in der Luft Getroffene fallen
     return ++f.age < FALLEN_TICKS;
@@ -183,6 +184,10 @@ export function tickCombat(sim: Sim, units: CombatUnit[], shots: CombatShot[], o
     // lahmer Rotor: sinkt langsam und zerschellt
     if (stats.air && unit.broken === 'drive' && unit.age % 4 === 0) { unit.y += 1; if (isSolid(sim, Math.round(unit.x), Math.round(unit.y))) unit.hp = 0; }
   }
+  for (const u of units) if (u.shot === 0 && MUZZLE[u.kind]) {
+    const [forward, height] = MUZZLE[u.kind]!, heavy = u.kind === 'tank' || u.kind === 'artillery';
+    if (heavy || scene.time % 3 === 0) smoke(sim, u.x + u.dir * (forward + 2), u.y - height, heavy ? 2 : 0.5, heavy ? 8 : 1, 0.3, -0.2, heavy ? 60 : 18);
+  }
   scene.noise.splice(0, heard); // jedes Geräusch ist für alle genau einen Schritt hörbar
   captureFlags(scene, units);
 
@@ -214,10 +219,12 @@ export function tickCombat(sim: Sim, units: CombatUnit[], shots: CombatShot[], o
         for (let cx = Math.max(0, Math.floor((gx - 20) / 16)); cx <= Math.min(cols - 1, Math.floor((gx + 20) / 16)) && !hit; cx++) {
           for (const j of buckets.get(cy * cols + cx) ?? []) {
             const target = units[j], ts = UNIT_STATS[target.kind];
-            if (target.team === shot.team) continue;
+            if (target.team === shot.team || (!shot.radius && target.kind === 'medic')) continue;
             const adx = Math.abs(target.x - shot.x), ady = Math.abs(midY(target) - shot.y);
             if (adx <= ts.width * 0.55 && ady <= heightOf(target) * (ts.air ? 0.6 : 0.65)) {
-              if (shot.radius) boom(); else harm(target, shot.damage);
+              if (shot.radius) boom();
+              else if (canHarm(shot.ammo, target.kind)) harm(target, shot.damage);
+              else scene.sparks.push({ x: shot.x, y: shot.y, t: 0 });
               hit = true; break;
             }
             // knapp vorbei: in Deckung zwingen
@@ -287,8 +294,45 @@ function drawShot(ctx: CanvasRenderingContext2D, shot: CombatShot, time: number)
     for (let d = 3; d >= 0; d -= 0.5) dot(d, '#23262b', d > 2.5 || d < 0.5 ? 1 : 2);
     dot(-1, '#d8452f', 1); dot(1.5, '#767f8c', 0.5, -0.5);
   } else {
-    for (let d = 3.5; d >= 0; d -= 0.5) dot(d, d < 1 ? '#ffffff' : teamColor(shot.team));
+    // Leuchtspur: hellgelbe Linie mit fast weißer Spitze
+    const tail = Math.min(12, Math.hypot(shot.x - (shot.ox ?? shot.x - ux * 12), shot.y - (shot.oy ?? shot.y - uy * 12)));
+    const base = ctx.globalAlpha;
+    for (let d = tail; d >= 0; d -= 0.5) {
+      ctx.globalAlpha = base * (d < 7 ? 1 : 0.5);
+      dot(d, d < 2 ? '#fffde0' : '#ffee55', d < 7 ? 1 : 0.5);
+    }
+    ctx.globalAlpha = base;
   }
+}
+
+/** Mündung im Bild: vorwärts und über den Füßen */
+const MUZZLE: Partial<Record<CombatKind, [number, number]>> = {
+  infantry: [6.5, 7.5], sniper: [10.5, 7], 'machine-gunner': [8, 7], engineer: [5.5, 5], rocketeer: [6.5, 8.5], grenadier: [5.5, 8],
+  tank: [18, 10.5], artillery: [14, 16], bunker: [14, 6], helicopter: [14, 3.5], drone: [6, 2.5], jet: [5, 1],
+};
+
+/** Mündungsfeuer: heller Kern, Flammenzunge nach vorn, Seitenzacken und Lichtschein; bei Kanonen viel größer */
+function drawFlash(ctx: CanvasRenderingContext2D, unit: CombatUnit) {
+  const muzzle = MUZZLE[unit.kind];
+  if (!muzzle || unit.shot === undefined || unit.shot > 1) return;
+  let [forward, height] = muzzle;
+  if (unit.stance === 'prone') height = 2.5; else if (unit.stance === 'crouch') height -= 2;
+  if (unit.kind === 'tank' && unit.up) height = 14;
+  const x = unit.x + unit.dir * forward, y = unit.y - height;
+  const size = (unit.kind === 'artillery' ? 3 : unit.kind === 'tank' ? 2.6 : unit.kind === 'machine-gunner' || unit.kind === 'bunker' ? 1.4 : 1) * (unit.shot === 0 ? 1 : 0.55);
+  const half = (v: number) => Math.round(v * 2) / 2;
+  const bar = (from: number, length: number, up: number, thick: number, color: string) =>
+    box(ctx, half(unit.dir > 0 ? x + from : x - from - length), half(y + up - thick / 2), Math.max(0.5, half(length)), Math.max(0.5, half(thick)), color);
+  const base = ctx.globalAlpha;
+  ctx.globalAlpha = base * 0.18; // Lichtschein, abgerundet aus zwei Lagen
+  bar(-size, 7 * size, 0, 3.5 * size, '#ffd54a');
+  bar(0, 4.5 * size, 0, 5.5 * size, '#ffd54a');
+  ctx.globalAlpha = base;
+  bar(0, 6 * size, 0, 1.5 * size, '#ff9a1f');
+  bar(0, 4 * size, 0, 2.5 * size, '#ffd54a');
+  bar(0.5 * size, 1.5 * size, -1.8 * size, 1, '#ffee55');
+  bar(0.5 * size, 1.5 * size, 1.8 * size, 1, '#ffee55');
+  bar(0, 2 * size, 0, 1.5 * size, '#ffffff');
 }
 
 const box = (ctx: CanvasRenderingContext2D, x: number, y: number, w: number, h: number, color: string) => { ctx.fillStyle = color; ctx.fillRect(x, y, w, h); };
@@ -357,6 +401,8 @@ export function drawCombat(ctx: CanvasRenderingContext2D, units: CombatUnit[], s
   ctx.globalAlpha = 1;
   for (const unit of units) drawUnit(ctx, unit);
   for (const shot of shots) drawShot(ctx, shot, scene.time);
+  for (const unit of units) drawFlash(ctx, unit);
+  for (const k of scene.sparks) for (const [dx, dy] of [[0, 0], [-1, -1], [1, -1.5], [1.5, 0.5]]) box(ctx, Math.round((k.x + dx * k.t) * 2) / 2, Math.round((k.y + dy * k.t) * 2) / 2, 0.5, 0.5, k.t < 2 ? '#fff6a0' : '#ff9a1f');
   ctx.restore();
   return units.length > 0 || shots.length > 0 || scene.fallen.length > 0 || scene.wrecks.length > 0 || scene.flags.length > 0 || scene.crates.length > 0
     || scene.waypoint[1] !== undefined || scene.waypoint[2] !== undefined;
