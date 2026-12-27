@@ -8,7 +8,7 @@ import { LOGIC_KINDS, Rule } from '../sim/logic';
 import LogicPanel from './LogicPanel';
 import Mini from './Mini';
 import PeriodicTable from './PeriodicTable';
-import type { CombatKind, CombatTeam } from '../sim/warfare';
+import type { CombatTeam, DeployKind, OrderMode, Orders } from '../sim/warfare';
 
 const VIEWS: { id: ViewMode; label: string; title: string }[] = [
   { id: 'normal', label: 'N', title: 'Normal' },
@@ -34,7 +34,8 @@ interface Props {
   expert: boolean; setExpert: (v: boolean) => void;
   /** Zoom per Knopf (ohne Mausrad/Pinch) */
   zoomBy: (f: number) => void;
-  unitType: CombatKind | null; setUnitType: (kind: CombatKind | null) => void;
+  unitType: DeployKind | null; setUnitType: (kind: DeployKind | null) => void;
+  orders: Orders; setOrder: (team: CombatTeam, mode: OrderMode) => void;
   unitTeam: CombatTeam; setUnitTeam: (team: CombatTeam) => void;
 }
 
@@ -159,6 +160,9 @@ export default function Toolbar(p: Props) {
             ['sniper', 'Sniper'],
             ['machine-gunner', 'Machine gunner'],
             ['rocketeer', 'Rocket trooper'],
+            ['grenadier', 'Grenadier'],
+            ['medic', 'Medic'],
+            ['engineer', 'Engineer'],
             ['tank', 'Tank'],
             ['artillery', 'Artillery'],
             ['bunker', 'Bunker'],
@@ -166,9 +170,19 @@ export default function Toolbar(p: Props) {
             ['helicopter', 'Helicopter'],
             ['jet', 'Fighter jet'],
             ['bomber', 'Bomber'],
+            ['flag', 'Capture flag'],
+            ['supply', 'Supply crate'],
           ] as const).map(([kind, label]) => (
             <button key={kind} onClick={() => p.setUnitType(kind)} aria-pressed={p.unitType === kind}
               className={cn('rounded border px-2 py-1 text-[10px]', p.unitType === kind ? 'border-primary bg-primary/15 text-primary' : 'border-border text-muted-foreground hover:text-foreground')}>
+              {label}
+            </button>
+          ))}
+          <span className="mx-1 h-4 w-px bg-border" />
+          <span className="mr-1 font-mono text-[9px] uppercase tracking-wider text-muted-foreground">Orders</span>
+          {([['attack', 'Attack'], ['hold', 'Hold'], ['retreat', 'Retreat'], ['move', 'Waypoint']] as const).map(([mode, label]) => (
+            <button key={mode} onClick={() => { p.setOrder(p.unitTeam, mode); if (mode === 'move') p.setUnitType('waypoint'); }} aria-pressed={p.orders[p.unitTeam] === mode}
+              className={cn('rounded border px-2 py-1 text-[10px]', p.orders[p.unitTeam] === mode ? 'border-primary bg-primary/15 text-primary' : 'border-border text-muted-foreground hover:text-foreground')}>
               {label}
             </button>
           ))}

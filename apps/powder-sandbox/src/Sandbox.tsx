@@ -12,7 +12,7 @@ import { loadTune } from './sim/tuning';
 import { ELEMENTS } from './sim/elements';
 import Tutorial, { loadTutorial, restartTutorial } from './components/Tutorial';
 import { Ctx, GameEvent, worldCounts } from './game/tutorial';
-import type { CombatKind, CombatTeam } from './sim/warfare';
+import { DEFAULT_ORDERS, type CombatTeam, type DeployKind, type OrderMode, type Orders } from './sim/combat-types';
 import { MAX_PIXELS } from './sim/worldformat';
 
 // Physik-Regler (Zahnrad → Physics tuning): gespeicherte Werte vor dem ersten Schritt übernehmen
@@ -46,8 +46,10 @@ export default function Sandbox({ onMenu }: { onMenu: () => void }) {
   const initSlot = `${wl.cur}.sandbox`;
   const [tab, setTabRaw] = useState<Category>(() => (loadUi(initSlot).tab as Category) || 'powder');
   const [selected, setSelected] = useState(() => loadUi(initSlot).selected || 'SAND');
-  const [unitType, setUnitType] = useState<CombatKind | null>(null);
+  const [unitType, setUnitType] = useState<DeployKind | null>(null);
   const [unitTeam, setUnitTeam] = useState<CombatTeam>(1);
+  const [orders, setOrders] = useState<Orders>(DEFAULT_ORDERS);
+  const setOrder = (team: CombatTeam, mode: OrderMode) => setOrders((o) => ({ ...o, [team]: mode }));
   const [logicCfg, setLogicCfg] = useState<Record<string, Rule>>(() => Object.fromEntries(LOGIC_KINDS.map((k) => [k, defaultRule(k)])));
   const [tool, setTool] = useState<Tool>('brush');
   const [size, setSizeState] = useState(4);
@@ -103,7 +105,7 @@ export default function Sandbox({ onMenu }: { onMenu: () => void }) {
   const worldRef = useRef(world);
   worldRef.current = world;
 
-  useEffect(() => { Object.assign(controls.current, { edges, airMode, selected, tool, size, paused, view, gfx: gfxEff, logicRule: logicCfg[selected], unitType, unitTeam }); }, [edges, airMode, selected, tool, size, paused, view, gfxEff, logicCfg, unitType, unitTeam]);
+  useEffect(() => { Object.assign(controls.current, { edges, airMode, selected, tool, size, paused, view, gfx: gfxEff, logicRule: logicCfg[selected], unitType, unitTeam, orders }); }, [orders, edges, airMode, selected, tool, size, paused, view, gfxEff, logicCfg, unitType, unitTeam]);
 
   const setSize = useCallback((n: number) => setSizeState(Math.max(1, Math.min(30, n))), []);
   const bumpSize = useCallback((d: number) => setSizeState((s) => Math.max(1, Math.min(30, s + d))), []);
@@ -289,7 +291,7 @@ export default function Sandbox({ onMenu }: { onMenu: () => void }) {
           tool={tool} setTool={setTool} clear={clear} seed={seed} setSeed={setSeed} generate={generate} generateDesert={generateDesert} world={world} applyWorld={applyWorld} gfx={gfxEff} setGfx={setGfx} edges={edges} setEdges={setEdges} />
       </div>
       <Toolbar expert={expert} setExpert={setExpert} key={slot} zoomBy={(f) => { controls.current.zoomBy = f; }} recentKey={`cellsibar.recent.${slot || 'x'}`} tool={tool} setTool={setTool} resetZoom={() => { controls.current.zoomReset = true; }} tab={tab} setTab={setTab} selected={selected} setSelected={pick}
-        unitType={unitType} setUnitType={setUnitType} unitTeam={unitTeam} setUnitTeam={setUnitTeam}
+        unitType={unitType} setUnitType={setUnitType} unitTeam={unitTeam} setUnitTeam={setUnitTeam} orders={orders} setOrder={setOrder}
         logicCfg={logicCfg} setLogicCfg={(k, r) => setLogicCfg((c) => ({ ...c, [k]: r }))}
         size={size} setSize={setSize} paused={paused} togglePause={() => setPaused((p) => !p)}
         step={step} exportSave={exportSave} importSave={importSave} help={() => setHelpOpen(true)} view={view} setView={setViewG} />
