@@ -27,6 +27,9 @@ export interface CombatUnit {
   ammo?: number; mag?: number; dry?: number; broken?: 'drive' | 'weapon';
   seen?: { x: number; y: number; t: number };
   cover?: number; fleeing?: number; built?: boolean; step?: number;
+  /** Wegsuche, laufender Sprung, Stau hinter Kameraden */
+  path?: { x: number; y: number }[]; goal?: number; repath?: number; stuck?: number;
+  jump?: { x0: number; y0: number; x1: number; y1: number; t: number };
 }
 
 export type Ammo = 'bullet' | 'shell' | 'rocket' | 'arty' | 'bomb' | 'grenade';

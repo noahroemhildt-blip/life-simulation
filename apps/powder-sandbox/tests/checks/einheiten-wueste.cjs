@@ -185,3 +185,15 @@ test('Seed erzeugt eine hügelige, scrollbare Wüste mit Hütten und Palmen', ()
   assert(a.type.includes(ID.WOOD), 'palms should generate');
   assert(a.type.includes(ID.CLAY), 'ruined structures should generate');
 });
+
+test('Wegsuche: über Buckel, Stufen und Lücken', () => {
+  const s = flat(300, 140);
+  for (let x = 60; x < 110; x++) for (let n = 1; n <= (x * 7) % 4; n++) s.sim.place((s.ground - n) * s.sim.w + x, ID.STNE); // Buckel
+  for (let x = 120; x < 140; x++) for (let y = s.ground - 10; y < s.ground; y++) s.sim.place(y * s.sim.w + x, ID.STNE); // Mauerrest
+  for (let x = 170; x < 180; x++) for (let y = s.ground; y < s.sim.h; y++) s.sim.place(y * s.sim.w + x, 0); // Graben
+  spawnCombatUnit(s.sim, s.units, 'infantry', 1, 30, s.ground);
+  spawnCombatUnit(s.sim, s.units, 'waypoint', 1, 230, 50);
+  for (let i = 0; i < 700; i++) tickCombat(s.sim, s.units, s.shots, { 1: 'move', 2: 'attack' });
+  assert(Math.abs(s.units[0].x - 230) < 6, `angekommen: ${s.units[0].x} ${s.units[0].y}`);
+  assert.equal(s.units[0].y, s.ground);
+});
