@@ -17,7 +17,7 @@ import type { GfxOptions } from './gfx';
 import { GpuGfx, initWebGPU } from './gfx-gpu';
 import { GpuAir } from './airgpu';
 import type { GpuResources } from './gfx-gpu';
-import { COMBAT_UNIT_LIMIT, drawCombat, spawnCombatUnit, tickCombat } from '../sim/warfare';
+import { COMBAT_UNIT_LIMIT, clearCombat, drawCombat, spawnCombatUnit, tickCombat } from '../sim/warfare';
 import type { CombatKind, CombatShot, CombatTeam, CombatUnit } from '../sim/warfare';
 import { generateDesertWorld } from '../sim/desert-worldgen';
 
@@ -185,22 +185,6 @@ export default function SimCanvas({ controls, onStatus, onSize, onNotice, onFxAu
     warmUp(); // einmalig: gängige Code-Pfade der Simulation vorab heißlaufen lassen (kein Ruckeln beim ersten Malen)
     let sim = simRef.current ?? new Sim(WORLD_W, WORLD_H);
     simRef.current = sim;
-    let tankSprite: HTMLCanvasElement | null = null;
-    const tankSheet = new Image();
-    tankSheet.onload = () => {
-      const sprite = document.createElement('canvas');
-      sprite.width = 68; sprite.height = 34;
-      const sctx = sprite.getContext('2d', { willReadFrequently: true })!;
-      sctx.drawImage(tankSheet, 12, 17, 68, 34, 0, 0, 68, 34);
-      const pixels = sctx.getImageData(0, 0, sprite.width, sprite.height);
-      for (let i = 0; i < pixels.data.length; i += 4) {
-        const r = pixels.data[i], g = pixels.data[i + 1], b = pixels.data[i + 2];
-        if (Math.max(r, g, b) - Math.min(r, g, b) < 7 && r > 100 && r < 155) pixels.data[i + 3] = 0;
-      }
-      sctx.putImageData(pixels, 0, 0);
-      tankSprite = sprite;
-    };
-    tankSheet.src = new URL('../assets/tank-spritesheet.png', import.meta.url).href;
     const T = toolsRef.current;
     let pasteCv: HTMLCanvasElement | null = null, pasteSrc: Clip | null = null;
     // Luft als Strömungsmodell auf der GPU (nur mit WebGPU); ?air=cpu erzwingt die CPU-Luft
@@ -299,7 +283,7 @@ export default function SimCanvas({ controls, onStatus, onSize, onNotice, onFxAu
       overlay.width = sim.w; overlay.height = sim.h;
       for (const el of [canvas, overlay, combatCanvas, stage]) { el.style.width = `${cw}px`; el.style.height = `${ch}px`; }
       img = new ImageData(sim.w, sim.h);
-      combatCanvas.width = sim.w; combatCanvas.height = sim.h;
+      combatCanvas.width = sim.w * 2; combatCanvas.height = sim.h * 2; // doppelt so fein für die Einheitenbilder
       combatDrawn = false;
       cursorKey = '';
       resetZoom();
@@ -310,7 +294,7 @@ export default function SimCanvas({ controls, onStatus, onSize, onNotice, onFxAu
     /** Replaces the running simulation (used by import) */
     const adopt = (ns: Sim) => {
       sim = ns; simRef.current = ns; attachAir(ns);
-      combatUnits.current.length = 0; combatShots.current.length = 0;
+      clearCombat(combatUnits.current, combatShots.current);
       T.hist.clear(); T.sel = null; T.paste = null; cursorKey = ''; emitStatus();
       resetExportMemory();
       pointer.down = false; pointer.x = -1; pointer.lx = -1; pointer.ly = -1;
@@ -379,7 +363,7 @@ export default function SimCanvas({ controls, onStatus, onSize, onNotice, onFxAu
       }
       if (controls.current.unitType && e.button === 0) {
         if (!spawnCombatUnit(sim, combatUnits.current, controls.current.unitType, controls.current.unitTeam ?? 1, pointer.x, pointer.y)) {
-          onNotice(`Deployment failed: place on open ground (unit limit ${COMBAT_UNIT_LIMIT})`);
+          onNotice(`Deployment failed: no free space here (unit limit ${COMBAT_UNIT_LIMIT})`);
         }
         cursorKey = '';
         return;
@@ -587,11 +571,11 @@ export default function SimCanvas({ controls, onStatus, onSize, onNotice, onFxAu
         }
         emitStatus();
       }
-      if (c.clear) { T.hist.push(sim); sim.clearAll(); combatUnits.current.length = 0; combatShots.current.length = 0; c.clear = false; emitStatus(); }
+      if (c.clear) { T.hist.push(sim); sim.clearAll(); clearCombat(combatUnits.current, combatShots.current); c.clear = false; emitStatus(); }
       if (c.generate !== null) {
         T.hist.push(sim); emitStatus();
         const seed = generateWorld(sim, c.generate > 0 ? c.generate : undefined);
-        combatUnits.current.length = 0; combatShots.current.length = 0;
+        clearCombat(combatUnits.current, combatShots.current);
         c.generate = null;
         onNotice(`World generated · seed ${seed}`);
         c.gameEvent?.('generate');
@@ -599,7 +583,7 @@ export default function SimCanvas({ controls, onStatus, onSize, onNotice, onFxAu
       if (c.generateDesert !== null && c.generateDesert !== undefined) {
         T.hist.push(sim); emitStatus();
         const seed = generateDesertWorld(sim, c.generateDesert > 0 ? c.generateDesert : undefined);
-        combatUnits.current.length = 0; combatShots.current.length = 0;
+        clearCombat(combatUnits.current, combatShots.current);
         c.generateDesert = null;
         onNotice(`Desert generated · seed ${seed} · ${sim.w}×${sim.h}`);
         c.gameEvent?.('generate');
@@ -657,9 +641,10 @@ export default function SimCanvas({ controls, onStatus, onSize, onNotice, onFxAu
       } else if (ctx2d) ctx2d.putImageData(img, 0, 0);
       drawOverlay();
       if (combatUnits.current.length || combatShots.current.length || combatDrawn) {
+        combatCtx.setTransform(1, 0, 0, 1, 0, 0);
         combatCtx.clearRect(0, 0, combatCanvas.width, combatCanvas.height);
-        drawCombat(combatCtx, combatUnits.current, combatShots.current, tankSprite);
-        combatDrawn = combatUnits.current.length > 0 || combatShots.current.length > 0;
+        combatCtx.setTransform(2, 0, 0, 2, 0, 0); combatCtx.imageSmoothingEnabled = false;
+        combatDrawn = drawCombat(combatCtx, combatUnits.current, combatShots.current);
       }
       frames++;
       { const tn = performance.now(); if (tn - lastGameTick > 500) { lastGameTick = tn; try { controls.current.gameTick?.(sim); } catch { /* Kampagne darf die Simulation nie stoppen */ } } } // zeitgesteuert: frames wird alle 400 ms auf 0 gesetzt
