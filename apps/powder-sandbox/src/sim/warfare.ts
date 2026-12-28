@@ -4,10 +4,10 @@ import { drawSoldier, type Pose } from './soldier-art';
 import { drawChute, drawVehicle, IDLE } from './vehicle-art';
 import { isSolid, explode, chip, put, smoke, fire as flames } from './combat-world';
 import { ID } from './elements';
-import { UNIT_STATS, isSoldier, canHarm, COMBAT_UNIT_LIMIT, type CombatKind, type CombatShot, type CombatTeam, type CombatUnit, type DeployKind, type Orders } from './combat-types';
+import { UNIT_STATS, SQUADS, VEHICLE_NAMES, isSoldier, canHarm, COMBAT_UNIT_LIMIT, type SquadId, type SquadInfo, type OrderMode, type CombatKind, type CombatShot, type CombatTeam, type CombatUnit, type DeployKind, type Orders } from './combat-types';
 import { sceneOf, dropScene, type Scene } from './combat-scene';
 import { standAt } from './combat-path';
-import { isClear, occupied, midY, heightOf, bombRun, flyUnit, environment, findTarget, fire, think, resupply, captureFlags } from './combat-ai';
+import { isClear, occupied, midY, heightOf, bombRun, flyUnit, environment, findTarget, fire, think, resupply, captureFlags, orderOf } from './combat-ai';
 
 export * from './combat-types';
 
@@ -46,7 +46,12 @@ function ground(sim: Sim, x: number, y: number) {
 export function spawnCombatUnit(sim: Sim, units: CombatUnit[], kind: DeployKind, team: CombatTeam, x: number, y: number): boolean {
   const scene = sceneOf(units);
   x = Math.max(6, Math.min(sim.w - 7, Math.round(x)));
-  if (kind === 'waypoint') { scene.waypoint[team] = x; return true; }
+  if (kind === 'waypoint') {
+    // ist ein Trupp angetippt, gilt der Zielpunkt nur für ihn
+    if (scene.selected !== undefined && units.some((u) => u.squad === scene.selected)) commandSquad(units, scene.selected, 'move', x);
+    else scene.waypoint[team] = x;
+    return true;
+  }
   if (kind === 'flag') {
     if (scene.flags.length >= FLAG_LIMIT) return false;
     scene.flags.push({ x, y: ground(sim, x, y), capture: 0, owner: 0 });
@@ -57,10 +62,64 @@ export function spawnCombatUnit(sim: Sim, units: CombatUnit[], kind: DeployKind,
     scene.crates.push({ x, y: ground(sim, x, y), team });
     return true;
   }
+  if (kind in SQUADS) return spawnSquad(sim, units, kind as SquadId, team, x, y);
+  return spawnOne(sim, units, kind as CombatKind, team, x, y);
+}
+
+/** einen ganzen Trupp nebeneinander absetzen */
+function spawnSquad(sim: Sim, units: CombatUnit[], group: SquadId, team: CombatTeam, x: number, y: number) {
+  const members = SQUADS[group].members;
+  if (units.length + members.length > COMBAT_UNIT_LIMIT) return false;
+  const squad = sceneOf(units).ids++;
+  let placed = 0;
+  members.forEach((kind, slot) => {
+    if (!spawnOne(sim, units, kind, team, x + (slot - (members.length - 1) / 2) * 10, y)) return;
+    Object.assign(units[units.length - 1], { squad, group, slot }); placed++;
+  });
+  return placed > 0;
+}
+
+/** Trupps für die Oberfläche (Fahrzeuge zählen als eigener Trupp) */
+export function listSquads(units: CombatUnit[]): SquadInfo[] {
+  const scene = sceneOf(units), map = new Map<number, SquadInfo>();
+  for (const u of units) {
+    const id = u.squad ?? u.id!;
+    let s = map.get(id);
+    if (!s) map.set(id, (s = { id, team: u.team, name: u.group ? SQUADS[u.group].name : VEHICLE_NAMES[u.kind] ?? u.kind, count: 0, hp: 0, max: 0, order: orderOf(scene, u) }));
+    s.count++; s.hp += Math.max(0, u.hp); s.max += UNIT_STATS[u.kind].hp;
+  }
+  return [...map.values()];
+}
+
+export function selectSquad(units: CombatUnit[], id: number | null) { sceneOf(units).selected = id ?? undefined; }
+
+/** Befehl an einen einzelnen Trupp */
+export function commandSquad(units: CombatUnit[], id: number, order: OrderMode, x?: number) {
+  const inBunker = new Set<number>();
+  for (const u of units) {
+    if ((u.squad ?? u.id) !== id) continue;
+    u.order = order; u.wp = x; u.path = undefined; u.post = undefined; u.cover = undefined; u.seen = undefined;
+    if (order === 'hold') u.built = false; // Pioniere bauen an der neuen Stelle
+    if (u.inside !== undefined && order !== 'hold' && order !== 'bunker') { inBunker.add(u.inside); leaveBunker(units, u); }
+  }
+  for (const b of units) if (inBunker.has(b.id!)) b.garrison = undefined;
+}
+
+/** hinten aus dem Bunker treten */
+function leaveBunker(units: CombatUnit[], u: CombatUnit) {
+  const bunker = units.find((b) => b.id === u.inside);
+  u.inside = undefined;
+  if (bunker) u.x = bunker.x - bunker.dir * (16 + (u.slot ?? 0) * 5);
+}
+
+function spawnOne(sim: Sim, units: CombatUnit[], kind: CombatKind, team: CombatTeam, x: number, y: number): boolean {
+  const scene = sceneOf(units);
+  x = Math.max(6, Math.min(sim.w - 7, Math.round(x)));
   if (units.length >= COMBAT_UNIT_LIMIT) return false;
   const { width, height, air, hp } = UNIT_STATS[kind];
   const add = (ux: number, uy: number, extra?: Partial<CombatUnit>) => {
-    units.push({ kind, team, x: ux, y: uy, dir: teamDir(units, team), hp, cooldown: 0, id: scene.ids++, ...extra });
+    const id = scene.ids++;
+    units.push({ kind, team, x: ux, y: uy, dir: teamDir(units, team), hp, cooldown: 0, id, squad: id, ...extra });
     if (!air && !extra?.chute) smoke(sim, ux, uy - 1, width / 2, 6, 0.3, -0.1, 40);
     return true;
   };
@@ -106,6 +165,7 @@ function harm(unit: CombatUnit, damage: number) {
 function damageAt(units: CombatUnit[], shot: CombatShot, x: number, y: number) {
   const radius = Math.max(1, shot.radius);
   for (const unit of units) {
+    if (unit.inside !== undefined) continue;
     const stats = UNIT_STATS[unit.kind];
     const dx = Math.max(0, Math.abs(unit.x - x) - stats.width * 0.35);
     const dy = Math.max(0, Math.abs(midY(unit) - y) - stats.height * 0.35);
@@ -171,6 +231,15 @@ export function tickCombat(sim: Sim, units: CombatUnit[], shots: CombatShot[], o
     unit.age = (unit.age ?? 0) + 1;
     if (unit.shot !== undefined) unit.shot++;
     if (unit.chute) { fallChute(sim, unit); continue; }
+    if (unit.inside !== undefined) {
+      // Bunker zerstört: herausgeschleudert und verletzt
+      const bunker = units.find((b) => b.id === unit.inside && b.hp > 0);
+      if (!bunker) { unit.inside = undefined; harm(unit, 1); continue; }
+      unit.x = bunker.x; unit.y = bunker.y;
+      resupply(scene, unit);
+      think(sim, scene, units, unit, shots);
+      continue;
+    }
     if (!environment(sim, unit, scene)) continue;
     resupply(scene, unit);
     damageSmoke(sim, scene, unit);
@@ -184,6 +253,10 @@ export function tickCombat(sim: Sim, units: CombatUnit[], shots: CombatShot[], o
     // lahmer Rotor: sinkt langsam und zerschellt
     if (stats.air && unit.broken === 'drive' && unit.age % 4 === 0) { unit.y += 1; if (isSolid(sim, Math.round(unit.x), Math.round(unit.y))) unit.hp = 0; }
   }
+  for (const b of units) if (b.garrison !== undefined && !units.some((u) => (u.squad ?? u.id) === b.garrison && ['hold', 'bunker'].includes(orderOf(scene, u)))) b.garrison = undefined;
+  // zerschossene Sandsäcke verschwinden
+  for (const bag of scene.bags) bag.cells = bag.cells.filter((c) => isSolid(sim, c.x, c.y));
+  scene.bags = scene.bags.filter((bag) => bag.cells.length > 6);
   for (const u of units) if (u.shot === 0 && MUZZLE[u.kind]) {
     const [forward, height] = MUZZLE[u.kind]!, heavy = u.kind === 'tank' || u.kind === 'artillery';
     if (heavy || scene.time % 3 === 0) smoke(sim, u.x + u.dir * (forward + 2), u.y - height, heavy ? 2 : 0.5, heavy ? 8 : 1, 0.3, -0.2, heavy ? 60 : 18);
@@ -219,9 +292,11 @@ export function tickCombat(sim: Sim, units: CombatUnit[], shots: CombatShot[], o
         for (let cx = Math.max(0, Math.floor((gx - 20) / 16)); cx <= Math.min(cols - 1, Math.floor((gx + 20) / 16)) && !hit; cx++) {
           for (const j of buckets.get(cy * cols + cx) ?? []) {
             const target = units[j], ts = UNIT_STATS[target.kind];
-            if (target.team === shot.team || (!shot.radius && target.kind === 'medic')) continue;
+            if (target.team === shot.team || target.inside !== undefined || (!shot.radius && target.kind === 'medic')) continue;
             const adx = Math.abs(target.x - shot.x), ady = Math.abs(midY(target) - shot.y);
-            if (adx <= ts.width * 0.55 && ady <= heightOf(target) * (ts.air ? 0.6 : 0.65)) {
+            // Soldaten nur bei echtem Körpertreffer, Fahrzeuge in ganzer Breite
+            const person = isSoldier(target.kind) && !shot.radius;
+            if (adx <= (person ? 2 : ts.width * 0.55) && ady <= heightOf(target) * (person ? 0.5 : ts.air ? 0.6 : 0.65)) {
               if (shot.radius) boom();
               else if (canHarm(shot.ammo, target.kind)) harm(target, shot.damage);
               else scene.sparks.push({ x: shot.x, y: shot.y, t: 0 });
@@ -268,7 +343,7 @@ export function soldierPose(u: CombatUnit): [Pose, number] {
   return ['idle', Math.floor((u.age ?? 0) / 12)];
 }
 
-const teamColor = (team: CombatTeam) => team === 1 ? '#53cfff' : '#ff914f';
+const teamColor = (team: CombatTeam) => team === 1 ? '#53cfff' : '#ff4a4a';
 
 function drawShot(ctx: CanvasRenderingContext2D, shot: CombatShot, time: number) {
   const len = Math.hypot(shot.vx, shot.vy) || 1, ux = shot.vx / len, uy = shot.vy / len;
@@ -295,7 +370,7 @@ function drawShot(ctx: CanvasRenderingContext2D, shot: CombatShot, time: number)
     dot(-1, '#d8452f', 1); dot(1.5, '#767f8c', 0.5, -0.5);
   } else {
     // Leuchtspur: hellgelbe Linie mit fast weißer Spitze
-    const tail = Math.min(12, Math.hypot(shot.x - (shot.ox ?? shot.x - ux * 12), shot.y - (shot.oy ?? shot.y - uy * 12)));
+    const tail = Math.min(18, Math.hypot(shot.x - (shot.ox ?? shot.x - ux * 18), shot.y - (shot.oy ?? shot.y - uy * 18)));
     const base = ctx.globalAlpha;
     for (let d = tail; d >= 0; d -= 0.5) {
       ctx.globalAlpha = base * (d < 7 ? 1 : 0.5);
@@ -316,7 +391,8 @@ function drawFlash(ctx: CanvasRenderingContext2D, unit: CombatUnit) {
   const muzzle = MUZZLE[unit.kind];
   if (!muzzle || unit.shot === undefined || unit.shot > 1) return;
   let [forward, height] = muzzle;
-  if (unit.stance === 'prone') height = 2.5; else if (unit.stance === 'crouch') height -= 2;
+  if (unit.inside !== undefined) { forward = 14; height = 6; }
+  else if (unit.stance === 'prone') height = 2.5; else if (unit.stance === 'crouch') height -= 2;
   if (unit.kind === 'tank' && unit.up) height = 14;
   const x = unit.x + unit.dir * forward, y = unit.y - height;
   const size = (unit.kind === 'artillery' ? 3 : unit.kind === 'tank' ? 2.6 : unit.kind === 'machine-gunner' || unit.kind === 'bunker' ? 1.4 : 1) * (unit.shot === 0 ? 1 : 0.55);
@@ -338,6 +414,13 @@ function drawFlash(ctx: CanvasRenderingContext2D, unit: CombatUnit) {
 const box = (ctx: CanvasRenderingContext2D, x: number, y: number, w: number, h: number, color: string) => { ctx.fillStyle = color; ctx.fillRect(x, y, w, h); };
 
 function drawMarks(ctx: CanvasRenderingContext2D, scene: Scene) {
+  // Sandsäcke: über jedes noch stehende Pixel ein Stück Sack mit Naht
+  for (const bag of scene.bags) for (const c of bag.cells) {
+    const row = bag.y - c.y, seam = (c.x + (row >> 1) * 2) % 4 === 0;
+    box(ctx, c.x, c.y, 1, 1, seam ? '#6f5a37' : '#b89a66');
+    if (!seam && row % 2 === 0) box(ctx, c.x, c.y, 1, 0.5, '#d8bd86');
+    else box(ctx, c.x, c.y + 0.5, 1, 0.5, '#94794c');
+  }
   for (const f of scene.flags) {
     const color = f.owner ? teamColor(f.owner) : '#d8d8d0';
     // das Tuch steigt mit dem Fortschritt der Eroberung am Mast
@@ -382,6 +465,16 @@ function drawUnit(ctx: CanvasRenderingContext2D, unit: CombatUnit) {
   box(ctx, Math.round(unit.x) - 1, top - 2, 3, 1, teamColor(unit.team));
 }
 
+function glow(ctx: CanvasRenderingContext2D, unit: CombatUnit, time: number) {
+  const { width, height } = UNIT_STATS[unit.kind], base = ctx.globalAlpha, pulse = (time % 20) / 20;
+  for (let ring = 3; ring >= 1; ring--) {
+    ctx.globalAlpha = base * (0.12 + 0.06 * (1 - pulse));
+    box(ctx, Math.round(unit.x - width / 2 - ring), Math.round(unit.y - height - ring), width + ring * 2, height + ring * 2, '#ffe866');
+  }
+  ctx.globalAlpha = base;
+  box(ctx, Math.round(unit.x - width / 2), Math.round(unit.y), width, 1, '#fff27a');
+}
+
 /** Zeichnet in Weltkoordinaten (die Zeichenfläche ist doppelt so fein). true = es ist etwas zu sehen */
 export function drawCombat(ctx: CanvasRenderingContext2D, units: CombatUnit[], shots: CombatShot[]): boolean {
   const scene = sceneOf(units);
@@ -399,11 +492,15 @@ export function drawCombat(ctx: CanvasRenderingContext2D, units: CombatUnit[], s
     drawVehicle(ctx, w.kind, w.team, { ...IDLE, wreck: true, phase: w.falling ? w.age : 0, tilt }, w.x, w.y + (air && !w.falling ? 2 : 0), w.dir);
   }
   ctx.globalAlpha = 1;
-  for (const unit of units) drawUnit(ctx, unit);
+  for (const unit of units) {
+    // angetippter Trupp leuchtet (im Bunker: der Bunker)
+    if (scene.selected !== undefined && (unit.squad === scene.selected || unit.garrison === scene.selected) && unit.inside === undefined) glow(ctx, unit, scene.time);
+    if (unit.inside === undefined) drawUnit(ctx, unit);
+  }
   for (const shot of shots) drawShot(ctx, shot, scene.time);
   for (const unit of units) drawFlash(ctx, unit);
   for (const k of scene.sparks) for (const [dx, dy] of [[0, 0], [-1, -1], [1, -1.5], [1.5, 0.5]]) box(ctx, Math.round((k.x + dx * k.t) * 2) / 2, Math.round((k.y + dy * k.t) * 2) / 2, 0.5, 0.5, k.t < 2 ? '#fff6a0' : '#ff9a1f');
   ctx.restore();
-  return units.length > 0 || shots.length > 0 || scene.fallen.length > 0 || scene.wrecks.length > 0 || scene.flags.length > 0 || scene.crates.length > 0
+  return units.length > 0 || shots.length > 0 || scene.fallen.length > 0 || scene.wrecks.length > 0 || scene.flags.length > 0 || scene.crates.length > 0 || scene.bags.length > 0
     || scene.waypoint[1] !== undefined || scene.waypoint[2] !== undefined;
 }

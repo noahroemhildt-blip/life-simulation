@@ -11,18 +11,21 @@ export interface Wreck { kind: Vehicle; team: CombatTeam; x: number; y: number; 
 /** capture: -100 (Team 2) … 100 (Team 1) */
 export interface Flag { x: number; y: number; capture: number; owner: 0 | CombatTeam }
 export interface Crate { x: number; y: number; team: CombatTeam }
+export interface Bag { id: number; x: number; y: number; dir: -1 | 1; team: CombatTeam; cells: { x: number; y: number }[] }
 export interface Noise { x: number; y: number; team: CombatTeam; loud: number }
 export interface Scene {
   fallen: Fallen[]; wrecks: Wreck[]; flags: Flag[]; crates: Crate[]; noise: Noise[];
   /** Querschläger an Panzerung */
   sparks: { x: number; y: number; t: number }[];
-  waypoint: Partial<Record<CombatTeam, number>>; orders: Orders; time: number; ids: number;
+  waypoint: Partial<Record<CombatTeam, number>>;
+  /** Sandsackstellungen der Pioniere (Pixel, die noch stehen) und der angetippte Trupp */
+  bags: Bag[]; selected?: number; orders: Orders; time: number; ids: number;
 }
 
 const scenes = new WeakMap<CombatUnit[], Scene>();
 export const sceneOf = (units: CombatUnit[]) => {
   let s = scenes.get(units);
-  if (!s) scenes.set(units, (s = { fallen: [], wrecks: [], flags: [], crates: [], noise: [], sparks: [], waypoint: {}, orders: { ...DEFAULT_ORDERS }, time: 0, ids: 1 }));
+  if (!s) scenes.set(units, (s = { fallen: [], wrecks: [], flags: [], crates: [], noise: [], sparks: [], bags: [], waypoint: {}, orders: { ...DEFAULT_ORDERS }, time: 0, ids: 1 }));
   return s;
 };
 export const dropScene = (units: CombatUnit[]) => { scenes.delete(units); };

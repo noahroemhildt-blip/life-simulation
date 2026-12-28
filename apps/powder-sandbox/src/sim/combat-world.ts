@@ -106,8 +106,10 @@ export function crush(sim: Sim, x: number, feet: number, dir: 1 | -1, reach: num
 
 /** Sandsäcke: ein kleiner Wall aus echtem Lehm vor dem Pionier */
 export function sandbags(sim: Sim, x: number, feet: number, dir: 1 | -1) {
-  for (let k = 0; k < 3; k++) for (let dy = 1; dy <= 5; dy++) {
+  const cells: { x: number; y: number }[] = [];
+  for (let k = 0; k < 6; k++) for (let dy = 1; dy <= (k === 0 || k === 5 ? 4 : 5); dy++) {
     const X = Math.round(x) + dir * (7 + k), Y = feet - dy;
-    if (X > 0 && Y > 0 && X < sim.w - 1 && Y < sim.h - 1 && !sim.type[Y * sim.w + X]) sim.place(Y * sim.w + X, ID.CLAY);
+    if (X > 0 && Y > 0 && X < sim.w - 1 && Y < sim.h - 1 && !sim.type[Y * sim.w + X]) { sim.place(Y * sim.w + X, ID.CNCR); cells.push({ x: X, y: Y }); }
   }
+  return cells;
 }

@@ -7,6 +7,7 @@ import type { WorldsApi } from './components/Worlds';
 import { Category } from './sim/elements';
 import { LOGIC_KINDS, Rule, defaultRule } from './sim/logic';
 import { parseSnapshotBytes, parseSnapshotFile, SaveError } from './sim/exportState';
+import UnitsHud from './components/UnitsHud';
 import { deleteKVPrefix, getKV, getSlot, gunzip } from './sim/store';
 import { loadTune } from './sim/tuning';
 import { ELEMENTS } from './sim/elements';
@@ -293,13 +294,16 @@ export default function Sandbox({ onMenu }: { onMenu: () => void }) {
       {helpOpen && <Help onClose={() => setHelpOpen(false)} onTutorial={() => { restartTutorial(); setEvents(new Set()); setTut(0); setHelpOpen(false); }} onUse={(k, c) => { setTab(c); pick(k); setHelpOpen(false); }} />}
       <input ref={fileRef} type="file" accept=".gz,.json,application/json,application/gzip" className="hidden" onChange={onFile} />
       <div className="flex min-h-0 flex-1">
-        <SimCanvas controls={controls} onStatus={setStatus} onSize={bumpSize} onNotice={showNotice}
-          onFxAutoOff={() => { setGfx({ fx: false }); showNotice('Graphics effects turned off to keep the frame rate (V turns them back on)'); }} />
+        <div className="relative flex min-h-0 min-w-0 flex-1">
+          <SimCanvas controls={controls} onStatus={setStatus} onSize={bumpSize} onNotice={showNotice}
+            onFxAutoOff={() => { setGfx({ fx: false }); showNotice('Graphics effects turned off to keep the frame rate (V turns them back on)'); }} />
+          {unitType && <UnitsHud controls={controls} unitType={unitType} setUnitType={setUnitType} unitTeam={unitTeam} setUnitTeam={setUnitTeam} orders={orders} setOrder={setOrder} />}
+        </div>
         <SideBar expert={expert} status={status} act={act} undo={undo} redo={redo} airMode={airMode} setAirMode={setAirMode} controls={controls} loadSlot={loadSlot} exportSave={exportSave} importSave={importSave} notice={showNotice} worlds={worldsApi}
           tool={tool} setTool={setTool} clear={clear} seed={seed} setSeed={setSeed} generate={generate} generateDesert={generateDesert} world={world} applyWorld={applyWorld} gfx={gfxEff} setGfx={setGfx} edges={edges} setEdges={setEdges} />
       </div>
       <Toolbar expert={expert} setExpert={setExpert} key={slot} zoomBy={(f) => { controls.current.zoomBy = f; }} recentKey={`cellsibar.recent.${slot || 'x'}`} tool={tool} setTool={setTool} resetZoom={() => { controls.current.zoomReset = true; }} tab={tab} setTab={setTab} selected={selected} setSelected={pick}
-        unitType={unitType} setUnitType={setUnitType} unitTeam={unitTeam} setUnitTeam={setUnitTeam} orders={orders} setOrder={setOrder}
+        unitType={unitType} setUnitType={setUnitType}
         logicCfg={logicCfg} setLogicCfg={(k, r) => setLogicCfg((c) => ({ ...c, [k]: r }))}
         size={size} setSize={setSize} paused={paused} togglePause={() => setPaused((p) => !p)}
         step={step} exportSave={exportSave} importSave={importSave} help={() => setHelpOpen(true)} view={view} setView={setViewG} />

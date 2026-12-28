@@ -237,3 +237,22 @@ test('Kameraden kommen aneinander vorbei, Gegner laufen aufeinander zu', () => {
   for (let i = 0; i < 60; i++) tickCombat(s.sim, s.units, s.shots, { 1: 'attack', 2: 'attack' });
   assert(s.units.length < 2 || s.units[1].x - s.units[0].x < gap - 10, 'beide rücken vor');
 });
+
+test('Trupps: ganzer Trupp auf einmal, eigener Befehl, Bunkerbesatzung, Sandsäcke, direkte Treffer', () => {
+  const W = require(dir + '/cityw/sim/warfare.js');
+  const s = flat();
+  assert(spawnCombatUnit(s.sim, s.units, 'sq-rpg', 1, 80, s.ground));
+  assert.deepEqual(s.units.map((u) => u.kind), ['rocketeer', 'infantry', 'rocketeer']);
+  const [squad] = W.listSquads(s.units);
+  assert.equal(squad.count, 3);
+  s.units.push({ kind: 'bunker', team: 1, x: 140, y: s.ground, dir: 1, hp: 24, cooldown: 0, id: 999, squad: 999 });
+  W.commandSquad(s.units, squad.id, 'bunker');
+  run(s, 300);
+  assert.equal(s.units.filter((u) => u.inside === 999).length, 3, 'der Trupp sitzt im Bunker');
+  W.commandSquad(s.units, squad.id, 'retreat');
+  assert(s.units.every((u) => u.inside === undefined));
+  const e = flat();
+  spawnCombatUnit(e.sim, e.units, 'sq-engineer', 1, 60, e.ground);
+  run(e, 40);
+  assert(e.sim.type.includes(ID.CNCR), 'Sandsäcke sind fest');
+});
