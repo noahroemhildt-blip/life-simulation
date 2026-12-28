@@ -256,3 +256,15 @@ test('Trupps: ganzer Trupp auf einmal, eigener Befehl, Bunkerbesatzung, Sandsäc
   run(e, 40);
   assert(e.sim.type.includes(ID.CNCR), 'Sandsäcke sind fest');
 });
+
+test('Banner schweben über jedem Trupp und lassen sich antippen', () => {
+  const W = require(dir + '/cityw/sim/warfare.js');
+  const s = flat();
+  spawnCombatUnit(s.sim, s.units, 'sq-rifle', 1, 80, s.ground);
+  spawnCombatUnit(s.sim, s.units, 'sq-sniper', 2, 85, s.ground);
+  const [a, b] = W.banners(s.units);
+  assert(a.y < s.ground - 11 && b.y < s.ground - 11, 'über dem Trupp');
+  assert(Math.abs(a.x - b.x) >= 14 || Math.abs(a.y - b.y) >= 14, 'ohne Überlappung');
+  assert.equal(W.bannerAt(s.units, a.x, a.y - 5), a.id);
+  assert.equal(W.bannerAt(s.units, a.x, s.ground), null);
+});

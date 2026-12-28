@@ -17,7 +17,7 @@ import type { GfxOptions } from './gfx';
 import { GpuGfx, initWebGPU } from './gfx-gpu';
 import { GpuAir } from './airgpu';
 import type { GpuResources } from './gfx-gpu';
-import { COMBAT_UNIT_LIMIT, clearCombat, drawCombat, spawnCombatUnit, tickCombat, listSquads, selectSquad, commandSquad, type SquadInfo, type OrderMode } from '../sim/warfare';
+import { COMBAT_UNIT_LIMIT, clearCombat, drawCombat, spawnCombatUnit, tickCombat, listSquads, selectSquad, selectedSquad, bannerAt, commandSquad, type OrderMode } from '../sim/warfare';
 import type { CombatShot, CombatTeam, CombatUnit, DeployKind, Orders } from '../sim/warfare';
 import { isScrolling } from '../sim/worldformat';
 import { generateDesertWorld } from '../sim/desert-worldgen';
@@ -90,10 +90,8 @@ export interface CanvasApi {
   saveAuto(key: string): Promise<void>;
   /** Zwischenablage oder Auswahl als Vorlage speichern; false = nichts zu speichern */
   saveTemplate(name: string): Promise<boolean>;
-  /** Trupps auflisten, antippen, befehligen */
-  squads(): SquadInfo[];
-  selectSquad(id: number | null): void;
-  commandSquad(id: number, order: OrderMode): void;
+  /** Befehl an den angetippten Trupp; false = keiner angetippt. „move“ wartet auf den Zielklick */
+  commandSelected(order: OrderMode): boolean;
 }
 
 export interface Status {
@@ -235,6 +233,7 @@ export default function SimCanvas({ controls, onStatus, onSize, onNotice, onFxAu
     const octx = overlay.getContext('2d')!;
     const combatCtx = combatCanvas.getContext('2d')!;
     let img = new ImageData(sim.w, sim.h);
+    let bannersShown = false;
     let combatDrawn = false, combatPlaced = false; // Flaggen und Kisten allein sollen auch sofort erscheinen
     let cursorKey = '', gfxFails = 0;
     // Schutz der Bildrate: fällt sie mit Effekten unter 55 FPS, werden die Effekte kurz abgeschaltet und verglichen.
@@ -375,6 +374,12 @@ export default function SimCanvas({ controls, onStatus, onSize, onNotice, onFxAu
         stamp(sim, T.paste, pointer.x - (T.paste.w >> 1), pointer.y - (T.paste.h >> 1), e.shiftKey);
         controls.current.gameEvent?.('paste');
         emitStatus(); return;
+      }
+      // Banner antippen: nur diesen Trupp befehligen (nochmal antippen hebt die Auswahl auf)
+      if (controls.current.unitType && e.button === 0) {
+        const r = canvas.getBoundingClientRect();
+        const id = bannerAt(combatUnits.current, ((e.clientX - r.left) / r.width) * sim.w, ((e.clientY - r.top) / r.height) * sim.h);
+        if (id !== null) { selectSquad(combatUnits.current, selectedSquad(combatUnits.current) === id ? null : id); combatPlaced = true; return; }
       }
       // Einheiten werden nur mit dem Pinsel abgesetzt; Linie und Kreis tun im Units-Reiter nichts
       if (controls.current.unitType && (controls.current.tool === 'line' || controls.current.tool === 'circle')) return;
@@ -518,9 +523,13 @@ export default function SimCanvas({ controls, onStatus, onSize, onNotice, onFxAu
     const emitStatus = () => onStatus({ air: airCfg.off ? 'off' : sim.gpuAir ? 'gpu' : 'cpu', fps, count: sim.count, probe: pointer.x >= 0 ? sim.probe(pointer.x, pointer.y) : null, undo: T.hist.undos, redo: T.hist.redos, sel: !!T.sel, clip: !!T.clip, pasting: !!T.paste });
     // Zugriff der Oberfläche auf die laufende Welt
     controls.current.api = {
-      squads: () => listSquads(combatUnits.current),
-      selectSquad: (id) => { selectSquad(combatUnits.current, id); combatPlaced = true; },
-      commandSquad: (id, order) => { commandSquad(combatUnits.current, id, order); combatPlaced = true; },
+      commandSelected: (order) => {
+        const squad = listSquads(combatUnits.current).find((s) => s.id === selectedSquad(combatUnits.current));
+        if (!squad) return false;
+        if (order !== 'move') { commandSquad(combatUnits.current, squad.id, order); onNotice(`${squad.name}: ${order}`); }
+        else onNotice(`${squad.name}: tap the map to set the waypoint`);
+        combatPlaced = true; return true;
+      },
       saveAuto: async (key) => { const { data, gz } = await snapshotBytes(sim); await putKV(key, { data, gz, date: Date.now() }); },
       saveSlot: async (name, id) => {
         if (id === undefined && (await listSlots()).length >= MAX_SLOTS) throw new Error(`Maximum ${MAX_SLOTS} slots – delete one first`);
@@ -675,11 +684,13 @@ export default function SimCanvas({ controls, onStatus, onSize, onNotice, onFxAu
         }
       } else if (ctx2d) ctx2d.putImageData(img, 0, 0);
       drawOverlay();
+      // Banner gibt es nur im Units-Reiter
+      if (!!c.unitType !== bannersShown) { bannersShown = !!c.unitType; combatPlaced = true; if (!bannersShown) selectSquad(combatUnits.current, null); }
       if (combatUnits.current.length || combatShots.current.length || combatDrawn || combatPlaced) {
         combatCtx.setTransform(1, 0, 0, 1, 0, 0);
         combatCtx.clearRect(0, 0, combatCanvas.width, combatCanvas.height);
         combatCtx.setTransform(2, 0, 0, 2, 0, 0); combatCtx.imageSmoothingEnabled = false;
-        combatDrawn = drawCombat(combatCtx, combatUnits.current, combatShots.current);
+        combatDrawn = drawCombat(combatCtx, combatUnits.current, combatShots.current, bannersShown);
         combatPlaced = false;
       }
       frames++;
