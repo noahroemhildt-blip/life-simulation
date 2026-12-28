@@ -28,7 +28,7 @@ export interface CombatUnit {
   seen?: { x: number; y: number; t: number };
   cover?: number; fleeing?: number; built?: boolean; step?: number;
   /** Wegsuche, laufender Sprung, Stau hinter Kameraden */
-  path?: { x: number; y: number }[]; goal?: number; repath?: number; stuck?: number;
+  path?: { x: number; y: number }[]; goal?: number; repath?: number; stuck?: number; track?: { x: number; t: number };
   jump?: { x0: number; y0: number; x1: number; y1: number; t: number };
 }
 

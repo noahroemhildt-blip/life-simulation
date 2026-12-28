@@ -19,6 +19,7 @@ import { GpuAir } from './airgpu';
 import type { GpuResources } from './gfx-gpu';
 import { COMBAT_UNIT_LIMIT, clearCombat, drawCombat, spawnCombatUnit, tickCombat } from '../sim/warfare';
 import type { CombatShot, CombatTeam, CombatUnit, DeployKind, Orders } from '../sim/warfare';
+import { isScrolling } from '../sim/worldformat';
 import { generateDesertWorld } from '../sim/desert-worldgen';
 
 // Fixed world size (same number of simulation pixels on every device, desktop or tablet, 16:10).
@@ -141,6 +142,7 @@ export default function SimCanvas({ controls, onStatus, onSize, onNotice, onFxAu
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const overlayRef = useRef<HTMLCanvasElement>(null);
   const combatRef = useRef<HTMLCanvasElement>(null);
+  const scrollRef = useRef<HTMLInputElement>(null);
   const stageRef = useRef<HTMLDivElement>(null);
   const [box, setBox] = useState<{ w: number; h: number } | null>(null);
   const boxReady = box !== null;
@@ -255,12 +257,18 @@ export default function SimCanvas({ controls, onStatus, onSize, onNotice, onFxAu
     const pointer = { down: false, button: 0, x: -1, y: -1, lx: -1, ly: -1, sx: 0, sy: 0, cx: 0, cy: 0, moved: false, shift: false };
     // Lupe: CSS-Transform des Canvas (Ursprung links oben); z = Vergrößerung, tx/ty = Verschiebung in Bildschirmpixeln
     const zoom = { z: 1, tx: 0, ty: 0 };
+    /** so weit (in Bildschirmpixeln) lässt sich eine lange Karte verschieben; 0 = keine lange Karte */
+    const scrollMax = () => isScrolling(sim.w, sim.h) && boxRef.current ? Math.max(0, (parseFloat(canvas.style.width) || 0) * zoom.z - boxRef.current.w) : 0;
+    const scrollBy = (dx: number) => { zoom.tx -= dx; applyZoom(); };
     const applyZoom = () => {
       const bw = parseFloat(canvas.style.width) || 1, bh = parseFloat(canvas.style.height) || 1;
-      zoom.tx = zoom.z <= 1 ? 0 : Math.min(0, Math.max(bw * (1 - zoom.z), zoom.tx));
+      const max = scrollMax();
+      zoom.tx = max > 0 ? Math.min(0, Math.max(-max, zoom.tx)) : zoom.z <= 1 ? 0 : Math.min(0, Math.max(bw * (1 - zoom.z), zoom.tx));
+      const bar = scrollRef.current;
+      if (bar) { bar.style.display = max > 0 ? 'block' : 'none'; bar.value = String(max > 0 ? Math.round((-zoom.tx / max) * 1000) : 0); }
       zoom.ty = zoom.z <= 1 ? 0 : Math.min(0, Math.max(bh * (1 - zoom.z), zoom.ty));
       stage.style.transformOrigin = '0 0';
-      stage.style.transform = zoom.z === 1 ? '' : `translate(${zoom.tx}px, ${zoom.ty}px) scale(${zoom.z})`;
+      stage.style.transform = zoom.z === 1 && !zoom.tx ? '' : `translate(${zoom.tx}px, ${zoom.ty}px) scale(${zoom.z})`;
     };
     /** Zoomt um Faktor f, sodass der Punkt unter dem Mauszeiger (clientX/Y) stehen bleibt */
     const zoomAt = (clientX: number, clientY: number, f: number, quiet = false) => {
@@ -279,7 +287,9 @@ export default function SimCanvas({ controls, onStatus, onSize, onNotice, onFxAu
     const layout = () => {
       const currentBox = boxRef.current;
       if (!currentBox) return;
-      const s = Math.min(currentBox.w / sim.w, currentBox.h / sim.h), cw = sim.w * s, ch = sim.h * s;
+      const wide = isScrolling(sim.w, sim.h); // lange Karten: volle Höhe, seitlich scrollen
+      const s = wide ? currentBox.h / sim.h : Math.min(currentBox.w / sim.w, currentBox.h / sim.h), cw = sim.w * s, ch = sim.h * s;
+      wrapRef.current!.style.justifyContent = wide && cw > currentBox.w ? 'flex-start' : 'center';
       if (!gfx) { canvas.width = sim.w; canvas.height = sim.h; } // mit WebGL passt gfx die Puffergröße selbst an
       overlay.width = sim.w; overlay.height = sim.h;
       for (const el of [canvas, overlay, combatCanvas, stage]) { el.style.width = `${cw}px`; el.style.height = `${ch}px`; }
@@ -383,6 +393,9 @@ export default function SimCanvas({ controls, onStatus, onSize, onNotice, onFxAu
       if (e.pointerType === 'touch' && fingers.has(e.pointerId)) {
         fingers.set(e.pointerId, { x: e.clientX, y: e.clientY });
         if (fingers.size >= 2) {
+          if (fingers.size === 2 && pinch && controls.current.tool !== 'zoom' && scrollMax() > 0) { // zwei Finger verschieben lange Karten
+            const n = pinchNow(); scrollBy(pinch.cx - n.cx); pinch = n;
+          }
           if (fingers.size === 2 && pinch && controls.current.tool === 'zoom') {
             const n = pinchNow();
             zoomAt(n.cx, n.cy, n.d / pinch.d, true);
@@ -425,9 +438,20 @@ export default function SimCanvas({ controls, onStatus, onSize, onNotice, onFxAu
     const onLeave = () => { if (!pointer.down && !T.paste) pointer.x = -1; }; // Einfüge-Vorschau bleibt an der letzten Stelle stehen, auch wenn der Mauszeiger zu den Knöpfen wandert
     const onWheel = (e: WheelEvent) => {
       e.preventDefault();
-      if (controls.current.tool === 'zoom') zoomAt(e.clientX, e.clientY, e.deltaY < 0 ? 1.25 : 0.8);
+      const side = Math.abs(e.deltaX) > Math.abs(e.deltaY) ? e.deltaX : e.shiftKey ? e.deltaY : 0;
+      if (side && scrollMax() > 0) scrollBy(side);
+      else if (controls.current.tool === 'zoom') zoomAt(e.clientX, e.clientY, e.deltaY < 0 ? 1.25 : 0.8);
       else onSize(e.deltaY < 0 ? 1 : -1);
     };
+    const onArrow = (e: KeyboardEvent) => {
+      if (e.target instanceof HTMLInputElement || (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight') || scrollMax() <= 0) return;
+      e.preventDefault();
+      scrollBy((e.key === 'ArrowLeft' ? -1 : 1) * (e.shiftKey ? 240 : 60));
+    };
+    const bar = scrollRef.current;
+    const onBar = () => { if (bar) scrollBy((Number(bar.value) / 1000) * scrollMax() + zoom.tx); };
+    window.addEventListener('keydown', onArrow);
+    bar?.addEventListener('input', onBar);
     const noMenu = (e: Event) => e.preventDefault();
     canvas.addEventListener('pointerdown', onDown);
     canvas.addEventListener('pointermove', onMove);
@@ -685,6 +709,8 @@ export default function SimCanvas({ controls, onStatus, onSize, onNotice, onFxAu
       canvas.removeEventListener('pointerleave', onLeave);
       canvas.removeEventListener('wheel', onWheel);
       canvas.removeEventListener('contextmenu', noMenu);
+      window.removeEventListener('keydown', onArrow);
+      bar?.removeEventListener('input', onBar);
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [boxReady, gpu, canvasKey]);
@@ -694,7 +720,7 @@ export default function SimCanvas({ controls, onStatus, onSize, onNotice, onFxAu
   }, [box]);
 
   return (
-    <div ref={wrapRef} className="flex-1 min-h-0 min-w-0 flex items-center justify-center bg-black/40 overflow-hidden">
+    <div ref={wrapRef} className="relative flex-1 min-h-0 min-w-0 flex items-center justify-center bg-black/40 overflow-hidden">
       <div ref={stageRef} className="relative shrink-0">
         <canvas
           key={canvasKey}
@@ -713,6 +739,9 @@ export default function SimCanvas({ controls, onStatus, onSize, onNotice, onFxAu
           style={{ imageRendering: 'pixelated' }}
         />
       </div>
+      {/* Bildlaufleiste für lange Karten (auch Pfeiltasten, Shift+Mausrad, zwei Finger) */}
+      <input ref={scrollRef} type="range" min={0} max={1000} defaultValue={0} aria-label="Scroll map" title="Scroll the map (arrow keys, Shift+wheel, two fingers)"
+        className="absolute bottom-1 left-1/2 w-2/3 -translate-x-1/2 opacity-80" style={{ display: 'none' }} />
     </div>
   );
 }

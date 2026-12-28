@@ -23,6 +23,9 @@ export const DEFAULT_SIZE = { w: 384, h: 240 };
 
 export interface Size { w: number; h: number }
 
+/** breiter als 21:9 (lange Wüstenkarte): wird nicht eingepasst, sondern seitlich gescrollt */
+export const isScrolling = (w: number, h: number) => w / h > 2.6;
+
 /** Breite zu Höhe und Seitenverhältnis, auf Vielfache von 8 gerundet (16:10 bei 240 Zeilen = 384 × 240, wie bisher) */
 export function sizeFor(ratio: number, h: number): Size {
   return { w: Math.max(8, Math.round((h * ratio) / 8) * 8), h };

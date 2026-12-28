@@ -18,7 +18,7 @@ test('Team-Richtung folgt der Mehrheit, Einheitenlimit bleibt hart', () => {
   assert.equal(spawnCombatUnit(sim, units, 'infantry', 1, 40, ground), false);
 });
 
-test('Patrouille dreht an einer Wand um und Truppen können einander nicht durchqueren', () => {
+test('Patrouille dreht an einer Wand um und bleibt nicht am Kameraden hängen', () => {
   const sim = new Sim(120, 90), units = [], ground = 70;
   for (let x = 0; x < sim.w; x++) for (let y = ground; y < sim.h; y++) sim.place(y * sim.w + x, ID.STNE);
   for (let y = 0; y < ground; y++) sim.place(y * sim.w + 80, ID.STNE);
@@ -27,7 +27,9 @@ test('Patrouille dreht an einer Wand um und Truppen können einander nicht durch
   for (let i = 0; i < 45; i++) tickCombat(sim, units, []);
   assert(units.every((u) => u.x < 80));
   assert(units.some((u) => u.dir === -1), 'the front unit should turn at the wall');
-  assert(Math.abs(units[0].x - units[1].x) >= 6, 'units must retain collision spacing');
+  const seen = [new Set(), new Set()];
+  for (let i = 0; i < 80; i++) { tickCombat(sim, units, []); units.forEach((u, n) => seen[n].add(Math.round(u.x))); }
+  assert(seen.every((xs) => xs.size > 15), 'keiner steht fest');
 });
 
 test('Freie Sicht löst Schüsse aus; Wände sperren den Sichtkontakt', () => {
@@ -225,4 +227,13 @@ test('Panzer fährt über Kanten hinunter', () => {
   spawnCombatUnit(s.sim, s.units, 'waypoint', 1, 220, 100);
   for (let i = 0; i < 700; i++) tickCombat(s.sim, s.units, s.shots, { 1: 'move', 2: 'attack' });
   assert(s.units[0].x > 200, `Panzer steht bei ${s.units[0].x}`);
+});
+
+test('Kameraden kommen aneinander vorbei, Gegner laufen aufeinander zu', () => {
+  const s = flat();
+  spawnCombatUnit(s.sim, s.units, 'infantry', 1, 40, s.ground);
+  spawnCombatUnit(s.sim, s.units, 'infantry', 2, s.sim.w - 40, s.ground);
+  const gap = s.units[1].x - s.units[0].x;
+  for (let i = 0; i < 60; i++) tickCombat(s.sim, s.units, s.shots, { 1: 'attack', 2: 'attack' });
+  assert(s.units.length < 2 || s.units[1].x - s.units[0].x < gap - 10, 'beide rücken vor');
 });

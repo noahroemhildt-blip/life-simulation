@@ -175,8 +175,8 @@ export function generateDesertWorld(sim: Sim, seed = Math.floor(Math.random() * 
   for (let x = start; x < end;) {
     if (!towerDone && x >= towerAt) { tower(x + 6); towerDone = true; x += 42; }
     else if (!wellDone && x >= wellAt) { well(x + 4); wellDone = true; x += 30; }
-    else if (random() < 0.2) { boundary(x + 4); x += 40; }
-    else { ruin(x + int(4, 10)); x += int(52, 66); }
+    else if (random() < 0.3) { boundary(x + 4); x += int(60, 90); }
+    else { ruin(x + int(4, 10)); x += int(100, 140); } // lockeres Dorf mit viel freiem Sand
   }
   // verwehter Sand, Trümmer, Sträucher und Palmen dazwischen
   for (let x = 10; x < w - 10; x += int(30, 60)) if (random() < 0.45) rubble(x, int(1, 3));
