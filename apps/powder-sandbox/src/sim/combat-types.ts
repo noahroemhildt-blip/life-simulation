@@ -46,6 +46,8 @@ export interface CombatUnit {
   squad?: number; group?: SquadId; slot?: number; order?: OrderMode; wp?: number;
   /** im Bunker (Nummer des Bunkers) bzw. besetzender Trupp (am Bunker); Platz hinter Sandsäcken */
   inside?: number; garrison?: number; post?: number;
+  /** nach dem Verschmelzen: erst zum neuen Trupp aufschließen; Höhe des Zielklicks für die Karte */
+  join?: boolean; wpY?: number;
   /** Wegsuche, laufender Sprung, Stau hinter Kameraden */
   path?: { x: number; y: number }[]; goal?: number; repath?: number; stuck?: number; track?: { x: number; t: number };
   jump?: { x0: number; y0: number; x1: number; y1: number; t: number };
@@ -87,12 +89,12 @@ export const UNIT_STATS: Record<CombatKind, Stats> = {
   infantry: { ...soldier, speed: 0.7, range: 74, rate: 22, shotSpeed: 11, mag: 8, reload: 40, stock: 48 },
   sniper: { ...soldier, speed: 0.55, range: 156, rate: 70, shotSpeed: 18, damage: 3, mag: 5, reload: 70, stock: 20 },
   'machine-gunner': { ...soldier, width: 8, height: 12, speed: 0.5, range: 100, rate: 7, shotSpeed: 12, mag: 40, reload: 90, stock: 160 },
-  rocketeer: { ...soldier, width: 8, speed: 0.5, range: 120, rate: 64, shotSpeed: 7, damage: 3, blast: 7, power: 15, up: 0.95, muzzle: [6, 8], ammo: 'rocket', mag: 1, reload: 70, stock: 5 },
+  rocketeer: { ...soldier, width: 8, speed: 0.5, range: 180, rate: 64, shotSpeed: 7, damage: 3, blast: 7, power: 15, up: 0.95, muzzle: [6, 8], ammo: 'rocket', mag: 1, reload: 70, stock: 5 },
   grenadier: { ...soldier, speed: 0.6, range: 82, rate: 50, shotSpeed: 4.2, damage: 3, blast: 8, power: 13, muzzle: [5, 9], ammo: 'grenade', hitsAir: false, minRange: 18, mag: 4, reload: 80, stock: 12 },
   medic: { ...soldier, speed: 0.75, range: 0, rate: 30, shotSpeed: 0, damage: 0 },
   engineer: { ...soldier, speed: 0.6, range: 40, rate: 34, shotSpeed: 10, mag: 6, reload: 40, stock: 24 },
-  tank: { width: 23, height: 13, speed: 0.42, range: 144, rate: 48, shotSpeed: 14, hp: 12, damage: 4, blast: 8, power: 17, muzzle: [12, 10.5], mark: 18, ammo: 'shell', mag: 1, reload: 48, stock: 30 },
-  artillery: { width: 18, height: 12, speed: 0.2, range: 260, rate: 90, shotSpeed: 4.8, hp: 6, damage: 4, blast: 12, power: 26, muzzle: [13, 15], mark: 18, ammo: 'arty', minRange: 40, mag: 1, reload: 90, stock: 16 },
+  tank: { width: 23, height: 13, speed: 0.42, range: 220, rate: 48, shotSpeed: 14, hp: 12, damage: 4, blast: 8, power: 17, muzzle: [12, 10.5], mark: 18, ammo: 'shell', mag: 1, reload: 48, stock: 30 },
+  artillery: { width: 18, height: 12, speed: 0.2, range: 420, rate: 90, shotSpeed: 4.8, hp: 6, damage: 4, blast: 12, power: 26, muzzle: [13, 15], mark: 18, ammo: 'arty', minRange: 40, mag: 1, reload: 90, stock: 16 },
   bunker: { width: 24, height: 12, speed: 0, range: 120, rate: 6, shotSpeed: 12, hp: 24, damage: 1, blast: 0, muzzle: [13, 6], mark: 19, hitsAir: true, turns: true, up: 0.85, mag: 60, reload: 70, stock: 600 },
   drone: { width: 12, height: 8, speed: 0.8, range: 90, rate: 18, shotSpeed: 11, hp: 3, damage: 1, blast: 0, muzzle: [5, 2.5], mark: 10, air: true, hitsAir: true, turns: true, hold: true, up: 0.4, down: 1 },
   helicopter: { width: 30, height: 13, speed: 0.65, range: 125, rate: 10, shotSpeed: 12, hp: 16, damage: 1, blast: 0, muzzle: [13, 3.5], mark: 17, air: true, hitsAir: true, turns: true, hold: true, up: 0.4, down: 0.9 },
@@ -103,4 +105,6 @@ const SOLDIERS = new Set<CombatKind>(['infantry', 'sniper', 'machine-gunner', 'r
 /** Gepanzert: Handfeuerwaffen und Handgranaten richten nichts aus */
 const ARMORED = new Set<CombatKind>(['tank', 'artillery', 'bunker', 'helicopter', 'jet', 'bomber']);
 export const canHarm = (ammo: Ammo | undefined, kind: CombatKind) => !ARMORED.has(kind) || ammo === 'rocket' || ammo === 'shell' || ammo === 'arty' || ammo === 'bomb';
+/** Sichtschlitz des Bunkers: Höhe über dem Boden */
+export const SLIT = 6;
 export const isSoldier = (kind: CombatKind): kind is Soldier => SOLDIERS.has(kind);

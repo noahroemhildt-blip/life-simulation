@@ -4,7 +4,7 @@ import { drawSoldier, type Pose } from './soldier-art';
 import { drawChute, drawVehicle, IDLE } from './vehicle-art';
 import { isSolid, explode, chip, put, smoke, fire as flames } from './combat-world';
 import { ID } from './elements';
-import { UNIT_STATS, SQUADS, VEHICLE_NAMES, isSoldier, canHarm, COMBAT_UNIT_LIMIT, type SquadId, type SquadInfo, type OrderMode, type CombatKind, type CombatShot, type CombatTeam, type CombatUnit, type DeployKind, type Orders } from './combat-types';
+import { UNIT_STATS, SQUADS, VEHICLE_NAMES, SLIT, isSoldier, canHarm, COMBAT_UNIT_LIMIT, type SquadId, type SquadInfo, type OrderMode, type CombatKind, type CombatShot, type CombatTeam, type CombatUnit, type DeployKind, type Orders } from './combat-types';
 import { sceneOf, dropScene, type Scene } from './combat-scene';
 import { standAt } from './combat-path';
 import { isClear, occupied, midY, heightOf, bombRun, flyUnit, environment, findTarget, fire, think, resupply, captureFlags, orderOf } from './combat-ai';
@@ -48,8 +48,8 @@ export function spawnCombatUnit(sim: Sim, units: CombatUnit[], kind: DeployKind,
   x = Math.max(6, Math.min(sim.w - 7, Math.round(x)));
   if (kind === 'waypoint') {
     // ist ein Trupp angetippt, gilt der Zielpunkt nur für ihn
-    if (scene.selected !== undefined && units.some((u) => u.squad === scene.selected)) commandSquad(units, scene.selected, 'move', x);
-    else scene.waypoint[team] = x;
+    if (scene.selected !== undefined && units.some((u) => u.squad === scene.selected)) commandSquad(units, scene.selected, 'move', x, y);
+    else { scene.waypoint[team] = x; scene.waypointY[team] = y; for (const u of units) if (u.team === team) { u.wp = undefined; u.wpY = undefined; } }
     return true;
   }
   if (kind === 'flag') {
@@ -140,15 +140,79 @@ function drawBanners(ctx: CanvasRenderingContext2D, units: CombatUnit[], selecte
 }
 
 /** Befehl an einen einzelnen Trupp */
-export function commandSquad(units: CombatUnit[], id: number, order: OrderMode, x?: number) {
+export function commandSquad(units: CombatUnit[], id: number, order: OrderMode, x?: number, y?: number) {
   const inBunker = new Set<number>();
   for (const u of units) {
     if ((u.squad ?? u.id) !== id) continue;
-    u.order = order; u.wp = x; u.path = undefined; u.post = undefined; u.cover = undefined; u.seen = undefined;
+    u.order = order; u.wp = x; u.wpY = y; u.join = false; u.path = undefined; u.post = undefined; u.cover = undefined; u.seen = undefined;
     if (order === 'hold') u.built = false; // Pioniere bauen an der neuen Stelle
     if (u.inside !== undefined && order !== 'hold' && order !== 'bunker') { inBunker.add(u.inside); leaveBunker(units, u); }
   }
   for (const b of units) if (inBunker.has(b.id!)) b.garrison = undefined;
+}
+
+/** Trupp auflösen: Mann für Mann in Lücken anderer eigener Trupps, sonst gleichmäßig verteilen. false = kein passender Trupp */
+export function mergeSquad(units: CombatUnit[], id: number): boolean {
+  const members = units.filter((u) => (u.squad ?? u.id) === id && isSoldier(u.kind));
+  if (!members.length) return false;
+  const squads = () => {
+    const map = new Map<number, CombatUnit[]>();
+    for (const u of units) if (u.team === members[0].team && isSoldier(u.kind) && u.squad !== undefined && u.squad !== id) map.set(u.squad, [...(map.get(u.squad) ?? []), u]);
+    return [...map.entries()];
+  };
+  if (!squads().length) return false;
+  const inBunker = new Set<number>();
+  for (const unit of members) {
+    if (unit.inside !== undefined) { inBunker.add(unit.inside); leaveBunker(units, unit); }
+    let best: { squad: number; list: CombatUnit[]; slot: number; score: number } | null = null;
+    for (const [squad, list] of squads()) {
+      const plan: CombatKind[] = list[0].group ? SQUADS[list[0].group].members : [];
+      const taken = new Set(list.map((u) => u.slot));
+      const gaps = plan.map((_, slot) => slot).filter((slot) => !taken.has(slot));
+      const same = gaps.find((slot) => plan[slot] === unit.kind);
+      // Lücke mit gleicher Waffe vor anderer Lücke, sonst der kleinste (dann nächste) Trupp
+      const rank = same !== undefined ? 0 : gaps.length ? 1 : 2;
+      const score = rank * 1e6 + list.length * 1e4 + Math.abs(list[0].x - unit.x);
+      if (!best || score < best.score) best = { squad, list, slot: same ?? gaps[0] ?? Math.max(...list.map((u) => u.slot ?? 0)) + 1, score };
+    }
+    const lead = best!.list[0];
+    Object.assign(unit, { squad: best!.squad, group: lead.group, slot: best!.slot, order: lead.order, wp: lead.wp, wpY: lead.wpY, join: true, path: undefined, post: undefined, cover: undefined });
+  }
+  for (const b of units) if (inBunker.has(b.id!)) b.garrison = undefined;
+  const scene = sceneOf(units);
+  if (scene.selected === id) scene.selected = undefined;
+  return true;
+}
+
+/** Zielpunkte aller Trupps (Bewegen, Bunker, Rückzug) */
+export function targets(units: CombatUnit[], width: number) {
+  const scene = sceneOf(units), out: { squad: number; team: CombatTeam; x: number; y: number }[] = [], seen = new Set<number>();
+  for (const u of units) {
+    const squad = u.squad ?? u.id;
+    if (squad === undefined || seen.has(squad)) continue;
+    seen.add(squad);
+    const order = orderOf(scene, u), wp = u.wp ?? scene.waypoint[u.team];
+    if (order === 'move' && wp !== undefined) out.push({ squad, team: u.team, x: wp, y: u.wpY ?? scene.waypointY[u.team] ?? u.y });
+    else if (order === 'retreat') out.push({ squad, team: u.team, x: u.team === 1 ? 10 : width - 10, y: u.y });
+    else if (order === 'bunker') {
+      let bunker: CombatUnit | null = null;
+      for (const b of units) if (b.kind === 'bunker' && b.team === u.team && (b.garrison === undefined || b.garrison === squad) && (!bunker || b.garrison === squad || Math.abs(b.x - u.x) < Math.abs(bunker.x - u.x))) bunker = b;
+      if (bunker && u.inside === undefined) out.push({ squad, team: u.team, x: bunker.x, y: bunker.y });
+    }
+  }
+  return out;
+}
+
+/** dünne Linie vom Banner zum Zielpunkt, dort ein Kreuz */
+function drawTargets(ctx: CanvasRenderingContext2D, units: CombatUnit[], width: number) {
+  const flags = banners(units);
+  for (const t of targets(units, width)) {
+    const from = flags.find((b) => b.id === t.squad);
+    if (!from) continue;
+    const color = teamColor(t.team), y = t.y - 1, steps = Math.ceil(Math.hypot(t.x - from.x, y - from.y) * 2);
+    for (let i = 0; i <= steps; i++) box(ctx, Math.round((from.x + ((t.x - from.x) * i) / (steps || 1)) * 2) / 2, Math.round((from.y + ((y - from.y) * i) / (steps || 1)) * 2) / 2, 0.5, 0.5, color);
+    for (let d = -3; d <= 3; d += 0.5) { box(ctx, t.x + d, y + d, 1, 1, color); box(ctx, t.x + d, y - d, 1, 1, color); }
+  }
 }
 
 /** hinten aus dem Bunker treten */
@@ -339,12 +403,15 @@ export function tickCombat(sim: Sim, units: CombatUnit[], shots: CombatShot[], o
           for (const j of buckets.get(cy * cols + cx) ?? []) {
             const target = units[j], ts = UNIT_STATS[target.kind];
             if (target.team === shot.team || target.inside !== undefined || (!shot.radius && target.kind === 'medic')) continue;
-            const adx = Math.abs(target.x - shot.x), ady = Math.abs(midY(target) - shot.y);
+            // Trefferfläche ist der Körper (Bodeneinheiten: von den Füßen bis zum Kopf)
+            const h = heightOf(target), adx = Math.abs(target.x - shot.x), ady = Math.abs((ts.air ? midY(target) : target.y - h / 2) - shot.y);
             // Soldaten nur bei echtem Körpertreffer, Fahrzeuge in ganzer Breite
             const person = isSoldier(target.kind) && !shot.radius;
-            if (adx <= (person ? 2 : ts.width * 0.55) && ady <= heightOf(target) * (person ? 0.5 : ts.air ? 0.6 : 0.65)) {
+            if (adx <= (person ? 2 : ts.width * 0.55) && ady <= (ts.air ? h * 0.6 : h / 2 + 0.5)) {
               if (shot.radius) boom();
               else if (canHarm(shot.ammo, target.kind)) harm(target, shot.damage);
+              // Treffer von vorn in die Sichtspalte dringt durch
+              else if (target.kind === 'bunker' && shot.vx * target.dir < 0 && Math.abs(shot.y - (target.y - SLIT)) <= 1.5) harm(target, shot.damage);
               else scene.sparks.push({ x: shot.x, y: shot.y, t: 0 });
               hit = true; break;
             }
@@ -546,7 +613,7 @@ export function drawCombat(ctx: CanvasRenderingContext2D, units: CombatUnit[], s
   for (const shot of shots) drawShot(ctx, shot, scene.time);
   for (const unit of units) drawFlash(ctx, unit);
   for (const k of scene.sparks) for (const [dx, dy] of [[0, 0], [-1, -1], [1, -1.5], [1.5, 0.5]]) box(ctx, Math.round((k.x + dx * k.t) * 2) / 2, Math.round((k.y + dy * k.t) * 2) / 2, 0.5, 0.5, k.t < 2 ? '#fff6a0' : '#ff9a1f');
-  if (showBanners) drawBanners(ctx, units, scene.selected);
+  if (showBanners) { drawTargets(ctx, units, ctx.canvas?.width ? ctx.canvas.width / 2 : 0); drawBanners(ctx, units, scene.selected); }
   ctx.restore();
   return units.length > 0 || shots.length > 0 || scene.fallen.length > 0 || scene.wrecks.length > 0 || scene.flags.length > 0 || scene.crates.length > 0 || scene.bags.length > 0
     || scene.waypoint[1] !== undefined || scene.waypoint[2] !== undefined;
