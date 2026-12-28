@@ -32,6 +32,7 @@ export function generateCity(sim: Sim, seed: number = Math.floor(Math.random() *
   const { w: W, h: H } = sim;
   sim.clearAll();
   sim.enableCity();
+  sim.sandboxCity = false;
   const R = rng(seed * 2654435761), ri = (a: number, b: number) => a + Math.floor(R() * (b - a + 1)), pick = <T,>(a: T[]) => a[Math.floor(R() * a.length)];
   const G = cityGround(H);
   const put = (x: number, y: number, ch: string) => { if (x < 0 || x >= W || y < 0 || y >= H || ch === '.') return; const t = idOf(ch); if (t) { sim.place(y * W + x, t); sim.tint[y * W + x] = tintOf(ch, x, y); } };

@@ -21,6 +21,7 @@ import { COMBAT_UNIT_LIMIT, clearCombat, drawCombat, spawnCombatUnit, tickCombat
 import type { CombatShot, CombatTeam, CombatUnit, DeployKind, Orders } from '../sim/warfare';
 import { isScrolling } from '../sim/worldformat';
 import { generateDesertWorld } from '../sim/desert-worldgen';
+import { generateCity } from '../city/worldgen';
 
 // Fixed world size (same number of simulation pixels on every device, desktop or tablet, 16:10).
 // The canvas is scaled uniformly to fit the window, so a bigger or smaller window never changes the world.
@@ -60,6 +61,7 @@ export interface Controls {
   /** Generate a world: seed number (0 = random seed); null = nothing to do */
   generate: number | null;
   generateDesert?: number | null;
+  generateCity?: number | null;
   unitType?: DeployKind | null;
   orders?: Orders;
   unitTeam?: CombatTeam;
@@ -528,7 +530,7 @@ export default function SimCanvas({ controls, onStatus, onSize, onNotice, onFxAu
       mergeSelected: () => {
         const squad = listSquads(combatUnits.current).find((s) => s.id === selectedSquad(combatUnits.current));
         if (!squad) onNotice('Tap a squad banner first');
-        else onNotice(mergeSquad(combatUnits.current, squad.id) ? `${squad.name} merged into other squads` : 'No other squad to merge with (vehicles cannot merge)');
+        else onNotice(mergeSquad(combatUnits.current, squad.id) ? `${squad.name} merged into other squads` : 'No other squad to merge with');
         combatPlaced = true;
       },
       commandSelected: (order) => {
@@ -623,7 +625,7 @@ export default function SimCanvas({ controls, onStatus, onSize, onNotice, onFxAu
         }
         emitStatus();
       }
-      if (c.clear) { T.hist.push(sim); sim.clearAll(); clearCombat(combatUnits.current, combatShots.current); c.clear = false; emitStatus(); }
+      if (c.clear) { T.hist.push(sim); sim.clearAll(); if (sim.sandboxCity) { sim.city = false; sim.sandboxCity = false; sim.pal = null; sim.backdrop = null; sim.interior = null; } clearCombat(combatUnits.current, combatShots.current); c.clear = false; emitStatus(); }
       if (c.generate !== null) {
         T.hist.push(sim); emitStatus();
         const seed = generateWorld(sim, c.generate > 0 ? c.generate : undefined);
@@ -638,6 +640,15 @@ export default function SimCanvas({ controls, onStatus, onSize, onNotice, onFxAu
         clearCombat(combatUnits.current, combatShots.current);
         c.generateDesert = null;
         onNotice(`Desert generated · seed ${seed} · ${sim.w}×${sim.h}`);
+        c.gameEvent?.('generate');
+      }
+      if (c.generateCity !== null && c.generateCity !== undefined) {
+        T.hist.push(sim); emitStatus();
+        const { seed } = generateCity(sim, c.generateCity > 0 ? c.generateCity : undefined);
+        sim.sandboxCity = true;
+        clearCombat(combatUnits.current, combatShots.current);
+        c.generateCity = null;
+        onNotice(`City generated · seed ${seed} · ${sim.w}×${sim.h}`);
         c.gameEvent?.('generate');
       }
       if (c.exportReq) {

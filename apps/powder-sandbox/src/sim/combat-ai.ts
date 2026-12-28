@@ -257,7 +257,7 @@ function destination(sim: Sim, scene: Scene, unit: CombatUnit, units: CombatUnit
   if (unit.join) {
     const mates = units.filter((o) => o !== unit && o.squad === unit.squad && !o.join);
     const x = mates.reduce((sum, o) => sum + o.x, 0) / (mates.length || 1);
-    if (mates.length && Math.abs(x - unit.x) > 24) return x;
+    if (mates.length && Math.abs(x - unit.x) > Math.max(24, UNIT_STATS[unit.kind].width + 6)) return x;
     unit.join = false;
   }
   if (order === 'retreat') return home;

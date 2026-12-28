@@ -216,3 +216,7 @@ Quelle: `FIRE.cpp`, `WATR.cpp`, `CO2.cpp`, `O2.cpp`, `H2.cpp`, `COAL.cpp`, `SMKE
 - Soldaten: entgegenkommende Kameraden gehen aneinander vorbei, ohne Sichtkontakt rücken angreifende Truppen auf den nächsten Gegner vor und suchen bei Stillstand einen Umweg.
 - Trupps: Soldaten werden nur als Trupp abgesetzt (`SQUADS`), Fahrzeuge einzeln. Jeder Trupp nimmt eigene Befehle an (Banner über dem Trupp antippen), „Bunker“ besetzt einen Bunker (ein Trupp je Bunker), Pioniere bauen feste Sandsackstellungen. Schüsse streuen je Waffe (Scharfschützen nicht), Soldaten verwundet nur ein direkter Treffer oder Sprengmunition. Absetzen über den Toolbar-Reiter (Spalte Team 1, Spalte Team 2); im Reiter schwebt über jedem Trupp ein Fünfeck-Banner zum Antippen.
 - Bunker fallen auch durch Gewehrtreffer von vorn in die Sichtspalte. Zielpunkte werden mit dünner Linie zum Trupp angezeigt. „Merge“ verteilt den angetippten Trupp auf andere eigene Trupps (zuerst in Lücken).
+
+- Merge auch für Fahrzeuge (außer Bunker): Das Fahrzeug schließt sich dem nächsten anderen Trupp an und folgt dessen Befehlen.
+- Sprengmunition im Gefecht erzeugt keinen Luftdruck.
+- Sandbox: Gebäude-Knopf in der Seitenleiste erzeugt eine scrollbare Stadt (1200×320) mit dem Seed. Gebäudefarben werden nicht mitgespeichert.

@@ -290,3 +290,38 @@ test('Bunker fällt durch Schüsse in die Sichtspalte; Verschmelzen füllt Lück
   W.commandSquad(m.units, c.id, 'move', 30, m.ground);
   assert.deepEqual(W.targets(m.units, m.sim.w).map((t) => [t.squad, t.x]), [[c.id, 30]]);
 });
+
+test('Fahrzeug schließt sich über Merge einem anderen Trupp an', () => {
+  const W = require(dir + '/cityw/sim/warfare.js');
+  const s = flat();
+  spawnCombatUnit(s.sim, s.units, 'tank', 1, 40, s.ground);
+  spawnCombatUnit(s.sim, s.units, 'sq-rifle', 1, 200, s.ground);
+  const [tank, rifle] = W.listSquads(s.units);
+  W.commandSquad(s.units, rifle.id, 'hold');
+  assert(W.mergeSquad(s.units, tank.id));
+  const squads = W.listSquads(s.units);
+  assert.deepEqual(squads.map((q) => [q.id, q.name, q.count]), [[rifle.id, rifle.name, rifle.count + 1]]);
+  assert.equal(W.banners(s.units).length, 1);
+  run(s, 200);
+  const men = s.units.filter((u) => u.kind !== 'tank');
+  assert(Math.abs(s.units.find((u) => u.kind === 'tank').x - men[0].x) < 80, 'Panzer fährt zum Trupp');
+  const v = flat();
+  spawnCombatUnit(v.sim, v.units, 'tank', 1, 40, v.ground);
+  spawnCombatUnit(v.sim, v.units, 'artillery', 1, 200, v.ground);
+  assert(W.mergeSquad(v.units, W.listSquads(v.units)[0].id), 'auch Fahrzeug zu Fahrzeug');
+  assert.equal(W.listSquads(v.units).length, 1);
+});
+
+test('Sprengmunition erzeugt keinen Luftdruck', () => {
+  const { explode } = require(dir + '/cityw/sim/combat-world.js');
+  const s = flat();
+  explode(s.sim, 200, s.ground - 1, 20, 40);
+  assert(s.sim.pres.every((p) => p === 0));
+});
+
+test('Stadt lässt sich als Sandbox-Welt erzeugen', () => {
+  const { generateCity } = require(dir + '/cityw/city/worldgen.js');
+  const sim = new Sim(1200, 320);
+  const city = generateCity(sim, 7);
+  assert(city.buildings > 3, 'Gebäude: ' + city.buildings);
+});
