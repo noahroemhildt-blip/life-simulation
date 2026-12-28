@@ -17,7 +17,7 @@ import type { GfxOptions } from './gfx';
 import { GpuGfx, initWebGPU } from './gfx-gpu';
 import { GpuAir } from './airgpu';
 import type { GpuResources } from './gfx-gpu';
-import { COMBAT_UNIT_LIMIT, clearCombat, drawCombat, spawnCombatUnit, tickCombat } from '../sim/warfare';
+import { COMBAT_UNIT_LIMIT, clearCombat, drawCombat, spawnCombatUnit, tickCombat, listSquads, selectSquad, commandSquad, type SquadInfo, type OrderMode } from '../sim/warfare';
 import type { CombatShot, CombatTeam, CombatUnit, DeployKind, Orders } from '../sim/warfare';
 import { isScrolling } from '../sim/worldformat';
 import { generateDesertWorld } from '../sim/desert-worldgen';
@@ -90,6 +90,10 @@ export interface CanvasApi {
   saveAuto(key: string): Promise<void>;
   /** Zwischenablage oder Auswahl als Vorlage speichern; false = nichts zu speichern */
   saveTemplate(name: string): Promise<boolean>;
+  /** Trupps auflisten, antippen, befehligen */
+  squads(): SquadInfo[];
+  selectSquad(id: number | null): void;
+  commandSquad(id: number, order: OrderMode): void;
 }
 
 export interface Status {
@@ -514,6 +518,9 @@ export default function SimCanvas({ controls, onStatus, onSize, onNotice, onFxAu
     const emitStatus = () => onStatus({ air: airCfg.off ? 'off' : sim.gpuAir ? 'gpu' : 'cpu', fps, count: sim.count, probe: pointer.x >= 0 ? sim.probe(pointer.x, pointer.y) : null, undo: T.hist.undos, redo: T.hist.redos, sel: !!T.sel, clip: !!T.clip, pasting: !!T.paste });
     // Zugriff der Oberfläche auf die laufende Welt
     controls.current.api = {
+      squads: () => listSquads(combatUnits.current),
+      selectSquad: (id) => { selectSquad(combatUnits.current, id); combatPlaced = true; },
+      commandSquad: (id, order) => { commandSquad(combatUnits.current, id, order); combatPlaced = true; },
       saveAuto: async (key) => { const { data, gz } = await snapshotBytes(sim); await putKV(key, { data, gz, date: Date.now() }); },
       saveSlot: async (name, id) => {
         if (id === undefined && (await listSlots()).length >= MAX_SLOTS) throw new Error(`Maximum ${MAX_SLOTS} slots – delete one first`);

@@ -175,11 +175,11 @@ export function generateDesertWorld(sim: Sim, seed = Math.floor(Math.random() * 
   for (let x = start; x < end;) {
     if (!towerDone && x >= towerAt) { tower(x + 6); towerDone = true; x += 42; }
     else if (!wellDone && x >= wellAt) { well(x + 4); wellDone = true; x += 30; }
-    else if (random() < 0.3) { boundary(x + 4); x += int(60, 90); }
-    else { ruin(x + int(4, 10)); x += int(100, 140); } // lockeres Dorf mit viel freiem Sand
+    else if (random() < 0.3) { boundary(x + 4); x += int(130, 180); }
+    else { ruin(x + int(4, 10)); x += int(210, 280); } // nur vereinzelte Ruinen, viel freier Sand
   }
   // verwehter Sand, Trümmer, Sträucher und Palmen dazwischen
-  for (let x = 10; x < w - 10; x += int(30, 60)) if (random() < 0.45) rubble(x, int(1, 3));
+  for (let x = 10; x < w - 10; x += int(30, 60)) if (random() < 0.2) rubble(x, int(1, 3));
   for (let x = 16; x < w - 16; x += int(46, 90)) palm(x, x > start && x < end && random() < 0.65);
   for (let x = 4; x < w - 4; x += int(9, 26)) if (random() < 0.4) for (const [dx, dy] of [[0, 1], [-1, 2], [1, 3], [-2, 3], [0, 2]]) paint(x + dx, surface[x] - dy, rgb(128, 96, 60));
 

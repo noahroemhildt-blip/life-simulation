@@ -7,7 +7,7 @@ export const BASE: Record<string, string> = {
 };
 export const TEAM = {
   1: { U: '#5f7a4a', u: '#3f5434', L: '#86a266', T: '#53cfff' },
-  2: { U: '#a98a55', u: '#7a6239', L: '#cdb079', T: '#ff914f' },
+  2: { U: '#a98a55', u: '#7a6239', L: '#cdb079', T: '#ff4a4a' },
 } as const;
 /** ausgebrannt */
 export const CHARRED: Record<string, string> = { U: '#38362f', L: '#4d4a41', u: '#232219', T: '#2c2b25', c: '#5d5e58', C: '#6e6f68', n: '#3e3f3a', w: '#15171a', M: '#63676d', a: '#5e5138', A: '#45391f', r: '#3a1d15', y: '#4a3c1c' };
