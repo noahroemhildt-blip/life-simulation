@@ -8,7 +8,7 @@ import { LOGIC_KINDS, Rule } from '../sim/logic';
 import LogicPanel from './LogicPanel';
 import Mini from './Mini';
 import PeriodicTable from './PeriodicTable';
-import type { DeployKind } from '../sim/warfare';
+import { SQUADS, VEHICLE_NAMES, type CombatTeam, type DeployKind, type OrderMode, type Orders } from '../sim/warfare';
 
 const VIEWS: { id: ViewMode; label: string; title: string }[] = [
   { id: 'normal', label: 'N', title: 'Normal' },
@@ -35,7 +35,14 @@ interface Props {
   /** Zoom per Knopf (ohne Mausrad/Pinch) */
   zoomBy: (f: number) => void;
   unitType: DeployKind | null; setUnitType: (kind: DeployKind | null) => void;
+  unitTeam: CombatTeam; setUnitTeam: (team: CombatTeam) => void;
+  orders: Orders; setOrder: (team: CombatTeam, mode: OrderMode) => void;
+  /** Befehl an den angetippten Trupp; false = keiner angetippt */
+  commandSelected: (mode: OrderMode) => boolean;
 }
+
+const DEPLOY = [...Object.entries(SQUADS).map(([id, s]) => [id, s.name]), ...Object.entries(VEHICLE_NAMES)] as [DeployKind, string][];
+const ORDERS: [OrderMode, string][] = [['attack', 'Attack'], ['hold', 'Hold'], ['retreat', 'Retreat'], ['move', 'Waypoint'], ['bunker', 'Bunker']];
 
 const textOn = ([r, g, b]: number[]) => (r * 0.299 + g * 0.587 + b * 0.114 > 140 ? '#111' : '#fff');
 
@@ -138,6 +145,41 @@ export default function Toolbar(p: Props) {
           ))}
         </div>
       </div>
+      {unitsOpen && (
+        <div className="border-t border-border px-1.5 py-1">
+          {/* erste Spalte Team 1, zweite Spalte Team 2 */}
+          <div className="grid grid-cols-2 gap-2">
+            {([1, 2] as const).map((team) => (
+              <div key={team} className="flex flex-wrap content-start gap-1">
+                <span className="w-full font-mono text-[9px] uppercase tracking-wider text-muted-foreground">Team {team}</span>
+                {DEPLOY.map(([kind, label]) => (
+                  <button key={kind} onClick={() => { p.setUnitTeam(team); p.setUnitType(kind); }} aria-pressed={p.unitTeam === team && p.unitType === kind}
+                    className={cn('rounded border px-2 py-1 text-[10px]', p.unitTeam === team && p.unitType === kind ? 'border-primary bg-primary/15 text-primary' : 'border-border text-muted-foreground hover:text-foreground')}>
+                    {label}
+                  </button>
+                ))}
+              </div>
+            ))}
+          </div>
+          <div className="mt-1 flex flex-wrap items-center gap-1">
+            {(['flag', 'supply'] as const).map((kind) => (
+              <button key={kind} onClick={() => p.setUnitType(kind)} aria-pressed={p.unitType === kind}
+                className={cn('rounded border px-2 py-1 text-[10px]', p.unitType === kind ? 'border-primary bg-primary/15 text-primary' : 'border-border text-muted-foreground hover:text-foreground')}>
+                {kind === 'flag' ? 'Capture flag' : 'Supply crate'}
+              </button>
+            ))}
+            <span className="mx-1 h-4 w-px bg-border" />
+            <span className="mr-1 font-mono text-[9px] uppercase tracking-wider text-muted-foreground">Orders</span>
+            {ORDERS.map(([mode, label]) => (
+              <button key={mode} onClick={() => { if (!p.commandSelected(mode)) p.setOrder(p.unitTeam, mode); if (mode === 'move') p.setUnitType('waypoint'); }}
+                className="rounded border border-border px-2 py-1 text-[10px] text-muted-foreground hover:text-foreground">
+                {label}
+              </button>
+            ))}
+            <span className="ml-auto text-[9px] text-muted-foreground">Brush tool (B): click to deploy · tap a banner to command that squad only</span>
+          </div>
+        </div>
+      )}
       {recents.length > 1 && !q && !unitsOpen && (
         <div className="flex items-center gap-1 overflow-x-auto px-1.5 pt-0.5">
           <span className="shrink-0 text-[10px] uppercase tracking-wide text-muted-foreground">Recent</span>

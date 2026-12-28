@@ -92,6 +92,52 @@ export function listSquads(units: CombatUnit[]): SquadInfo[] {
 }
 
 export function selectSquad(units: CombatUnit[], id: number | null) { sceneOf(units).selected = id ?? undefined; }
+export const selectedSquad = (units: CombatUnit[]) => sceneOf(units).selected ?? null;
+
+const BANNER_W = 13, BANNER_H = 13;
+/** 3×5-Zeichen je Trupp bzw. Fahrzeug */
+const GLYPHS: Record<string, string> = {
+  'sq-rifle': '110101110101101', 'sq-mg': '101111111101101', 'sq-rpg': '110101110100100', 'sq-sniper': '011100010001110', 'sq-grenade': '011100101101011',
+  'sq-medic': '000010111010000', 'sq-engineer': '111100110100111', tank: '111010010010010', artillery: '010101111101101', bunker: '110101110101110',
+  drone: '110101101101110', helicopter: '101101111101101', jet: '001001001101010', bomber: '101101010101101',
+};
+/** Banner je Trupp: (x, y) = Spitze unten, sie schwebt über dem Trupp; Banner weichen einander nach oben aus */
+export function banners(units: CombatUnit[]) {
+  const map = new Map<number, CombatUnit[]>();
+  for (const u of units) { const id = u.squad ?? u.id; if (id === undefined) continue; const list = map.get(id); if (list) list.push(u); else map.set(id, [u]); }
+  const out: { id: number; team: CombatTeam; x: number; y: number; glyph: string; count: number }[] = [];
+  for (const [id, list] of [...map].sort((a, b) => a[0] - b[0])) {
+    const x = Math.round(list.reduce((sum, u) => sum + u.x, 0) / list.length);
+    let y = Math.round(Math.min(...list.map((u) => u.y - (UNIT_STATS[u.kind].mark ?? UNIT_STATS[u.kind].height))) - 5);
+    y = Math.max(BANNER_H + 1, y);
+    for (let tries = 0; tries < 6; tries++) {
+      const hit = out.find((b) => Math.abs(b.x - x) < BANNER_W + 1 && Math.abs(b.y - y) < BANNER_H + 1);
+      if (!hit || hit.y - BANNER_H - 1 < BANNER_H) break;
+      y = hit.y - BANNER_H - 1;
+    }
+    out.push({ id, team: list[0].team, x, y, glyph: GLYPHS[list[0].group ?? list[0].kind] ?? '', count: list.length });
+  }
+  return out;
+}
+export function bannerAt(units: CombatUnit[], x: number, y: number): number | null {
+  const hit = banners(units).find((b) => Math.abs(x - b.x) <= BANNER_W / 2 + 1 && y <= b.y + 1 && y >= b.y - BANNER_H - 1);
+  return hit?.id ?? null;
+}
+
+/** nach unten spitzes Fünfeck in Teamfarbe mit Zeichen und einem Punkt je Mann */
+function drawBanners(ctx: CanvasRenderingContext2D, units: CombatUnit[], selected?: number) {
+  for (const b of banners(units)) {
+    const top = b.y - BANNER_H;
+    const shape = (grow: number, color: string) => {
+      box(ctx, b.x - BANNER_W / 2 - grow, top - grow, BANNER_W + grow * 2, 8 + grow, color);
+      for (let i = 0; i < 5; i++) { const half = (BANNER_W / 2) * (1 - (i + 1) / 6) + grow; box(ctx, b.x - half, top + 8 + i, half * 2, 1, color); }
+    };
+    shape(1, b.id === selected ? '#ffe866' : '#11130f');
+    shape(0, teamColor(b.team));
+    for (let i = 0; i < 15; i++) if (b.glyph[i] === '1') box(ctx, b.x - 1.5 + (i % 3), top + 1.5 + Math.floor(i / 3), 1, 1, '#11130f');
+    for (let i = 0; i < Math.min(4, b.count); i++) box(ctx, b.x - Math.min(4, b.count) + i * 2 + 0.5, top + 7.5, 1, 1, '#ffffff');
+  }
+}
 
 /** Befehl an einen einzelnen Trupp */
 export function commandSquad(units: CombatUnit[], id: number, order: OrderMode, x?: number) {
@@ -476,7 +522,7 @@ function glow(ctx: CanvasRenderingContext2D, unit: CombatUnit, time: number) {
 }
 
 /** Zeichnet in Weltkoordinaten (die Zeichenfläche ist doppelt so fein). true = es ist etwas zu sehen */
-export function drawCombat(ctx: CanvasRenderingContext2D, units: CombatUnit[], shots: CombatShot[]): boolean {
+export function drawCombat(ctx: CanvasRenderingContext2D, units: CombatUnit[], shots: CombatShot[], showBanners = false): boolean {
   const scene = sceneOf(units);
   ctx.save();
   drawMarks(ctx, scene);
@@ -500,6 +546,7 @@ export function drawCombat(ctx: CanvasRenderingContext2D, units: CombatUnit[], s
   for (const shot of shots) drawShot(ctx, shot, scene.time);
   for (const unit of units) drawFlash(ctx, unit);
   for (const k of scene.sparks) for (const [dx, dy] of [[0, 0], [-1, -1], [1, -1.5], [1.5, 0.5]]) box(ctx, Math.round((k.x + dx * k.t) * 2) / 2, Math.round((k.y + dy * k.t) * 2) / 2, 0.5, 0.5, k.t < 2 ? '#fff6a0' : '#ff9a1f');
+  if (showBanners) drawBanners(ctx, units, scene.selected);
   ctx.restore();
   return units.length > 0 || shots.length > 0 || scene.fallen.length > 0 || scene.wrecks.length > 0 || scene.flags.length > 0 || scene.crates.length > 0 || scene.bags.length > 0
     || scene.waypoint[1] !== undefined || scene.waypoint[2] !== undefined;
