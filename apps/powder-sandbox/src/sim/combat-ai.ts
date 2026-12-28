@@ -37,13 +37,15 @@ export const midY = (u: CombatUnit) => UNIT_STATS[u.kind].air ? u.y - UNIT_STATS
 export const aimY = (u: CombatUnit) => u.y - heightOf(u) * (UNIT_STATS[u.kind].air ? 0.5 : 0.55);
 
 /** Steht dort schon eine Bodeneinheit? Beim Gehen (team gesetzt) kommt man an eigenen Fahrzeugen und Bunkern vorbei. */
-export function occupied(units: CombatUnit[], x: number, feet: number, unit: Pick<CombatUnit, 'kind'>, skip: number, team?: CombatTeam, from?: { x: number; y: number }) {
+export function occupied(units: CombatUnit[], x: number, feet: number, unit: Pick<CombatUnit, 'kind'>, skip: number, team?: CombatTeam, from?: { x: number; y: number; dir: 1 | -1 }) {
   const { width, height } = UNIT_STATS[unit.kind];
   for (let i = 0; i < units.length; i++) {
     if (i === skip) continue;
     const other = units[i], stats = UNIT_STATS[other.kind];
     if (stats.air || other.chute) continue;
     if (other.team === team && (other.kind === 'bunker' || isSoldier(other.kind) !== isSoldier(unit.kind))) continue;
+    // entgegenkommende Kameraden gehen aneinander vorbei statt sich festzuschieben
+    if (from && other.team === team && isSoldier(other.kind) && isSoldier(unit.kind) && other.dir !== from.dir) continue;
     const overlaps = (px: number, py: number) => Math.abs(other.x - px) < (stats.width + width) * 0.5 && Math.abs(other.y - py) < Math.min(stats.height, height) * 0.75;
     // wer schon ineinander steckt, darf sich wieder lösen
     if (overlaps(x, feet) && !(from && overlaps(from.x, from.y))) return true;
@@ -254,7 +256,14 @@ function destination(sim: Sim, scene: Scene, unit: CombatUnit, units: CombatUnit
   }
   let flag: number | null = null;
   for (const f of scene.flags) if (f.owner !== unit.team && (flag === null || Math.abs(f.x - unit.x) < Math.abs(flag - unit.x))) flag = f.x;
-  return flag ?? 'patrol';
+  if (flag !== null) return flag;
+  // Angriff ohne Sichtkontakt: auf den nächsten Gegner vorrücken (beide Seiten laufen aufeinander zu)
+  if (order === 'attack' && UNIT_STATS[unit.kind].range) {
+    let foe: number | null = null;
+    for (const o of units) if (o.team !== unit.team && o.kind !== 'medic' && !UNIT_STATS[o.kind].air && (foe === null || Math.abs(o.x - unit.x) < Math.abs(foe - unit.x))) foe = o.x;
+    if (foe !== null && Math.abs(foe - unit.x) > 12) return foe;
+  }
+  return 'patrol';
 }
 
 /** zum Ziel: geradeaus, und wenn das nicht geht, dem gesuchten Weg folgen */
@@ -273,12 +282,20 @@ function goTo(sim: Sim, scene: Scene, units: CombatUnit[], unit: CombatUnit, goa
     if (Math.abs(aim - unit.x) < (unit.path?.length ? 0.5 : 4)) return false;
     unit.dir = aim < unit.x ? -1 : 1;
   }
+  // kein Fortschritt (Hin und Her vor einem Hindernis)? Dann einen Umweg suchen
+  if (aim !== null && isSoldier(unit.kind)) {
+    if (!unit.track || scene.time - unit.track.t > 80) unit.track = { x: unit.x, t: scene.time };
+    else if (scene.time - unit.track.t === 80 && Math.abs(unit.x - unit.track.x) < 4 && !unit.path?.length) {
+      unit.repath = scene.time + 120;
+      unit.path = findPath(sim, unit.kind, unit, goal as number, 2000) ?? undefined;
+    }
+  }
   const before = unit.x, moved = walk(sim, units, unit, speed);
   if (!moved) {
     if (goal === 'patrol') unit.dir = unit.dir === 1 ? -1 : 1;
     else if (isSoldier(unit.kind) && !unit.stuck && (unit.repath ?? 0) < scene.time) { // Umweg suchen (nicht in jedem Schritt)
       unit.repath = scene.time + 60;
-      unit.path = findPath(sim, unit.kind, unit, goal) ?? undefined;
+      unit.path = findPath(sim, unit.kind, unit, goal, 2000) ?? undefined;
       if (unit.path) return false;
     }
     // Panzer walzen sich durch Schutt und Mauerreste
@@ -381,15 +398,16 @@ export function think(sim: Sim, scene: Scene, units: CombatUnit[], unit: CombatU
   }
   if (soldier && (unit.suppression ?? 0) > 40) { unit.stance = 'prone'; unit.walk = 0; return; }
   const goal = destination(sim, scene, unit, units);
-  if (goal === null && soldier) {
+  let moving = goal !== null && goTo(sim, scene, units, unit, goal, speed);
+  // angekommen oder wartend: nicht aufeinander stehen, sondern auffächern
+  if (!moving && soldier) {
     const near = units.find((o) => o !== unit && o.team === unit.team && isSoldier(o.kind) && Math.abs(o.x - unit.x) < 5 && Math.abs(o.y - unit.y) < 8);
     if (near) {
       unit.dir = near.x > unit.x || (near.x === unit.x && (near.id ?? 0) > (unit.id ?? 0)) ? -1 : 1;
-      unit.walk = walk(sim, units, unit, speed) ? (unit.walk ?? 0) + 1 : 0;
-      return;
+      moving = walk(sim, units, unit, speed);
     }
   }
-  unit.walk = goal !== null && goTo(sim, scene, units, unit, goal, speed) ? (unit.walk ?? 0) + 1 : 0;
+  unit.walk = moving ? (unit.walk ?? 0) + 1 : 0;
 }
 
 /** Nachschub: an Kiste oder eigener Flagge auffüllen; ohne Nachschubpunkt tröpfelt er langsam nach */

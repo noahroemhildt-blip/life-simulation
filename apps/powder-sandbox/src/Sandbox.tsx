@@ -13,7 +13,7 @@ import { ELEMENTS } from './sim/elements';
 import Tutorial, { loadTutorial, restartTutorial } from './components/Tutorial';
 import { Ctx, GameEvent, worldCounts } from './game/tutorial';
 import { DEFAULT_ORDERS, type CombatTeam, type DeployKind, type OrderMode, type Orders } from './sim/combat-types';
-import { MAX_PIXELS } from './sim/worldformat';
+import { DEFAULT_SIZE, MAX_PIXELS, isScrolling } from './sim/worldformat';
 
 // Physik-Regler (Zahnrad → Physics tuning): gespeicherte Werte vor dem ersten Schritt übernehmen
 loadTune();
@@ -111,9 +111,17 @@ export default function Sandbox({ onMenu }: { onMenu: () => void }) {
   const bumpSize = useCallback((d: number) => setSizeState((s) => Math.max(1, Math.min(30, s + d))), []);
   const setViewG = useCallback((v: ViewMode) => setView(v), []);
   const step = () => { setPaused(true); controls.current.paused = true; controls.current.stepOnce = true; };
-  const clear = () => { controls.current.clear = true; };
+  /** zurück auf das Standardformat (neue/gelöschte Welt); `onlyScrolling`: nur eine scrollbare Karte zurücksetzen */
+  const resetFormat = (onlyScrolling = false) => {
+    const c = worldRef.current;
+    if ((onlyScrolling && !isScrolling(c.w, c.h)) || (c.w === DEFAULT_SIZE.w && c.h === DEFAULT_SIZE.h)) return;
+    worldRef.current = { ...DEFAULT_SIZE };
+    controls.current.resize = { ...DEFAULT_SIZE };
+    setWorld({ ...DEFAULT_SIZE });
+  };
+  const clear = () => { resetFormat(true); controls.current.clear = true; };
   // Generate a world from the seed field (empty = random seed); the seed that was used is shown in the status line
-  const generate = () => { const n = parseInt(seed, 10); controls.current.generate = Number.isFinite(n) && n > 0 ? n : 0; };
+  const generate = () => { const n = parseInt(seed, 10); resetFormat(true); controls.current.generate = Number.isFinite(n) && n > 0 ? n : 0; };
   const generateDesert = () => {
     const current = worldRef.current;
     const width = Math.max(current.w, Math.min(1200, Math.floor(MAX_PIXELS / current.h)));
@@ -166,11 +174,11 @@ export default function Sandbox({ onMenu }: { onMenu: () => void }) {
   const loadWorld = async (sl: string, emptyIfNone: boolean) => {
     try {
       const r = await getKV(`world.${sl}`);
-      if (!r) { if (emptyIfNone) controls.current.clear = true; return; }
+      if (!r) { if (emptyIfNone) { resetFormat(); controls.current.clear = true; } return; }
       const { sim } = await parseSnapshotBytes(await gunzip(r.data, r.gz));
       controls.current.importSim = sim;
       setWorld({ w: sim.w, h: sim.h });
-    } catch { if (emptyIfNone) controls.current.clear = true; }
+    } catch { if (emptyIfNone) { resetFormat(); controls.current.clear = true; } }
   };
   const saveWorld = (force?: boolean) => { const sl = slotRef.current; if (sl) controls.current.api?.saveAuto(`world.${sl}`).catch(() => {}); };
   useEffect(() => {
@@ -199,7 +207,7 @@ export default function Sandbox({ onMenu }: { onMenu: () => void }) {
       commitWl({ list: rest, cur }); dropData(id); showNotice('World deleted');
     },
     /** Aktuelle Welt leeren und ihren gespeicherten Stand löschen */
-    wipe: () => { controls.current.clear = true; deleteKVPrefix(`world.${slotRef.current}`).catch(() => {}); showNotice('Current world cleared and its save deleted'); },
+    wipe: () => { resetFormat(); controls.current.clear = true; deleteKVPrefix(`world.${slotRef.current}`).catch(() => {}); showNotice('Current world cleared and its save deleted'); },
   };
   const act = (a: NonNullable<Controls['selAct']>) => { controls.current.selAct = a; };
   const undo = () => { controls.current.undoReq = true; };

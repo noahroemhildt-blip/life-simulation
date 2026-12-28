@@ -212,3 +212,5 @@ Quelle: `FIRE.cpp`, `WATR.cpp`, `CO2.cpp`, `O2.cpp`, `H2.cpp`, `COAL.cpp`, `SMKE
 - Wege: `src/sim/combat-path.ts` (Stehhöhe über die Standfläche, Klettern, Ducken, Sprünge, Wegsuche; Laub hält nicht auf). Panzer brechen durch Mauerreste. `desert-worldgen.ts` baut ein zerfallenes Wüstendorf; Rückwände, Türpfosten und Stämme sind nur Kulisse.
 
 - Gefechtsregeln: Gepanzerte Ziele (Panzer, Artillerie, Bunker, Hubschrauber, Jet, Bomber) verwundet nur schwere Munition (Rakete, Granate des Panzers, Artillerie, Bombe) und die Pionierladung; Sanitäter werden nicht beschossen. Einheiten werden nur mit dem Pinsel im Toolbar-Reiter „Units“ abgesetzt.
+- Lange Karten (breiter als 2,6 : 1, z. B. Wüste) füllen die Höhe und werden seitlich gescrollt (Leiste, Pfeiltasten, Shift+Mausrad, zwei Finger). Neue oder gelöschte Welten starten wieder im Standardformat.
+- Soldaten: entgegenkommende Kameraden gehen aneinander vorbei, ohne Sichtkontakt rücken angreifende Truppen auf den nächsten Gegner vor und suchen bei Stillstand einen Umweg.
