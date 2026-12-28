@@ -187,7 +187,7 @@ export const renderMethods = {
     const out32 = this.out32, ew = this.ew, wet = this.wet, glowD = this.glowD, gasD = this.gasD, gwid = this.gw, normal = view === 'normal', gfOn = this.gf.active;
     const q8 = (v: number) => (v < 0 ? 0 : v > 255 ? 255 : (v + 0.5) | 0);
     // nur der sichtbare Ausschnitt (City Destroy) wird gezeichnet; Rauch/Staub liegen dort auf einer eigenen Ebene
-    const rx0 = this.win?.x0 ?? 0, rx1 = this.win?.x1 ?? w, ownSmoke = this.city && view === 'normal';
+    const rx0 = this.win?.x0 ?? 0, rx1 = this.win?.x1 ?? w, ownSmoke = this.city && !this.sandboxCity && view === 'normal';
     for (let y = 0; y < this.h; y++) for (let x = rx0, i = y * w + rx0; x < rx1; x++, i++) {
       const t = ownSmoke && (type[i] === ID.SMKE || type[i] === DSTG) ? 0 : type[i];
       // Flüssigkeitstiefe = Zahl zusammenhängender Flüssigkeitspixel darüber (eine Rechnung je Pixel, Zeile für Zeile von oben)
@@ -208,7 +208,7 @@ export const renderMethods = {
           const iw = this.interior ? this.interior[i] : 0;
           if (iw && (this.tint[i - w] || this.tint[i - 2 * w] || this.tint[i - 3 * w] || this.tint[i - 4 * w])) { r = iw & 255; g = (iw >> 8) & 255; b = (iw >> 16) & 255; }
           if (hz) { if (gfOn) { this.gf.shadeAt(x, y, fs, this.frame); if (fs[3] > 0.004) { r += (fs[0] - r) * fs[3]; g += (fs[1] - g) * fs[3]; b += (fs[2] - b) * fs[3]; } } out32[i] = 0xff000000 | (q8(b) << 16) | (q8(g) << 8) | q8(r); continue; } // Schleier und Glühen mischt die Grafikkarte
-          if (gasD[gci] && !this.city) { this.gasAt(x, y, gs); if (gs[3] > 0.01) { const a = Math.min(0.95, (gs[3] / (GLOW * GLOW)) * 1.4); r += (gs[0] / gs[3] - r) * a; g += (gs[1] / gs[3] - g) * a; b += (gs[2] / gs[3] - b) * a; } }
+          if (gasD[gci] && (!this.city || this.sandboxCity)) { this.gasAt(x, y, gs); if (gs[3] > 0.01) { const a = Math.min(0.95, (gs[3] / (GLOW * GLOW)) * 1.4); r += (gs[0] / gs[3] - r) * a; g += (gs[1] / gs[3] - g) * a; b += (gs[2] / gs[3] - b) * a; } }
           if (gfOn) { this.gf.shadeAt(x, y, fs, this.frame); if (fs[3] > 0.004) { r += (fs[0] - r) * fs[3]; g += (fs[1] - g) * fs[3]; b += (fs[2] - b) * fs[3]; } }
           if (glowD[gci]) { this.glowAt(x, y, gc); r += gc[0]; g += gc[1]; b += gc[2]; }
           out32[i] = 0xff000000 | (q8(b) << 16) | (q8(g) << 8) | q8(r);

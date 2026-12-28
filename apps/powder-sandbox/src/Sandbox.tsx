@@ -100,7 +100,7 @@ export default function Sandbox({ onMenu }: { onMenu: () => void }) {
   const slot = `${wl.cur}.sandbox`;
   const slotRef = useRef(slot); slotRef.current = slot;
   const setTab = useCallback((c: Category) => { setTabRaw(c); saveUi(slotRef.current, { tab: c }); }, []);
-  const controls = useRef<Controls>({ airMode, selected, tool, size, paused, view, gfx: gfxEff, stepOnce: false, clear: false, exportReq: false, importSim: null, generate: null, generateDesert: null, unitType, unitTeam });
+  const controls = useRef<Controls>({ airMode, selected, tool, size, paused, view, gfx: gfxEff, stepOnce: false, clear: false, exportReq: false, importSim: null, generate: null, generateDesert: null, generateCity: null, unitType, unitTeam });
   const fileRef = useRef<HTMLInputElement>(null);
   const worldRef = useRef(world);
   worldRef.current = world;
@@ -129,6 +129,13 @@ export default function Sandbox({ onMenu }: { onMenu: () => void }) {
     controls.current.resize = { w: width, h: current.h };
     controls.current.generateDesert = Number.isFinite(n) && n > 0 ? n : 0;
     setWorld({ w: width, h: current.h });
+  };
+  const generateCityMap = () => {
+    const w = 1200, h = 320; // lang und scrollbar, innerhalb von MAX_PIXELS
+    const n = parseInt(seed, 10);
+    controls.current.resize = { w, h };
+    controls.current.generateCity = Number.isFinite(n) && n > 0 ? n : 0;
+    setWorld({ w, h });
   };
   // Export pauses the simulation first, so the saved state is exactly what is on screen
   const exportSave = () => { setPaused(true); controls.current.paused = true; controls.current.exportReq = true; };
@@ -296,7 +303,7 @@ export default function Sandbox({ onMenu }: { onMenu: () => void }) {
         <SimCanvas controls={controls} onStatus={setStatus} onSize={bumpSize} onNotice={showNotice}
           onFxAutoOff={() => { setGfx({ fx: false }); showNotice('Graphics effects turned off to keep the frame rate (V turns them back on)'); }} />
         <SideBar expert={expert} status={status} act={act} undo={undo} redo={redo} airMode={airMode} setAirMode={setAirMode} controls={controls} loadSlot={loadSlot} exportSave={exportSave} importSave={importSave} notice={showNotice} worlds={worldsApi}
-          tool={tool} setTool={setTool} clear={clear} seed={seed} setSeed={setSeed} generate={generate} generateDesert={generateDesert} world={world} applyWorld={applyWorld} gfx={gfxEff} setGfx={setGfx} edges={edges} setEdges={setEdges} />
+          tool={tool} setTool={setTool} clear={clear} seed={seed} setSeed={setSeed} generate={generate} generateDesert={generateDesert} generateCity={generateCityMap} world={world} applyWorld={applyWorld} gfx={gfxEff} setGfx={setGfx} edges={edges} setEdges={setEdges} />
       </div>
       <Toolbar expert={expert} setExpert={setExpert} key={slot} zoomBy={(f) => { controls.current.zoomBy = f; }} recentKey={`cellsibar.recent.${slot || 'x'}`} tool={tool} setTool={setTool} resetZoom={() => { controls.current.zoomReset = true; }} tab={tab} setTab={setTab} selected={selected} setSelected={pick}
         unitType={unitType} setUnitType={setUnitType} unitTeam={unitTeam} setUnitTeam={setUnitTeam} orders={orders} setOrder={setOrder} commandSelected={(mode) => controls.current.api?.commandSelected(mode) ?? false} mergeSelected={() => controls.current.api?.mergeSelected()}

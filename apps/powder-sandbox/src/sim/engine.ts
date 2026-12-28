@@ -625,7 +625,7 @@ export class Sim {
       if (br && !pulverize) this.change(j, br.to);
       else { this.place(j, PWDR, T); this.ctype[j] = sid0; }
       // Staubentwicklung: ein Teil wird als Staubwolke (Gas) frei, behält die Farbe des Materials
-      if (rnd() < (S.porous ? 0.1 : 0.04) * (this.city ? 3 : 1)) { const tt = this.temp[j]; this.place(j, DSTG, tt); this.ctype[j] = this.city ? this.dustTint() : sid0; }
+      if (rnd() < (S.porous ? 0.1 : 0.04) * (this.city ? 3 : 1)) { const tt = this.temp[j]; this.place(j, DSTG, tt); this.ctype[j] = this.city && !this.sandboxCity ? this.dustTint() : sid0; }
       const k = 900 / Math.max(300, RHO[sid0 * 3]);
       this.pvx[j] = gx * k + (rnd() - 0.5) * 0.6; this.pvy[j] = gy * k + (rnd() - 0.5) * 0.6;
       this.moved[j] = this.frame;
@@ -650,7 +650,7 @@ export class Sim {
     const T = this.temp[i], cls = BREAK_CLS[sid0];
     if (br && r <= 3) this.change(i, br.to); else { this.place(i, PWDR, T); this.ctype[i] = sid0; }
     // faserig (Holz): Splitter bleiben grob; spröde (Glas, Stein): mit Überlast mehr Staub
-    if (rnd() < Math.min(0.5, (S.porous ? 0.1 : 0.04) * Math.max(1, r) * (cls === 2 ? 0.4 : 1)) * (this.city ? 2.5 : 1)) { const tt = this.temp[i]; this.place(i, DSTG, tt); this.ctype[i] = this.city ? this.dustTint() : sid0; }
+    if (rnd() < Math.min(0.5, (S.porous ? 0.1 : 0.04) * Math.max(1, r) * (cls === 2 ? 0.4 : 1)) * (this.city ? 2.5 : 1)) { const tt = this.temp[i]; this.place(i, DSTG, tt); this.ctype[i] = this.city && !this.sandboxCity ? this.dustTint() : sid0; }
     const k = 900 / Math.max(300, RHO[sid0 * 3]);
     this.pvx[i] = gx * k + (rnd() - 0.5) * 0.6; this.pvy[i] = gy * k + (rnd() - 0.5) * 0.6;
     this.temp[i] += 2 * r; this.moved[i] = this.frame; this.chg[this.chk(i)] = 1;
@@ -891,6 +891,8 @@ export class Sim {
   win: { x0: number; x1: number } | null = null;
   /** City-Destroy-Modus: eigene Bruch-, Brand- und Staubregeln; in der Sandbox immer false */
   city = false;
+  /** Stadt in der Sandbox: Rauch und Staub werden normal gezeichnet (es gibt keine eigene Rauchebene) */
+  sandboxCity = false;
   /** Stadtpixel wandern mit dem Teilchen: Bits 0–7 Farbindex+1, 8–11 Helligkeit, 12 Tragglied, 13 leicht brennbar */
   tint = new Uint16Array(0);
   /** Restbrenndauer (in Brandschritten zu je 4 Bildern) */

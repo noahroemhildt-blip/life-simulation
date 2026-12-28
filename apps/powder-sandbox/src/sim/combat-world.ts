@@ -1,7 +1,7 @@
 /** Kampf in der echten Welt: Explosionen reißen Krater, Feuer, Rauch, Staub und Trümmer sind Stoffpixel der Simulation. */
 import { STATE, S_SOLID, S_POWDER, S_LIQUID, PWDR, DSTG, type Sim } from './engine';
 import { ID } from './elements';
-import { put, smoke, fire, blastPressure } from '../city/matter';
+import { put, smoke, fire } from '../city/matter';
 
 export { put, smoke, fire };
 
@@ -30,7 +30,7 @@ function fling(sim: Sim, i: number, vx: number, vy: number) {
 
 /**
  * Explosion: je nach Festigkeit bricht Material zu Trümmern (Stahl hält mehr als Stein, die Wand alles),
- * im Kern verschwindet ein Teil, lose Stoffe werden weggeschleudert. Dazu Feuer, Rauch, Staub und Druck.
+ * im Kern verschwindet ein Teil, lose Stoffe werden weggeschleudert. Dazu Feuer, Rauch und Staub – bewusst ohne Luftdruck.
  */
 export function explode(sim: Sim, x: number, y: number, radius: number, power: number) {
   const R = Math.max(2, Math.round(radius)), cx = Math.round(x), cy = Math.round(y);
@@ -59,8 +59,6 @@ export function explode(sim: Sim, x: number, y: number, radius: number, power: n
   }
   fire(sim, x, y, R * 0.55, Math.round(R * R * 0.6), 1.2, 16, 850);
   smoke(sim, x, y - 1, R * 0.8, Math.round(R * R * 0.7), 0.7, -0.4, 220);
-  // kräftige Druckwelle (schwere Munition deutlich stärker)
-  blastPressure(sim, x, y, power * power * 0.4, R * 3.5);
 }
 
 /** Geschosseinschlag: lockert ein schwaches Korn und wirft es hoch */

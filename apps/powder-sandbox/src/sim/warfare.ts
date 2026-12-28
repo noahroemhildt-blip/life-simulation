@@ -86,6 +86,7 @@ export function listSquads(units: CombatUnit[]): SquadInfo[] {
     const id = u.squad ?? u.id!;
     let s = map.get(id);
     if (!s) map.set(id, (s = { id, team: u.team, name: u.group ? SQUADS[u.group].name : VEHICLE_NAMES[u.kind] ?? u.kind, count: 0, hp: 0, max: 0, order: orderOf(scene, u) }));
+    if (u.group) s.name = SQUADS[u.group].name; // angeschlossene Fahrzeuge benennen den Trupp nicht
     s.count++; s.hp += Math.max(0, u.hp); s.max += UNIT_STATS[u.kind].hp;
   }
   return [...map.values()];
@@ -115,7 +116,7 @@ export function banners(units: CombatUnit[]) {
       if (!hit || hit.y - BANNER_H - 1 < BANNER_H) break;
       y = hit.y - BANNER_H - 1;
     }
-    out.push({ id, team: list[0].team, x, y, glyph: GLYPHS[list[0].group ?? list[0].kind] ?? '', count: list.length });
+    out.push({ id, team: list[0].team, x, y, glyph: GLYPHS[list.find((u) => u.group)?.group ?? list[0].kind] ?? '', count: list.length });
   }
   return out;
 }
@@ -151,21 +152,41 @@ export function commandSquad(units: CombatUnit[], id: number, order: OrderMode, 
   for (const b of units) if (inBunker.has(b.id!)) b.garrison = undefined;
 }
 
-/** Trupp auflösen: Mann für Mann in Lücken anderer eigener Trupps, sonst gleichmäßig verteilen. false = kein passender Trupp */
+/**
+ * Trupp auflösen: Soldaten füllen Lücken anderer Trupps, ein Fahrzeug schließt sich dem nächsten
+ * anderen Trupp an (am liebsten einem mit Soldaten) und folgt dessen Befehlen. Bunker bleiben stehen.
+ */
 export function mergeSquad(units: CombatUnit[], id: number): boolean {
-  const members = units.filter((u) => (u.squad ?? u.id) === id && isSoldier(u.kind));
+  const members = units.filter((u) => (u.squad ?? u.id) === id && u.kind !== 'bunker');
   if (!members.length) return false;
-  const squads = () => {
+  const team = members[0].team;
+  const squads = (keep: (u: CombatUnit) => boolean) => {
     const map = new Map<number, CombatUnit[]>();
-    for (const u of units) if (u.team === members[0].team && isSoldier(u.kind) && u.squad !== undefined && u.squad !== id) map.set(u.squad, [...(map.get(u.squad) ?? []), u]);
+    for (const u of units) {
+      const key = u.squad ?? u.id;
+      if (u.team === team && key !== undefined && key !== id && keep(u)) map.set(key, [...(map.get(key) ?? []), u]);
+    }
     return [...map.entries()];
   };
-  if (!squads().length) return false;
+  const follow = (unit: CombatUnit, squad: number, lead: CombatUnit) =>
+    Object.assign(unit, { squad, order: lead.order, wp: lead.wp, wpY: lead.wpY, join: true, path: undefined, post: undefined, cover: undefined });
   const inBunker = new Set<number>();
+  let moved = 0;
   for (const unit of members) {
-    if (unit.inside !== undefined) { inBunker.add(unit.inside); leaveBunker(units, unit); }
+    if (!isSoldier(unit.kind)) {
+      let best: { squad: number; list: CombatUnit[]; score: number } | null = null;
+      for (const [squad, list] of squads((u) => u.kind !== 'bunker')) {
+        const score = (list.some((u) => isSoldier(u.kind)) ? 0 : 1e6) + Math.abs(list[0].x - unit.x);
+        if (!best || score < best.score) best = { squad, list, score };
+      }
+      if (!best) continue;
+      for (const mate of best.list) mate.squad = best.squad; // einzelnes Fahrzeug wird zum Trupp
+      follow(unit, best.squad, best.list.find((u) => u.group) ?? best.list[0]);
+      moved++;
+      continue;
+    }
     let best: { squad: number; list: CombatUnit[]; slot: number; score: number } | null = null;
-    for (const [squad, list] of squads()) {
+    for (const [squad, list] of squads((u) => isSoldier(u.kind) && u.squad !== undefined)) {
       const plan: CombatKind[] = list[0].group ? SQUADS[list[0].group].members : [];
       const taken = new Set(list.map((u) => u.slot));
       const gaps = plan.map((_, slot) => slot).filter((slot) => !taken.has(slot));
@@ -175,12 +196,16 @@ export function mergeSquad(units: CombatUnit[], id: number): boolean {
       const score = rank * 1e6 + list.length * 1e4 + Math.abs(list[0].x - unit.x);
       if (!best || score < best.score) best = { squad, list, slot: same ?? gaps[0] ?? Math.max(...list.map((u) => u.slot ?? 0)) + 1, score };
     }
-    const lead = best!.list[0];
-    Object.assign(unit, { squad: best!.squad, group: lead.group, slot: best!.slot, order: lead.order, wp: lead.wp, wpY: lead.wpY, join: true, path: undefined, post: undefined, cover: undefined });
+    if (!best) continue;
+    if (unit.inside !== undefined) { inBunker.add(unit.inside); leaveBunker(units, unit); }
+    follow(unit, best.squad, best.list[0]);
+    Object.assign(unit, { group: best.list[0].group, slot: best.slot });
+    moved++;
   }
+  if (!moved) return false;
   for (const b of units) if (inBunker.has(b.id!)) b.garrison = undefined;
   const scene = sceneOf(units);
-  if (scene.selected === id) scene.selected = undefined;
+  if (scene.selected === id && !units.some((u) => (u.squad ?? u.id) === id)) scene.selected = undefined;
   return true;
 }
 
