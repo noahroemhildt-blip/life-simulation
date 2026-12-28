@@ -39,6 +39,7 @@ interface Props {
   orders: Orders; setOrder: (team: CombatTeam, mode: OrderMode) => void;
   /** Befehl an den angetippten Trupp; false = keiner angetippt */
   commandSelected: (mode: OrderMode) => boolean;
+  mergeSelected: () => void;
 }
 
 const DEPLOY = [...Object.entries(SQUADS).map(([id, s]) => [id, s.name]), ...Object.entries(VEHICLE_NAMES)] as [DeployKind, string][];
@@ -176,6 +177,8 @@ export default function Toolbar(p: Props) {
                 {label}
               </button>
             ))}
+            <button onClick={p.mergeSelected} title="Tap a squad banner first: its soldiers fill gaps in other squads of the team"
+              className="rounded border border-border px-2 py-1 text-[10px] text-muted-foreground hover:text-foreground">Merge</button>
             <span className="ml-auto text-[9px] text-muted-foreground">Brush tool (B): click to deploy · tap a banner to command that squad only</span>
           </div>
         </div>

@@ -43,8 +43,9 @@ test('Freie Sicht löst Schüsse aus; Wände sperren den Sichtkontakt', () => {
   for (let i = 0; i < 40; i++) tickCombat(sim, units, shots);
   assert.equal(shots.length, 0, 'wall should block all shots');
   for (let y = 0; y < ground; y++) sim.place(y * sim.w + 90, 0);
-  for (let i = 0; i < 80; i++) tickCombat(sim, units, shots);
-  assert(units.length < 2 || shots.length > 0, `visible opponents should engage: ${JSON.stringify({ units, shots })}`);
+  let fired = false; // Schüsse sind schnell und kurzlebig: jeden Schritt nachsehen
+  for (let i = 0; i < 80; i++) { tickCombat(sim, units, shots); fired ||= shots.length > 0; }
+  assert(fired, `visible opponents should engage: ${JSON.stringify({ units, shots })}`);
 });
 
 test('Panzer-Sprenggranaten beschädigen mehrere dicht stehende Gegner', () => {
@@ -267,4 +268,25 @@ test('Banner schweben über jedem Trupp und lassen sich antippen', () => {
   assert(Math.abs(a.x - b.x) >= 14 || Math.abs(a.y - b.y) >= 14, 'ohne Überlappung');
   assert.equal(W.bannerAt(s.units, a.x, a.y - 5), a.id);
   assert.equal(W.bannerAt(s.units, a.x, s.ground), null);
+});
+
+test('Bunker fällt durch Schüsse in die Sichtspalte; Verschmelzen füllt Lücken; Zielpunkte', () => {
+  const W = require(dir + '/cityw/sim/warfare.js');
+  const s = flat();
+  spawnCombatUnit(s.sim, s.units, 'sq-sniper', 1, 60, s.ground);
+  s.units.push(dummy('bunker', 2, 150, s.ground));
+  const hp = s.units[2].hp;
+  run(s, 200);
+  assert(!s.units.some((u) => u.kind === 'bunker' && u.hp === hp), 'Treffer in die Spalte');
+  const m = flat();
+  spawnCombatUnit(m.sim, m.units, 'sq-rifle', 1, 40, m.ground);
+  spawnCombatUnit(m.sim, m.units, 'sq-rifle', 1, 120, m.ground);
+  spawnCombatUnit(m.sim, m.units, 'sq-rifle', 1, 200, m.ground);
+  const [a, b, c] = W.listSquads(m.units);
+  m.units.splice(m.units.findIndex((u) => u.squad === b.id), 1);
+  assert(W.mergeSquad(m.units, a.id));
+  const counts = W.listSquads(m.units).map((q) => q.count).sort();
+  assert.deepEqual(counts, [5, 6]);
+  W.commandSquad(m.units, c.id, 'move', 30, m.ground);
+  assert.deepEqual(W.targets(m.units, m.sim.w).map((t) => [t.squad, t.x]), [[c.id, 30]]);
 });

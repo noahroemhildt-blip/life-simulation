@@ -17,7 +17,7 @@ import type { GfxOptions } from './gfx';
 import { GpuGfx, initWebGPU } from './gfx-gpu';
 import { GpuAir } from './airgpu';
 import type { GpuResources } from './gfx-gpu';
-import { COMBAT_UNIT_LIMIT, clearCombat, drawCombat, spawnCombatUnit, tickCombat, listSquads, selectSquad, selectedSquad, bannerAt, commandSquad, type OrderMode } from '../sim/warfare';
+import { COMBAT_UNIT_LIMIT, clearCombat, drawCombat, spawnCombatUnit, tickCombat, listSquads, selectSquad, selectedSquad, bannerAt, commandSquad, mergeSquad, type OrderMode } from '../sim/warfare';
 import type { CombatShot, CombatTeam, CombatUnit, DeployKind, Orders } from '../sim/warfare';
 import { isScrolling } from '../sim/worldformat';
 import { generateDesertWorld } from '../sim/desert-worldgen';
@@ -92,6 +92,8 @@ export interface CanvasApi {
   saveTemplate(name: string): Promise<boolean>;
   /** Befehl an den angetippten Trupp; false = keiner angetippt. „move“ wartet auf den Zielklick */
   commandSelected(order: OrderMode): boolean;
+  /** angetippten Trupp auf andere Trupps verteilen */
+  mergeSelected(): void;
 }
 
 export interface Status {
@@ -523,6 +525,12 @@ export default function SimCanvas({ controls, onStatus, onSize, onNotice, onFxAu
     const emitStatus = () => onStatus({ air: airCfg.off ? 'off' : sim.gpuAir ? 'gpu' : 'cpu', fps, count: sim.count, probe: pointer.x >= 0 ? sim.probe(pointer.x, pointer.y) : null, undo: T.hist.undos, redo: T.hist.redos, sel: !!T.sel, clip: !!T.clip, pasting: !!T.paste });
     // Zugriff der Oberfläche auf die laufende Welt
     controls.current.api = {
+      mergeSelected: () => {
+        const squad = listSquads(combatUnits.current).find((s) => s.id === selectedSquad(combatUnits.current));
+        if (!squad) onNotice('Tap a squad banner first');
+        else onNotice(mergeSquad(combatUnits.current, squad.id) ? `${squad.name} merged into other squads` : 'No other squad to merge with (vehicles cannot merge)');
+        combatPlaced = true;
+      },
       commandSelected: (order) => {
         const squad = listSquads(combatUnits.current).find((s) => s.id === selectedSquad(combatUnits.current));
         if (!squad) return false;

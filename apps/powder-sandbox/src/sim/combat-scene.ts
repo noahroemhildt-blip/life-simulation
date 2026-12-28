@@ -19,13 +19,13 @@ export interface Scene {
   sparks: { x: number; y: number; t: number }[];
   waypoint: Partial<Record<CombatTeam, number>>;
   /** Sandsackstellungen der Pioniere (Pixel, die noch stehen) und der angetippte Trupp */
-  bags: Bag[]; selected?: number; orders: Orders; time: number; ids: number;
+  bags: Bag[]; selected?: number; waypointY: Partial<Record<CombatTeam, number>>; orders: Orders; time: number; ids: number;
 }
 
 const scenes = new WeakMap<CombatUnit[], Scene>();
 export const sceneOf = (units: CombatUnit[]) => {
   let s = scenes.get(units);
-  if (!s) scenes.set(units, (s = { fallen: [], wrecks: [], flags: [], crates: [], noise: [], sparks: [], bags: [], waypoint: {}, orders: { ...DEFAULT_ORDERS }, time: 0, ids: 1 }));
+  if (!s) scenes.set(units, (s = { fallen: [], wrecks: [], flags: [], crates: [], noise: [], sparks: [], bags: [], waypointY: {}, waypoint: {}, orders: { ...DEFAULT_ORDERS }, time: 0, ids: 1 }));
   return s;
 };
 export const dropScene = (units: CombatUnit[]) => { scenes.delete(units); };

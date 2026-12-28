@@ -299,7 +299,7 @@ export default function Sandbox({ onMenu }: { onMenu: () => void }) {
           tool={tool} setTool={setTool} clear={clear} seed={seed} setSeed={setSeed} generate={generate} generateDesert={generateDesert} world={world} applyWorld={applyWorld} gfx={gfxEff} setGfx={setGfx} edges={edges} setEdges={setEdges} />
       </div>
       <Toolbar expert={expert} setExpert={setExpert} key={slot} zoomBy={(f) => { controls.current.zoomBy = f; }} recentKey={`cellsibar.recent.${slot || 'x'}`} tool={tool} setTool={setTool} resetZoom={() => { controls.current.zoomReset = true; }} tab={tab} setTab={setTab} selected={selected} setSelected={pick}
-        unitType={unitType} setUnitType={setUnitType} unitTeam={unitTeam} setUnitTeam={setUnitTeam} orders={orders} setOrder={setOrder} commandSelected={(mode) => controls.current.api?.commandSelected(mode) ?? false}
+        unitType={unitType} setUnitType={setUnitType} unitTeam={unitTeam} setUnitTeam={setUnitTeam} orders={orders} setOrder={setOrder} commandSelected={(mode) => controls.current.api?.commandSelected(mode) ?? false} mergeSelected={() => controls.current.api?.mergeSelected()}
         logicCfg={logicCfg} setLogicCfg={(k, r) => setLogicCfg((c) => ({ ...c, [k]: r }))}
         size={size} setSize={setSize} paused={paused} togglePause={() => setPaused((p) => !p)}
         step={step} exportSave={exportSave} importSave={importSave} help={() => setHelpOpen(true)} view={view} setView={setViewG} />

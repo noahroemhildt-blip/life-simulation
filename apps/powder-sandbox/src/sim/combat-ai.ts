@@ -2,7 +2,7 @@
 import type { Sim } from './engine';
 import { isSolid, hazardAt, dig, crush, sandbags, explode } from './combat-world';
 import { standAt, stepFrom, findPath, climbOf } from './combat-path';
-import { UNIT_STATS, isSoldier, canHarm, type CombatKind, COMBAT_SHOT_LIMIT, type CombatShot, type CombatTeam, type CombatUnit, type Ammo } from './combat-types';
+import { UNIT_STATS, SLIT, isSoldier, canHarm, type CombatKind, COMBAT_SHOT_LIMIT, type CombatShot, type CombatTeam, type CombatUnit, type Ammo } from './combat-types';
 import type { Scene } from './combat-scene';
 
 export const BOMB_G = 0.18, ARTY_G = 0.14;
@@ -34,7 +34,7 @@ export const clearShot = (sim: Sim, x0: number, y0: number, x1: number, y1: numb
 export const heightOf = (u: CombatUnit) => UNIT_STATS[u.kind].height * (u.stance === 'prone' ? 0.45 : u.stance === 'crouch' ? 0.7 : 1);
 /** Trefferhöhe: Bodeneinheiten um die Füße, Fluggeräte um den Rumpf */
 export const midY = (u: CombatUnit) => UNIT_STATS[u.kind].air ? u.y - UNIT_STATS[u.kind].height / 2 : u.y;
-export const aimY = (u: CombatUnit) => u.y - heightOf(u) * (UNIT_STATS[u.kind].air ? 0.5 : 0.55);
+export const aimY = (u: CombatUnit) => u.kind === 'bunker' ? u.y - SLIT : u.y - heightOf(u) * (UNIT_STATS[u.kind].air ? 0.5 : 0.55);
 
 /** Steht dort schon eine Bodeneinheit? Beim Gehen (team gesetzt) kommt man an eigenen Fahrzeugen und Bunkern vorbei. */
 export function occupied(units: CombatUnit[], x: number, feet: number, unit: Pick<CombatUnit, 'kind'>, skip: number, team?: CombatTeam, from?: { x: number; y: number; dir: 1 | -1 }) {
@@ -74,7 +74,9 @@ export function findTarget(sim: Sim, unit: CombatUnit, units: CombatUnit[]): Com
   for (const target of units) {
     // Sanitäter werden nicht beschossen; auf Panzerung schießt nur, wer sie durchschlagen kann
     if (target.team === unit.team || target.kind === 'medic' || target.inside !== undefined) continue;
-    if (unit.kind !== 'helicopter' && !canHarm(stats.ammo ?? 'bullet', target.kind)) continue;
+    // Gewehre können einen Bunker nur von vorn durch die Sichtspalte bekämpfen
+    const slit = target.kind === 'bunker' && !stats.ammo && (unit.x - target.x) * target.dir > 0;
+    if (unit.kind !== 'helicopter' && !slit && !canHarm(stats.ammo ?? 'bullet', target.kind)) continue;
     const dx = target.x - unit.x, dy = target.y - unit.y;
     if (Math.abs(dx) > stats.range || dy < -stats.range * (stats.up ?? 0.65) || dy > stats.range * (stats.down ?? 0.2) + 6) continue;
     const d = Math.hypot(dx, dy), ts = UNIT_STATS[target.kind];
@@ -112,7 +114,7 @@ export function fire(sim: Sim, scene: Scene, unit: CombatUnit, target: CombatUni
   const x = unit.x + unit.dir * forward, y = unit.y - height, dx = target.x - x, dy = aimY(target) - y;
   const shot: CombatShot = { x, y, ox: x, oy: y, vx: 0, vy: 0, team: unit.team, ammo, damage: rocket ? 3 : stats.damage, radius: rocket ? 7 : stats.blast, life: Math.max(36, Math.ceil(stats.range * 1.3 / speed)) };
   if (ammo === 'arty' || ammo === 'grenade') { // Flugzeit wählen und den Bogen passend berechnen
-    const t = ammo === 'arty' ? Math.max(28, Math.min(80, Math.round(Math.abs(dx) / speed))) : Math.max(16, Math.min(40, Math.round(Math.abs(dx) / speed)));
+    const t = ammo === 'arty' ? Math.max(28, Math.min(100, Math.round(Math.abs(dx) / speed))) : Math.max(16, Math.min(40, Math.round(Math.abs(dx) / speed)));
     const lead = target.walk ? target.dir * UNIT_STATS[target.kind].speed * t : 0;
     // Streuung am Einschlag: Artillerie stark, Granatwerfer mäßig
     const miss = (Math.random() + Math.random() - 1) * (ammo === 'arty' ? 26 : 9);
@@ -251,6 +253,12 @@ function destination(sim: Sim, scene: Scene, unit: CombatUnit, units: CombatUnit
     let best: number | null = null;
     for (const c of [...scene.crates.filter((c) => c.team === unit.team), ...scene.flags.filter((f) => f.owner === unit.team)]) if (best === null || Math.abs(c.x - unit.x) < Math.abs(best - unit.x)) best = c.x;
     return best ?? (isSoldier(unit.kind) ? home : null);
+  }
+  if (unit.join) {
+    const mates = units.filter((o) => o !== unit && o.squad === unit.squad && !o.join);
+    const x = mates.reduce((sum, o) => sum + o.x, 0) / (mates.length || 1);
+    if (mates.length && Math.abs(x - unit.x) > 24) return x;
+    unit.join = false;
   }
   if (order === 'retreat') return home;
   if (order === 'hold') return null;
