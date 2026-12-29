@@ -3,7 +3,7 @@ import type { Sim } from './engine';
 import { isSolid, hazardAt, dig, crush, sandbags, explode } from './combat-world';
 import { standAt, stepFrom, findPath, climbOf } from './combat-path';
 import { UNIT_STATS, SLIT, isSoldier, canHarm, type CombatKind, COMBAT_SHOT_LIMIT, type CombatShot, type CombatTeam, type CombatUnit, type Ammo } from './combat-types';
-import type { Scene } from './combat-scene';
+import type { Bag, Scene } from './combat-scene';
 
 export const BOMB_G = 0.18, ARTY_G = 0.14;
 const MEMORY = 160;
@@ -45,7 +45,7 @@ export function occupied(units: CombatUnit[], x: number, feet: number, unit: Pic
     if (stats.air || other.chute || other.inside !== undefined) continue;
     if (other.team === team && (other.kind === 'bunker' || isSoldier(other.kind) !== isSoldier(unit.kind))) continue;
     // entgegenkommende Kameraden gehen aneinander vorbei statt sich festzuschieben
-    if (from && other.team === team && isSoldier(other.kind) && isSoldier(unit.kind) && other.dir !== from.dir) continue;
+    if (from && other.team === team && isSoldier(other.kind) && isSoldier(unit.kind) && (other.dir !== from.dir || other.post !== undefined)) continue;
     const overlaps = (px: number, py: number) => Math.abs(other.x - px) < (stats.width + width) * 0.5 && Math.abs(other.y - py) < Math.min(stats.height, height) * 0.75;
     // wer schon ineinander steckt, darf sich wieder lösen
     if (overlaps(x, feet) && !(from && overlaps(from.x, from.y))) return true;
@@ -93,6 +93,8 @@ export function findTarget(sim: Sim, unit: CombatUnit, units: CombatUnit[]): Com
 }
 
 /** Streuwinkel je Waffe (Bogenmaß) */
+/** Höchstzahl gleichzeitiger Sandsäcke */
+const BAG_LIMIT = 80;
 const SPREAD: Partial<Record<CombatKind, number>> = { sniper: 0, infantry: 0.07, 'machine-gunner': 0.12, engineer: 0.09, rocketeer: 0.045, tank: 0.02, bunker: 0.1, drone: 0.07, helicopter: 0.09, jet: 0.07 };
 
 export function fire(sim: Sim, scene: Scene, unit: CombatUnit, target: CombatUnit, shots: CombatShot[]) {
@@ -355,30 +357,66 @@ function useBunker(sim: Sim, scene: Scene, units: CombatUnit[], unit: CombatUnit
   return true;
 }
 
-/** Sandsackstellung besetzen: beim Halten oder unter Beschuss; geduckt laden, zum Schießen hochkommen */
-function usePost(sim: Sim, scene: Scene, units: CombatUnit[], unit: CombatUnit, shots: CombatShot[], target: CombatUnit | null, speed: number) {
-  const order = orderOf(scene, unit);
-  if (unit.kind === 'engineer' && !unit.built) return false;
-  // Vormarsch: Deckung wieder verlassen, sobald es ruhig ist
-  if (order === 'move' || order === 'retreat' || (order === 'attack' && !target && (unit.suppression ?? 0) <= 25)) { unit.post = undefined; return false; }
-  const place = (bag: { x: number; dir: number }, n: number) => bag.x - bag.dir * (5 + n * 7);
-  let post = unit.post === undefined ? undefined : scene.bags.find((b) => b.id === Math.floor(unit.post! / 4));
-  if (!post) {
-    unit.post = undefined;
-    if (order !== 'hold' && (unit.suppression ?? 0) <= 25) return false;
-    let best = 90;
-    for (const b of scene.bags) if (b.team === unit.team && Math.abs(b.y - unit.y) < 20) for (let n = 0; n < 2; n++) {
-      const d = Math.abs(place(b, n) - unit.x);
-      if (d < best && !units.some((o) => o !== unit && o.post === b.id * 4 + n)) { best = d; post = b; unit.post = b.id * 4 + n; }
+/** Freien Sandsack übernehmen oder einen neuen planen – im Trupp abwechselnd links und rechts der Mitte */
+function claimBag(sim: Sim, scene: Scene, units: CombatUnit[], unit: CombatUnit, build: boolean) {
+  const free = (b: Bag) => !units.some((o) => o !== unit && o.post === b.id);
+  const own = scene.bags.filter((b) => b.team === unit.team && Math.abs(b.y - unit.y) < 20);
+  let bag: Bag | undefined;
+  for (const b of own) if (free(b) && Math.abs(b.x - unit.x) < 40 && (!bag || Math.abs(b.x - unit.x) < Math.abs(bag.x - unit.x))) bag = b;
+  if (!bag && build) {
+    if (scene.bags.length >= BAG_LIMIT) return undefined;
+    const squad = unit.squad ?? unit.id!;
+    const mates = units.filter((o) => (o.squad ?? o.id) === squad && isSoldier(o.kind));
+    const anchor = own.find((b) => b.squad === squad && Math.abs(b.anchor - unit.x) < 90)?.anchor ?? Math.round(mates.reduce((sum, o) => sum + o.x, 0) / (mates.length || 1));
+    const count = (side: number) => own.filter((b) => b.squad === squad && b.anchor === anchor && b.dir === side).length;
+    const first: 1 | -1 = count(-1) <= count(1) ? -1 : 1;
+    for (let k = 0; k < 8 && !bag; k++) for (const side of [first, -first as 1 | -1]) {
+      const x = anchor + side * (13 + k * 18);
+      if (x < 12 || x > sim.w - 13 || own.some((b) => Math.abs(b.x - x) < 17) || standAt(sim, x, Math.floor(unit.y), unit.kind, 10, 10, 8) === null) continue;
+      scene.bags.push((bag = { id: scene.ids++, x, y: Math.floor(unit.y), dir: side, team: unit.team, cells: [], squad, anchor, planned: true }));
+      break;
     }
-    if (!post) return false;
   }
-  const x = place(post, unit.post! % 4);
+  unit.post = bag?.id;
+  return bag;
+}
+
+/** Seite, aus der die Stellung bedroht wird: nächster Gegner an der Truppmitte, sonst nach außen */
+function threatSide(units: CombatUnit[], bag: Bag): 1 | -1 {
+  let foe: CombatUnit | null = null;
+  for (const o of units) if (o.team !== bag.team && o.kind !== 'medic' && !UNIT_STATS[o.kind].air && Math.abs(o.x - bag.anchor) < 320 && (!foe || Math.abs(o.x - bag.anchor) < Math.abs(foe.x - bag.anchor))) foe = o;
+  return foe ? (foe.x < bag.x ? -1 : 1) : bag.dir;
+}
+
+/** Sandsack besetzen (ein Soldat je Sack): beim Halten oder unter Beschuss; steht immer auf der bedrohungsfreien Seite */
+function usePost(sim: Sim, scene: Scene, units: CombatUnit[], unit: CombatUnit, shots: CombatShot[], target: CombatUnit | null, speed: number) {
+  const order = orderOf(scene, unit), pressed = (unit.suppression ?? 0) > 25;
+  // Pioniere schanzen auch ohne Anlass einmal
+  const eager = unit.kind === 'engineer' && !unit.built && unit.age! > 15 && order !== 'retreat';
+  // Vormarsch: Deckung wieder verlassen, sobald es ruhig ist
+  if (!eager && (order === 'move' || order === 'retreat' || (order === 'attack' && !target && !pressed))) { unit.post = undefined; return false; }
+  let bag = unit.post === undefined ? undefined : scene.bags.find((b) => b.id === unit.post);
+  if (!bag) {
+    unit.post = undefined;
+    if (!eager && order !== 'hold' && !pressed) return false;
+    // nur unter Beschuss: natürliche Deckung in der Nähe geht vor dem Schanzen
+    const natural = !eager && order !== 'hold' && (unit.cover !== undefined || (!!target && findCover(sim, unit, target) !== null));
+    bag = claimBag(sim, scene, units, unit, !natural);
+    if (!bag) return false;
+  }
+  const side = threatSide(units, bag), x = bag.x - side * 6;
   if (Math.abs(x - unit.x) > 2) {
     if (goTo(sim, scene, units, unit, x, speed)) { unit.walk = (unit.walk ?? 0) + 1; return true; }
     if (Math.abs(x - unit.x) > 6) { unit.post = undefined; return false; }
   }
-  unit.walk = 0; unit.dir = target ? (target.x < unit.x ? -1 : 1) : post.dir;
+  // schanzen dauert (Pioniere sind schneller)
+  if (bag.planned && (bag.work = (bag.work ?? 0) + 1) >= (unit.kind === 'engineer' ? 6 : 30)) {
+    bag.y = Math.floor(unit.y);
+    bag.cells = sandbags(sim, bag.x, bag.y);
+    bag.planned = false;
+    unit.built = true;
+  }
+  unit.walk = 0; unit.dir = target ? (target.x < unit.x ? -1 : 1) : side;
   unit.stance = target && unit.cooldown <= 6 ? 'stand' : 'crouch';
   if (target) fire(sim, scene, unit, target, shots);
   return true;
@@ -411,12 +449,6 @@ export function think(sim: Sim, scene: Scene, units: CombatUnit[], unit: CombatU
   if (unit.kind === 'engineer') {
     for (const o of units) if (o.team !== unit.team && !isSoldier(o.kind) && !UNIT_STATS[o.kind].air && Math.abs(o.x - unit.x) < UNIT_STATS[o.kind].width / 2 + 10 && Math.abs(o.y - unit.y) < 8 && unit.cooldown === 0) {
       o.hp -= 12; explode(sim, o.x, o.y - 4, 9, 18); unit.cooldown = 120; unit.dir = o.x < unit.x ? 1 : -1; unit.fleeing = 30;
-    }
-    // Stellung bauen, sobald er steht und keine eigene in der Nähe ist
-    if (!unit.built && unit.age! > 15 && orderOf(scene, unit) !== 'retreat' && !scene.bags.some((b) => b.team === unit.team && Math.abs(b.x - unit.x) < 26)) {
-      const cells = sandbags(sim, unit.x, Math.floor(unit.y), unit.dir);
-      if (cells.length) scene.bags.push({ id: scene.ids++, x: Math.round(unit.x) + unit.dir * 7, y: Math.floor(unit.y), dir: unit.dir, team: unit.team, cells });
-      unit.built = true;
     }
   }
 

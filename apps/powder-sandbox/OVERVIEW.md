@@ -220,3 +220,4 @@ Quelle: `FIRE.cpp`, `WATR.cpp`, `CO2.cpp`, `O2.cpp`, `H2.cpp`, `COAL.cpp`, `SMKE
 - Merge auch für Fahrzeuge (außer Bunker): Das Fahrzeug schließt sich dem nächsten anderen Trupp an und folgt dessen Befehlen.
 - Sprengmunition im Gefecht erzeugt keinen Luftdruck.
 - Sandbox: Gebäude-Knopf in der Seitenleiste erzeugt eine scrollbare Stadt (1200×320) mit dem Seed. Gebäudefarben werden nicht mitgespeichert.
+- Sandsäcke: jeder Fußsoldat baut bei „Halten“ oder unter Beschuss (ohne natürliche Deckung) seinen eigenen, im Trupp abwechselnd nach links und rechts; bei Bedrohung wechseln alle auf die abgewandte Seite des Sacks.

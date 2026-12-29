@@ -391,7 +391,7 @@ export function tickCombat(sim: Sim, units: CombatUnit[], shots: CombatShot[], o
   for (const b of units) if (b.garrison !== undefined && !units.some((u) => (u.squad ?? u.id) === b.garrison && ['hold', 'bunker'].includes(orderOf(scene, u)))) b.garrison = undefined;
   // zerschossene Sandsäcke verschwinden
   for (const bag of scene.bags) bag.cells = bag.cells.filter((c) => isSolid(sim, c.x, c.y));
-  scene.bags = scene.bags.filter((bag) => bag.cells.length > 6);
+  scene.bags = scene.bags.filter((bag) => (bag.planned ? units.some((u) => u.post === bag.id) : bag.cells.length > 6));
   for (const u of units) if (u.shot === 0 && MUZZLE[u.kind]) {
     const [forward, height] = MUZZLE[u.kind]!, heavy = u.kind === 'tank' || u.kind === 'artillery';
     if (heavy || scene.time % 3 === 0) smoke(sim, u.x + u.dir * (forward + 2), u.y - height, heavy ? 2 : 0.5, heavy ? 8 : 1, 0.3, -0.2, heavy ? 60 : 18);

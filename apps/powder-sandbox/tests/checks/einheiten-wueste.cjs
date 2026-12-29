@@ -153,7 +153,7 @@ test('Sanitäter heilt, Befehle wirken, Flaggen und Nachschub', () => {
   const o = flat();
   spawnCombatUnit(o.sim, o.units, 'infantry', 1, 200, o.ground);
   for (let i = 0; i < 40; i++) tickCombat(o.sim, o.units, o.shots, { 1: 'hold', 2: 'attack' });
-  assert.equal(o.units[0].x, 200);
+  assert(Math.abs(o.units[0].x - 200) <= 24, 'bleibt bei Halten an Ort und Stelle (höchstens zum Sandsack)');
   for (let i = 0; i < 40; i++) tickCombat(o.sim, o.units, o.shots, { 1: 'retreat', 2: 'attack' });
   assert(o.units[0].x < 190);
   spawnCombatUnit(o.sim, o.units, 'flag', 1, 120, 50);
@@ -324,4 +324,25 @@ test('Stadt lässt sich als Sandbox-Welt erzeugen', () => {
   const sim = new Sim(1200, 320);
   const city = generateCity(sim, 7);
   assert(city.buildings > 3, 'Gebäude: ' + city.buildings);
+});
+
+test('Sandsäcke: jeder Fußsoldat baut seinen eigenen, nach beiden Seiten, und wechselt zur Bedrohung', () => {
+  const W = require(dir + '/cityw/sim/warfare.js');
+  const s = flat(600);
+  spawnCombatUnit(s.sim, s.units, 'sq-rifle', 1, 250, s.ground);
+  const [squad] = W.listSquads(s.units);
+  W.commandSquad(s.units, squad.id, 'hold');
+  run(s, 300);
+  const posts = s.units.map((u) => u.post);
+  assert(posts.every((p) => p !== undefined), 'alle haben einen Sandsack');
+  assert.equal(new Set(posts).size, s.units.length, 'ein Soldat je Sack');
+  const center = s.units.reduce((a, u) => a + u.x, 0) / s.units.length;
+  const left = s.units.filter((u) => u.x < center).length;
+  assert(Math.abs(left - (s.units.length - left)) <= 1, 'gleichmäßig verteilt');
+  const before = s.units.map((u) => u.x);
+  s.units.push(dummy('bunker', 2, 500, s.ground)); // Bedrohung von rechts
+  run(s, 100);
+  const men = s.units.filter((u) => u.team === 1);
+  assert(men.every((u) => u.dir === 1), 'alle schauen zur Bedrohung');
+  assert(men.some((u, i) => u.x < before[i] - 6), 'Seite am Sandsack gewechselt');
 });

@@ -11,7 +11,8 @@ export interface Wreck { kind: Vehicle; team: CombatTeam; x: number; y: number; 
 /** capture: -100 (Team 2) … 100 (Team 1) */
 export interface Flag { x: number; y: number; capture: number; owner: 0 | CombatTeam }
 export interface Crate { x: number; y: number; team: CombatTeam }
-export interface Bag { id: number; x: number; y: number; dir: -1 | 1; team: CombatTeam; cells: { x: number; y: number }[] }
+/** Sandsack für genau einen Soldaten; dir = Blickrichtung ohne Bedrohung, anchor = Mitte der Trupp-Stellung */
+export interface Bag { id: number; x: number; y: number; dir: -1 | 1; team: CombatTeam; cells: { x: number; y: number }[]; squad: number; anchor: number; planned?: boolean; work?: number }
 export interface Noise { x: number; y: number; team: CombatTeam; loud: number }
 export interface Scene {
   fallen: Fallen[]; wrecks: Wreck[]; flags: Flag[]; crates: Crate[]; noise: Noise[];
