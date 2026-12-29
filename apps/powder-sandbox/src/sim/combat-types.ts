@@ -8,7 +8,7 @@ export type OrderMode = 'attack' | 'hold' | 'retreat' | 'move' | 'bunker';
 export type Orders = Record<CombatTeam, OrderMode>;
 export const DEFAULT_ORDERS: Orders = { 1: 'attack', 2: 'attack' };
 /** was sich per Klick absetzen lässt */
-export type DeployKind = CombatKind | SquadId | 'waypoint' | 'flag' | 'supply';
+export type DeployKind = CombatKind | SquadId | 'bunker-l' | 'bunker-r' | 'waypoint' | 'flag' | 'supply';
 
 /** Truppen: Soldaten gibt es nur noch als Trupp, Fahrzeuge einzeln */
 export const SQUADS = {
@@ -48,6 +48,12 @@ export interface CombatUnit {
   inside?: number; garrison?: number; post?: number;
   /** nach dem Verschmelzen: erst zum neuen Trupp aufschließen; Höhe des Zielklicks für die Karte */
   join?: boolean; wpY?: number;
+  /** Aufmerksamkeit (Restschritte): unbegrenzte Sicht und Reichweite */
+  alert?: number;
+  /** Fahrzeuge am Hang: Neigung (Bogenmaß) und wie tief die Mitte dabei sitzt */
+  tilt?: number; sink?: number;
+  /** schwer verwundet: liegt, verblutet; wird vom Sanitäter getragen (carried) bzw. trägt jemanden (carry) */
+  down?: boolean; bleed?: number; carried?: number; carry?: number; hauled?: number; safe?: boolean;
   /** Wegsuche, laufender Sprung, Stau hinter Kameraden */
   path?: { x: number; y: number }[]; goal?: number; repath?: number; stuck?: number; track?: { x: number; t: number };
   jump?: { x0: number; y0: number; x1: number; y1: number; t: number };
@@ -82,17 +88,18 @@ export interface Stats {
 }
 
 export const COMBAT_UNIT_LIMIT = 96;
-export const COMBAT_SHOT_LIMIT = 192;
+export const BUNKER_PLACES = 4;
+export const COMBAT_SHOT_LIMIT = 384;
 
 const soldier = { width: 7, height: 11, hp: 3, damage: 1, blast: 0, hitsAir: true, up: 0.85 };
 export const UNIT_STATS: Record<CombatKind, Stats> = {
-  infantry: { ...soldier, speed: 0.7, range: 74, rate: 22, shotSpeed: 11, mag: 8, reload: 40, stock: 48 },
+  infantry: { ...soldier, speed: 0.7, range: 74, rate: 8, shotSpeed: 11, damage: 0.36, mag: 24, reload: 40, stock: 144 },
   sniper: { ...soldier, speed: 0.55, range: 156, rate: 70, shotSpeed: 18, damage: 3, mag: 5, reload: 70, stock: 20 },
-  'machine-gunner': { ...soldier, width: 8, height: 12, speed: 0.5, range: 100, rate: 7, shotSpeed: 12, mag: 40, reload: 90, stock: 160 },
+  'machine-gunner': { ...soldier, width: 8, height: 12, speed: 0.5, range: 100, rate: 2, shotSpeed: 12, damage: 0.29, mag: 120, reload: 90, stock: 480 },
   rocketeer: { ...soldier, width: 8, speed: 0.5, range: 180, rate: 64, shotSpeed: 7, damage: 3, blast: 7, power: 15, up: 0.95, muzzle: [6, 8], ammo: 'rocket', mag: 1, reload: 70, stock: 5 },
   grenadier: { ...soldier, speed: 0.6, range: 82, rate: 50, shotSpeed: 4.2, damage: 3, blast: 8, power: 13, muzzle: [5, 9], ammo: 'grenade', hitsAir: false, minRange: 18, mag: 4, reload: 80, stock: 12 },
   medic: { ...soldier, speed: 0.75, range: 0, rate: 30, shotSpeed: 0, damage: 0 },
-  engineer: { ...soldier, speed: 0.6, range: 40, rate: 34, shotSpeed: 10, mag: 6, reload: 40, stock: 24 },
+  engineer: { ...soldier, speed: 0.6, range: 40, rate: 8, shotSpeed: 10, damage: 0.24, mag: 24, reload: 40, stock: 96 },
   tank: { width: 23, height: 13, speed: 0.42, range: 220, rate: 48, shotSpeed: 14, hp: 12, damage: 4, blast: 8, power: 17, muzzle: [12, 10.5], mark: 18, ammo: 'shell', mag: 1, reload: 48, stock: 30 },
   artillery: { width: 18, height: 12, speed: 0.2, range: 420, rate: 90, shotSpeed: 4.8, hp: 6, damage: 4, blast: 12, power: 26, muzzle: [13, 15], mark: 18, ammo: 'arty', minRange: 40, mag: 1, reload: 90, stock: 16 },
   bunker: { width: 24, height: 12, speed: 0, range: 120, rate: 6, shotSpeed: 12, hp: 24, damage: 1, blast: 0, muzzle: [13, 6], mark: 19, hitsAir: true, turns: true, up: 0.85, mag: 60, reload: 70, stock: 600 },
@@ -107,4 +114,11 @@ const ARMORED = new Set<CombatKind>(['tank', 'artillery', 'bunker', 'helicopter'
 export const canHarm = (ammo: Ammo | undefined, kind: CombatKind) => !ARMORED.has(kind) || ammo === 'rocket' || ammo === 'shell' || ammo === 'arty' || ammo === 'bomb';
 /** Sichtschlitz des Bunkers: Höhe über dem Boden */
 export const SLIT = 6;
+/** so viele Schritte überlebt ein Verwundeter ohne Hilfe (~30 s) */
+export const BLEED_TICKS = 600;
+/** zwei Drittel der Leben verloren: der Soldat bricht zusammen */
+export function wound(u: CombatUnit) {
+  if (u.down || u.hp <= 0 || !isSoldier(u.kind) || u.hp > UNIT_STATS[u.kind].hp / 3 + 0.01) return;
+  Object.assign(u, { down: true, bleed: u.hp / BLEED_TICKS, stance: 'prone', walk: 0, aim: false, safe: false, post: undefined, cover: undefined, path: undefined, jump: undefined, carry: undefined, inside: undefined, suppression: 0, alert: 0 });
+}
 export const isSoldier = (kind: CombatKind): kind is Soldier => SOLDIERS.has(kind);

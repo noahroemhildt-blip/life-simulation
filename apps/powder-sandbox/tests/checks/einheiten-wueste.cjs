@@ -67,7 +67,7 @@ test('Soldaten: laufen, schießen, fallen; alle Bilder lassen sich zeichnen', ()
   spawnCombatUnit(sim, units, 'infantry', 1, 20, ground);
   tickCombat(sim, units, shots); tickCombat(sim, units, shots);
   assert.equal(soldierPose(units[0])[0], 'walk');
-  units.push({ kind: 'infantry', team: 2, x: units[0].x + 40, y: ground, dir: -1, hp: 1, cooldown: 999 });
+  units.push({ kind: 'infantry', team: 2, x: units[0].x + 40, y: ground, dir: -1, hp: 0.3, cooldown: 999 });
   tickCombat(sim, units, shots);
   assert.equal(soldierPose(units[0])[0], 'fire');
   for (let i = 0; i < 60; i++) tickCombat(sim, units, shots);
@@ -153,7 +153,7 @@ test('Sanitäter heilt, Befehle wirken, Flaggen und Nachschub', () => {
   const o = flat();
   spawnCombatUnit(o.sim, o.units, 'infantry', 1, 200, o.ground);
   for (let i = 0; i < 40; i++) tickCombat(o.sim, o.units, o.shots, { 1: 'hold', 2: 'attack' });
-  assert.equal(o.units[0].x, 200);
+  assert(Math.abs(o.units[0].x - 200) <= 24, 'bleibt bei Halten an Ort und Stelle (höchstens zum Sandsack)');
   for (let i = 0; i < 40; i++) tickCombat(o.sim, o.units, o.shots, { 1: 'retreat', 2: 'attack' });
   assert(o.units[0].x < 190);
   spawnCombatUnit(o.sim, o.units, 'flag', 1, 120, 50);
@@ -324,4 +324,62 @@ test('Stadt lässt sich als Sandbox-Welt erzeugen', () => {
   const sim = new Sim(1200, 320);
   const city = generateCity(sim, 7);
   assert(city.buildings > 3, 'Gebäude: ' + city.buildings);
+});
+
+test('Sandsäcke: jeder Fußsoldat baut seinen eigenen, nach beiden Seiten, und wechselt zur Bedrohung', () => {
+  const W = require(dir + '/cityw/sim/warfare.js');
+  const s = flat(600);
+  spawnCombatUnit(s.sim, s.units, 'sq-rifle', 1, 250, s.ground);
+  const [squad] = W.listSquads(s.units);
+  W.commandSquad(s.units, squad.id, 'hold');
+  run(s, 300);
+  const posts = s.units.map((u) => u.post);
+  assert(posts.every((p) => p !== undefined), 'alle haben einen Sandsack');
+  assert.equal(new Set(posts).size, s.units.length, 'ein Soldat je Sack');
+  const center = s.units.reduce((a, u) => a + u.x, 0) / s.units.length;
+  const left = s.units.filter((u) => u.x < center).length;
+  assert(Math.abs(left - (s.units.length - left)) <= 1, 'gleichmäßig verteilt');
+  const before = s.units.map((u) => u.x);
+  s.units.push(dummy('bunker', 2, 500, s.ground)); // Bedrohung von rechts
+  run(s, 100);
+  const men = s.units.filter((u) => u.team === 1);
+  assert(men.every((u) => u.dir === 1), 'alle schauen zur Bedrohung');
+  assert(men.some((u, i) => u.x < before[i] - 6), 'Seite am Sandsack gewechselt');
+});
+
+test('Bunker: Ausrichtung, vier Plätze, kein Banner, nicht beim Halten', () => {
+  const W = require(dir + '/cityw/sim/warfare.js');
+  const s = flat(500);
+  spawnCombatUnit(s.sim, s.units, 'bunker-l', 1, 150, s.ground);
+  assert.equal(s.units[0].dir, -1);
+  spawnCombatUnit(s.sim, s.units, 'sq-rifle', 1, 60, s.ground);
+  spawnCombatUnit(s.sim, s.units, 'sq-rpg', 1, 90, s.ground);
+  assert.equal(W.banners(s.units).length, 2);
+  assert.equal(W.listSquads(s.units).length, 2);
+  const [a, b] = W.listSquads(s.units);
+  W.mergeSquad(s.units, b.id);
+  W.commandSquad(s.units, a.id, 'hold');
+  run(s, 100);
+  assert(s.units.every((u) => u.inside === undefined), 'Halten besetzt nichts');
+  W.commandSquad(s.units, a.id, 'bunker');
+  run(s, 500);
+  assert.equal(s.units.filter((u) => u.inside !== undefined).length, 4);
+  assert(s.units.filter((u) => u.kind !== 'bunker' && u.inside === undefined).every((u) => Math.abs(u.x - 150) < 60), 'Rest steht darum');
+});
+
+test('Verwundete liegen, werden nicht beschossen und vom Sanitäter gerettet; sonst sterben sie', () => {
+  const s = flat();
+  s.units.push({ kind: 'infantry', team: 1, x: 100, y: s.ground, dir: 1, hp: 0.9, cooldown: 0, down: true, bleed: 0.9 / 600 });
+  run(s, 300);
+  assert.equal(s.units.length, 1);
+  run(s, 320);
+  assert.equal(s.units.length, 0, 'nach ~30 s verblutet');
+  const m = flat();
+  spawnCombatUnit(m.sim, m.units, 'medic', 1, 60, m.ground);
+  m.units.push({ kind: 'infantry', team: 1, x: 150, y: m.ground, dir: 1, hp: 0.9, cooldown: 0, down: true, bleed: 0.9 / 600 }, dummy('bunker', 2, 240, m.ground));
+  let carried = false;
+  for (let i = 0; i < 900; i++) { run(m, 1); carried ||= m.units.some((u) => u.carried !== undefined); }
+  const man = m.units.find((u) => u.kind === 'infantry');
+  assert(carried, 'wurde getragen');
+  assert(man && !man.down && man.hp === 3, 'wieder gesund');
 });

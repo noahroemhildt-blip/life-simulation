@@ -2,8 +2,8 @@
 import type { Sim } from './engine';
 import { isSolid, hazardAt, dig, crush, sandbags, explode } from './combat-world';
 import { standAt, stepFrom, findPath, climbOf } from './combat-path';
-import { UNIT_STATS, SLIT, isSoldier, canHarm, type CombatKind, COMBAT_SHOT_LIMIT, type CombatShot, type CombatTeam, type CombatUnit, type Ammo } from './combat-types';
-import type { Scene } from './combat-scene';
+import { UNIT_STATS, SLIT, isSoldier, canHarm, type CombatKind, COMBAT_SHOT_LIMIT, BUNKER_PLACES, type Stance, type CombatShot, type CombatTeam, type CombatUnit, type Ammo } from './combat-types';
+import type { Bag, Scene } from './combat-scene';
 
 export const BOMB_G = 0.18, ARTY_G = 0.14;
 const MEMORY = 160;
@@ -42,10 +42,10 @@ export function occupied(units: CombatUnit[], x: number, feet: number, unit: Pic
   for (let i = 0; i < units.length; i++) {
     if (i === skip) continue;
     const other = units[i], stats = UNIT_STATS[other.kind];
-    if (stats.air || other.chute || other.inside !== undefined) continue;
+    if (stats.air || other.chute || other.down || other.inside !== undefined) continue;
     if (other.team === team && (other.kind === 'bunker' || isSoldier(other.kind) !== isSoldier(unit.kind))) continue;
     // entgegenkommende Kameraden gehen aneinander vorbei statt sich festzuschieben
-    if (from && other.team === team && isSoldier(other.kind) && isSoldier(unit.kind) && other.dir !== from.dir) continue;
+    if (from && other.team === team && isSoldier(other.kind) && isSoldier(unit.kind) && (other.dir !== from.dir || other.post !== undefined)) continue;
     const overlaps = (px: number, py: number) => Math.abs(other.x - px) < (stats.width + width) * 0.5 && Math.abs(other.y - py) < Math.min(stats.height, height) * 0.75;
     // wer schon ineinander steckt, darf sich wieder lösen
     if (overlaps(x, feet) && !(from && overlaps(from.x, from.y))) return true;
@@ -65,64 +65,85 @@ function preference(unit: CombatUnit, target: CombatUnit) {
   }
 }
 
+/** Mündung: vorwärts und Höhe über den Füßen, je nach Haltung */
+export function muzzleOf(u: CombatUnit, stance: Stance | undefined = u.stance): [number, number] {
+  const s = UNIT_STATS[u.kind];
+  if (u.inside !== undefined) return [13, SLIT]; // aus der Schießscharte
+  const [f, h] = s.muzzle ?? [s.width * 0.45, s.height * 0.6];
+  return [f, stance === 'prone' ? 3 : stance === 'crouch' ? h * 0.8 : h];
+}
+/** freie Schussbahn vom Lauf (nicht von den Augen) zum Ziel */
+function lineOfFire(sim: Sim, u: CombatUnit, side: number, height: number, target: CombatUnit) {
+  const x0 = u.x + side * (u.inside !== undefined ? 13 : 2);
+  return clearShot(sim, x0, u.y - height, target.x - target.dir * UNIT_STATS[target.kind].width * 0.25, aimY(target));
+}
+
 /** Sichtfeld: nach vorn die ganze Reichweite, im Rücken nur nah; liegende Ziele sind schwerer zu sehen */
 export function findTarget(sim: Sim, unit: CombatUnit, units: CombatUnit[]): CombatUnit | null {
   const stats = UNIT_STATS[unit.kind];
   if (!stats.range) return null;
-  const indirect = stats.ammo === 'arty';
+  const indirect = stats.ammo === 'arty', alert = (unit.alert ?? 0) > 0;
   let best: CombatUnit | null = null, bestScore = Infinity;
+  // aus dem Bunker geht es nur in Ausrichtung der Scharte
+  const port = unit.inside === undefined ? undefined : units.find((b) => b.id === unit.inside);
   for (const target of units) {
+    if (port && (target.x - port.x) * port.dir <= 0) continue;
     // Sanitäter werden nicht beschossen; auf Panzerung schießt nur, wer sie durchschlagen kann
-    if (target.team === unit.team || target.kind === 'medic' || target.inside !== undefined) continue;
+    if (target.team === unit.team || target.kind === 'medic' || target.down || target.inside !== undefined) continue;
     // Gewehre können einen Bunker nur von vorn durch die Sichtspalte bekämpfen
     const slit = target.kind === 'bunker' && !stats.ammo && (unit.x - target.x) * target.dir > 0;
     if (unit.kind !== 'helicopter' && !slit && !canHarm(stats.ammo ?? 'bullet', target.kind)) continue;
     const dx = target.x - unit.x, dy = target.y - unit.y;
-    if (Math.abs(dx) > stats.range || dy < -stats.range * (stats.up ?? 0.65) || dy > stats.range * (stats.down ?? 0.2) + 6) continue;
+    if (!alert && (Math.abs(dx) > stats.range || dy < -stats.range * (stats.up ?? 0.65) || dy > stats.range * (stats.down ?? 0.2) + 6)) continue;
     const d = Math.hypot(dx, dy), ts = UNIT_STATS[target.kind];
-    if (d > stats.range * (target.stance === 'prone' ? 0.7 : 1) || d < (stats.minRange ?? 0)) continue;
-    if (!stats.turns && dx * unit.dir < 0 && d > 30) continue;
+    if ((!alert && d > stats.range * (target.stance === 'prone' ? 0.7 : 1)) || d < (stats.minRange ?? 0)) continue;
+    if (!alert && !stats.turns && dx * unit.dir < 0 && d > 30) continue;
     if ((ts.air || target.chute) && !stats.hitsAir) continue;
     const score = d * preference(unit, target);
     if (score >= bestScore) continue;
     const side = dx < 0 ? -1 : 1;
-    const x0 = unit.x + side * stats.width * 0.4, y0 = unit.y - stats.height * (stats.air ? 0.3 : 0.8);
-    if (indirect || stats.ammo === 'grenade' || clearShot(sim, x0, y0, target.x - target.dir * ts.width * 0.25, aimY(target))) { best = target; bestScore = score; }
+    const height = stats.air ? stats.height * 0.3 : muzzleOf(unit, 'stand')[1];
+    if (indirect || stats.ammo === 'grenade' || lineOfFire(sim, unit, side, height, target)) { best = target; bestScore = score; }
   }
   return best;
 }
 
 /** Streuwinkel je Waffe (Bogenmaß) */
+/** Höchstzahl gleichzeitiger Sandsäcke */
+const BAG_LIMIT = 80;
 const SPREAD: Partial<Record<CombatKind, number>> = { sniper: 0, infantry: 0.07, 'machine-gunner': 0.12, engineer: 0.09, rocketeer: 0.045, tank: 0.02, bunker: 0.1, drone: 0.07, helicopter: 0.09, jet: 0.07 };
 
 export function fire(sim: Sim, scene: Scene, unit: CombatUnit, target: CombatUnit, shots: CombatShot[]) {
   const stats = UNIT_STATS[unit.kind];
   if (unit.cooldown > 0 || unit.broken === 'weapon' || shots.length >= COMBAT_SHOT_LIMIT) return;
+  const [forward, height] = muzzleOf(unit);
+  // der Lauf liegt tiefer als die Augen: nicht in ein Hindernis feuern
+  if (stats.ammo !== 'arty' && stats.ammo !== 'grenade' && !stats.air && !lineOfFire(sim, unit, unit.dir, height, target) && !(target.kind === 'bunker')) return;
   if (stats.mag) {
     unit.mag ??= stats.mag; unit.ammo ??= stats.stock!;
     if (unit.mag <= 0) return;
     unit.mag--;
     if (unit.mag === 0 && unit.ammo > 0) { const n = Math.min(stats.mag, unit.ammo); unit.ammo -= n; unit.mag = n; unit.cooldown = stats.reload!; }
   }
-  let [forward, height] = stats.muzzle ?? [stats.width * 0.45, stats.height * 0.6];
-  if (unit.inside !== undefined) { forward = 13; height = 6; } // aus der Schießscharte
-  else if (unit.stance === 'prone') height = 3; else if (unit.stance === 'crouch') height *= 0.8;
+  unit.alert = Math.max(unit.alert ?? 0, 100);
   unit.fired = (unit.fired ?? 0) + 1;
   // der Hubschrauber mischt jede sechste Salve eine Rakete unter
   const rocket = unit.kind === 'helicopter' && (unit.fired % 6 === 0 || !canHarm('bullet', target.kind));
   const ammo: Ammo = rocket ? 'rocket' : stats.ammo ?? 'bullet', speed = rocket ? 4.5 : stats.shotSpeed;
   const x = unit.x + unit.dir * forward, y = unit.y - height, dx = target.x - x, dy = aimY(target) - y;
-  const shot: CombatShot = { x, y, ox: x, oy: y, vx: 0, vy: 0, team: unit.team, ammo, damage: rocket ? 3 : stats.damage, radius: rocket ? 7 : stats.blast, life: Math.max(36, Math.ceil(stats.range * 1.3 / speed)) };
+  const shot: CombatShot = { x, y, ox: x, oy: y, vx: 0, vy: 0, team: unit.team, ammo, damage: rocket ? 3 : stats.damage, radius: rocket ? 7 : stats.blast, life: Math.max(36, Math.ceil(Math.max(stats.range, Math.hypot(dx, dy)) * 1.3 / speed)) };
+  // über die normale Reichweite hinaus streut es stark
+  const far = Math.max(0, Math.hypot(dx, dy) / stats.range - 1);
   if (ammo === 'arty' || ammo === 'grenade') { // Flugzeit wählen und den Bogen passend berechnen
     const t = ammo === 'arty' ? Math.max(28, Math.min(100, Math.round(Math.abs(dx) / speed))) : Math.max(16, Math.min(40, Math.round(Math.abs(dx) / speed)));
     const lead = target.walk ? target.dir * UNIT_STATS[target.kind].speed * t : 0;
     // Streuung am Einschlag: Artillerie stark, Granatwerfer mäßig
-    const miss = (Math.random() + Math.random() - 1) * (ammo === 'arty' ? 26 : 9);
+    const miss = (Math.random() + Math.random() - 1) * (ammo === 'arty' ? 26 : 9) * (1 + far * 2);
     shot.g = ARTY_G; shot.vx = (dx + lead + miss) / t; shot.vy = (dy - ARTY_G * t * (t + 1) / 2) / t; shot.life = t + 40;
   } else {
     // vorhalten und je nach Waffe streuen; Scharfschützen treffen genau
     const lead = target.walk ? target.dir * UNIT_STATS[target.kind].speed * Math.hypot(dx, dy) / speed : 0;
-    const angle = Math.atan2(dy, dx + lead) + (Math.random() + Math.random() - 1) * (rocket ? 0.03 : SPREAD[unit.kind] ?? 0.05);
+    const angle = Math.atan2(dy, dx + lead) + (Math.random() + Math.random() - 1) * ((rocket ? 0.03 : SPREAD[unit.kind] ?? 0.05) * (1 + far * 3) + far * 0.006);
     shot.vx = Math.cos(angle) * speed; shot.vy = Math.sin(angle) * speed;
   }
   shots.push(shot);
@@ -136,7 +157,7 @@ export function bombRun(unit: CombatUnit, units: CombatUnit[], shots: CombatShot
   const stats = UNIT_STATS[unit.kind], vx = unit.dir * stats.speed, v0 = 0.3;
   let near = false, hit = false;
   for (const target of units) {
-    if (target.team === unit.team || target.kind === 'medic' || target.inside !== undefined || UNIT_STATS[target.kind].air) continue;
+    if (target.team === unit.team || target.kind === 'medic' || target.down || target.inside !== undefined || UNIT_STATS[target.kind].air) continue;
     const h = target.y - 2 - unit.y;
     if (h < 8) continue;
     const t = (-v0 + Math.sqrt(v0 * v0 + 2 * BOMB_G * h)) / BOMB_G, miss = Math.abs(target.x - (unit.x + unit.dir + vx * t));
@@ -255,7 +276,7 @@ function destination(sim: Sim, scene: Scene, unit: CombatUnit, units: CombatUnit
     return best ?? (isSoldier(unit.kind) ? home : null);
   }
   if (unit.join) {
-    const mates = units.filter((o) => o !== unit && o.squad === unit.squad && !o.join);
+    const mates = units.filter((o) => o !== unit && o.squad === unit.squad && !o.join && !o.down);
     const x = mates.reduce((sum, o) => sum + o.x, 0) / (mates.length || 1);
     if (mates.length && Math.abs(x - unit.x) > Math.max(24, UNIT_STATS[unit.kind].width + 6)) return x;
     unit.join = false;
@@ -269,7 +290,7 @@ function destination(sim: Sim, scene: Scene, unit: CombatUnit, units: CombatUnit
   // Trupp: beim Anführer bleiben
   if (isSoldier(unit.kind) && unit.kind !== 'sniper') {
     let leader = unit;
-    for (const o of units) if (o.team === unit.team && isSoldier(o.kind) && (o.id ?? 0) < (leader.id ?? 0) && Math.abs(o.x - unit.x) < 60 && Math.abs(o.y - unit.y) < 24) leader = o;
+    for (const o of units) if (o.team === unit.team && !o.down && isSoldier(o.kind) && (o.id ?? 0) < (leader.id ?? 0) && Math.abs(o.x - unit.x) < 60 && Math.abs(o.y - unit.y) < 24) leader = o;
     if (leader !== unit && Math.abs(leader.x - unit.x) > 26) return leader.x;
   }
   let flag: number | null = null;
@@ -278,7 +299,7 @@ function destination(sim: Sim, scene: Scene, unit: CombatUnit, units: CombatUnit
   // Angriff ohne Sichtkontakt: auf den nächsten Gegner vorrücken (beide Seiten laufen aufeinander zu)
   if (order === 'attack' && UNIT_STATS[unit.kind].range) {
     let foe: number | null = null;
-    for (const o of units) if (o.team !== unit.team && o.kind !== 'medic' && !UNIT_STATS[o.kind].air && (foe === null || Math.abs(o.x - unit.x) < Math.abs(foe - unit.x))) foe = o.x;
+    for (const o of units) if (o.team !== unit.team && !o.down && o.kind !== 'medic' && !UNIT_STATS[o.kind].air && (foe === null || Math.abs(o.x - unit.x) < Math.abs(foe - unit.x))) foe = o.x;
     if (foe !== null && Math.abs(foe - unit.x) > 12) return foe;
   }
   return 'patrol';
@@ -323,62 +344,142 @@ function goTo(sim: Sim, scene: Scene, units: CombatUnit[], unit: CombatUnit, goa
   return unit.x !== before || moved;
 }
 
-/** Sanitäter: zum nächsten Verwundeten und verbinden */
+/** Sanitäter: Verwundete aus der Gefahr tragen und gesund pflegen, Leichtverletzte verbinden */
 function medic(sim: Sim, scene: Scene, units: CombatUnit[], unit: CombatUnit): boolean {
-  let patient: CombatUnit | null = null;
-  for (const o of units) if (o !== unit && o.team === unit.team && isSoldier(o.kind) && o.hp < UNIT_STATS[o.kind].hp && Math.abs(o.x - unit.x) < 120 && (!patient || Math.abs(o.x - unit.x) < Math.abs(patient.x - unit.x))) patient = o;
+  const threat = () => {
+    let foe: CombatUnit | null = null;
+    for (const o of units) if (o.team !== unit.team && !o.down && o.kind !== 'medic' && UNIT_STATS[o.kind].range && Math.abs(o.x - unit.x) < 140 && (!foe || Math.abs(o.x - unit.x) < Math.abs(foe.x - unit.x))) foe = o;
+    return foe;
+  };
+  if (unit.carry !== undefined) {
+    const p = units.find((o) => o.id === unit.carry && o.down);
+    if (!p) { unit.carry = undefined; return false; }
+    const foe = threat();
+    unit.dir = foe ? (foe.x < unit.x ? 1 : -1) : unit.team === 1 ? -1 : 1;
+    const moved = !!foe && (unit.hauled ?? 0) < 90 && walk(sim, units, unit, 0.5);
+    if (moved) { unit.walk = (unit.walk ?? 0) + 1; unit.hauled = (unit.hauled ?? 0) + 0.5; p.x = unit.x; p.y = unit.y; p.dir = unit.dir; }
+    else if (!unit.jump) { p.carried = undefined; p.safe = true; p.x = unit.x; p.y = unit.y; unit.carry = undefined; unit.walk = 0; }
+    unit.stance = 'stand';
+    return true;
+  }
+  let patient: CombatUnit | null = null, best = Infinity;
+  for (const o of units) {
+    if (o === unit || o.team !== unit.team || !isSoldier(o.kind) || o.carried !== undefined) continue;
+    const d = Math.abs(o.x - unit.x), hurt = o.down ? d < 400 : o.hp < UNIT_STATS[o.kind].hp && d < 120;
+    const score = d + (o.down ? 0 : 1000); // Schwerverletzte zuerst
+    if (hurt && score < best) { patient = o; best = score; }
+  }
   if (!patient) return false;
   unit.dir = patient.x < unit.x ? -1 : 1;
   if (Math.abs(patient.x - unit.x) > 11 || Math.abs(patient.y - unit.y) > 8) {
     unit.walk = goTo(sim, scene, units, unit, patient.x, UNIT_STATS.medic.speed) ? (unit.walk ?? 0) + 1 : 0;
+  } else if (patient.down && !patient.safe && threat()) {
+    unit.carry = patient.id; patient.carried = unit.id; unit.hauled = 0;
   } else {
     unit.walk = 0; unit.stance = 'crouch';
-    if (unit.cooldown === 0) { patient.hp++; unit.cooldown = UNIT_STATS.medic.rate; }
+    if (patient.down) {
+      patient.bleed = 0;
+      patient.hp += UNIT_STATS[patient.kind].hp / 200; // ~10 s Pflege
+      if (patient.hp >= UNIT_STATS[patient.kind].hp) { patient.hp = UNIT_STATS[patient.kind].hp; patient.down = false; patient.safe = false; patient.stance = 'stand'; }
+    } else if (unit.cooldown === 0) { patient.hp = Math.min(UNIT_STATS[patient.kind].hp, patient.hp + 1); unit.cooldown = UNIT_STATS.medic.rate; }
   }
   return true;
 }
 
 export const orderOf = (scene: Scene, unit: CombatUnit) => unit.order ?? scene.orders[unit.team];
 
-/** Bunker besetzen (Befehl „bunker“, bei „hold“ nur ein naher) und von dort schießen */
+/** Bunker besetzen (nur beim Befehl „bunker“): höchstens vier schießen aus der Scharte, der Rest sichert dahinter */
 function useBunker(sim: Sim, scene: Scene, units: CombatUnit[], unit: CombatUnit, shots: CombatShot[], target: CombatUnit | null, speed: number) {
-  const order = orderOf(scene, unit);
-  if (order !== 'bunker' && order !== 'hold') return false;
+  if (orderOf(scene, unit) !== 'bunker') {
+    if (unit.inside !== undefined) { // hinten heraustreten
+      const b = units.find((o) => o.id === unit.inside);
+      unit.inside = undefined;
+      if (b) unit.x = b.x - b.dir * (16 + (unit.slot ?? 0) * 5);
+    }
+    return false;
+  }
   const squad = unit.squad ?? unit.id!;
-  let best: CombatUnit | null = null;
-  for (const b of units) if (b.kind === 'bunker' && b.team === unit.team && (b.garrison === undefined || b.garrison === squad) && (order === 'bunker' || Math.abs(b.x - unit.x) < 80) && (!best || Math.abs(b.x - unit.x) < Math.abs(best.x - unit.x))) best = b;
+  const room = (b: CombatUnit) => unit.inside === b.id || units.filter((o) => o.inside === b.id).length < BUNKER_PLACES;
+  let best: CombatUnit | null = null, bestScore = Infinity;
+  for (const b of units) {
+    if (b.kind !== 'bunker' || b.team !== unit.team || (b.garrison !== undefined && b.garrison !== squad)) continue;
+    const score = (room(b) ? 0 : 1e6) + Math.abs(b.x - unit.x);
+    if (score < bestScore) { best = b; bestScore = score; }
+  }
   if (!best) return false;
   best.garrison = squad;
-  if (Math.abs(best.x - unit.x) > 16 || Math.abs(best.y - unit.y) > 10) { unit.walk = goTo(sim, scene, units, unit, best.x, speed) ? (unit.walk ?? 0) + 1 : 0; return true; }
-  unit.inside = best.id; unit.x = best.x; unit.y = best.y; unit.walk = 0; unit.stance = 'stand';
-  if (target) { unit.dir = target.x < unit.x ? -1 : 1; fire(sim, scene, unit, target, shots); }
+  const free = room(best), id = unit.id ?? 0;
+  // wer keinen Platz mehr findet, stellt sich hinter dem Bunker auf
+  const rank = units.filter((o) => (o.squad ?? o.id) === squad && o.inside === undefined && !o.down && (o.id ?? 0) < id).length;
+  const spot = free ? best.x : Math.max(8, Math.min(sim.w - 9, best.x - best.dir * (18 + rank * 9)));
+  if (Math.abs(spot - unit.x) > (free ? 16 : 4) || Math.abs(best.y - unit.y) > 10) { unit.walk = goTo(sim, scene, units, unit, spot, speed) ? (unit.walk ?? 0) + 1 : 0; return true; }
+  unit.walk = 0; unit.dir = best.dir;
+  if (free) { unit.inside = best.id; unit.x = best.x; unit.y = best.y; unit.stance = 'stand'; }
+  else { if (target) unit.dir = target.x < unit.x ? -1 : 1; unit.stance = target && unit.cooldown <= 6 ? 'stand' : 'crouch'; }
+  if (target) fire(sim, scene, unit, target, shots);
   return true;
 }
 
-/** Sandsackstellung besetzen: beim Halten oder unter Beschuss; geduckt laden, zum Schießen hochkommen */
-function usePost(sim: Sim, scene: Scene, units: CombatUnit[], unit: CombatUnit, shots: CombatShot[], target: CombatUnit | null, speed: number) {
-  const order = orderOf(scene, unit);
-  if (unit.kind === 'engineer' && !unit.built) return false;
-  // Vormarsch: Deckung wieder verlassen, sobald es ruhig ist
-  if (order === 'move' || order === 'retreat' || (order === 'attack' && !target && (unit.suppression ?? 0) <= 25)) { unit.post = undefined; return false; }
-  const place = (bag: { x: number; dir: number }, n: number) => bag.x - bag.dir * (5 + n * 7);
-  let post = unit.post === undefined ? undefined : scene.bags.find((b) => b.id === Math.floor(unit.post! / 4));
-  if (!post) {
-    unit.post = undefined;
-    if (order !== 'hold' && (unit.suppression ?? 0) <= 25) return false;
-    let best = 90;
-    for (const b of scene.bags) if (b.team === unit.team && Math.abs(b.y - unit.y) < 20) for (let n = 0; n < 2; n++) {
-      const d = Math.abs(place(b, n) - unit.x);
-      if (d < best && !units.some((o) => o !== unit && o.post === b.id * 4 + n)) { best = d; post = b; unit.post = b.id * 4 + n; }
+/** Freien Sandsack übernehmen oder einen neuen planen – im Trupp abwechselnd links und rechts der Mitte */
+function claimBag(sim: Sim, scene: Scene, units: CombatUnit[], unit: CombatUnit, build: boolean) {
+  const free = (b: Bag) => !units.some((o) => o !== unit && o.post === b.id);
+  const own = scene.bags.filter((b) => b.team === unit.team && Math.abs(b.y - unit.y) < 20);
+  let bag: Bag | undefined;
+  for (const b of own) if (free(b) && Math.abs(b.x - unit.x) < 40 && (!bag || Math.abs(b.x - unit.x) < Math.abs(bag.x - unit.x))) bag = b;
+  if (!bag && build) {
+    if (scene.bags.length >= BAG_LIMIT) return undefined;
+    const squad = unit.squad ?? unit.id!;
+    const mates = units.filter((o) => (o.squad ?? o.id) === squad && isSoldier(o.kind));
+    const anchor = own.find((b) => b.squad === squad && Math.abs(b.anchor - unit.x) < 90)?.anchor ?? Math.round(mates.reduce((sum, o) => sum + o.x, 0) / (mates.length || 1));
+    const count = (side: number) => own.filter((b) => b.squad === squad && b.anchor === anchor && b.dir === side).length;
+    const first: 1 | -1 = count(-1) <= count(1) ? -1 : 1;
+    for (let k = 0; k < 8 && !bag; k++) for (const side of [first, -first as 1 | -1]) {
+      const x = anchor + side * (13 + k * 18);
+      if (x < 12 || x > sim.w - 13 || own.some((b) => Math.abs(b.x - x) < 17) || standAt(sim, x, Math.floor(unit.y), unit.kind, 10, 10, 8) === null) continue;
+      scene.bags.push((bag = { id: scene.ids++, x, y: Math.floor(unit.y), dir: side, team: unit.team, cells: [], squad, anchor, planned: true }));
+      break;
     }
-    if (!post) return false;
   }
-  const x = place(post, unit.post! % 4);
+  unit.post = bag?.id;
+  return bag;
+}
+
+/** Seite, aus der die Stellung bedroht wird: nächster Gegner an der Truppmitte, sonst nach außen */
+function threatSide(units: CombatUnit[], bag: Bag): 1 | -1 {
+  let foe: CombatUnit | null = null;
+  for (const o of units) if (o.team !== bag.team && !o.down && o.kind !== 'medic' && !UNIT_STATS[o.kind].air && Math.abs(o.x - bag.anchor) < 320 && (!foe || Math.abs(o.x - bag.anchor) < Math.abs(foe.x - bag.anchor))) foe = o;
+  return foe ? (foe.x < bag.x ? -1 : 1) : bag.dir;
+}
+
+/** Sandsack besetzen (ein Soldat je Sack): beim Halten oder unter Beschuss; steht immer auf der bedrohungsfreien Seite */
+function usePost(sim: Sim, scene: Scene, units: CombatUnit[], unit: CombatUnit, shots: CombatShot[], target: CombatUnit | null, speed: number) {
+  const order = orderOf(scene, unit), pressed = (unit.suppression ?? 0) > 25;
+  // Pioniere schanzen auch ohne Anlass einmal
+  const eager = unit.kind === 'engineer' && !unit.built && unit.age! > 15 && order !== 'retreat';
+  // Vormarsch: Deckung wieder verlassen, sobald es ruhig ist
+  if (!eager && (order === 'move' || order === 'retreat' || (order === 'attack' && !target && !pressed))) { unit.post = undefined; return false; }
+  let bag = unit.post === undefined ? undefined : scene.bags.find((b) => b.id === unit.post);
+  if (!bag) {
+    unit.post = undefined;
+    if (!eager && order !== 'hold' && !pressed) return false;
+    // nur unter Beschuss: natürliche Deckung in der Nähe geht vor dem Schanzen
+    const natural = !eager && order !== 'hold' && (unit.cover !== undefined || (!!target && findCover(sim, unit, target) !== null));
+    bag = claimBag(sim, scene, units, unit, !natural);
+    if (!bag) return false;
+  }
+  const side = threatSide(units, bag), x = bag.x - side * 6;
   if (Math.abs(x - unit.x) > 2) {
     if (goTo(sim, scene, units, unit, x, speed)) { unit.walk = (unit.walk ?? 0) + 1; return true; }
     if (Math.abs(x - unit.x) > 6) { unit.post = undefined; return false; }
   }
-  unit.walk = 0; unit.dir = target ? (target.x < unit.x ? -1 : 1) : post.dir;
+  // schanzen dauert (Pioniere sind schneller)
+  if (bag.planned && (bag.work = (bag.work ?? 0) + 1) >= (unit.kind === 'engineer' ? 6 : 30)) {
+    bag.y = Math.floor(unit.y);
+    bag.cells = sandbags(sim, bag.x, bag.y);
+    bag.planned = false;
+    unit.built = true;
+  }
+  unit.walk = 0; unit.dir = target ? (target.x < unit.x ? -1 : 1) : side;
   unit.stance = target && unit.cooldown <= 6 ? 'stand' : 'crouch';
   if (target) fire(sim, scene, unit, target, shots);
   return true;
@@ -412,12 +513,6 @@ export function think(sim: Sim, scene: Scene, units: CombatUnit[], unit: CombatU
     for (const o of units) if (o.team !== unit.team && !isSoldier(o.kind) && !UNIT_STATS[o.kind].air && Math.abs(o.x - unit.x) < UNIT_STATS[o.kind].width / 2 + 10 && Math.abs(o.y - unit.y) < 8 && unit.cooldown === 0) {
       o.hp -= 12; explode(sim, o.x, o.y - 4, 9, 18); unit.cooldown = 120; unit.dir = o.x < unit.x ? 1 : -1; unit.fleeing = 30;
     }
-    // Stellung bauen, sobald er steht und keine eigene in der Nähe ist
-    if (!unit.built && unit.age! > 15 && orderOf(scene, unit) !== 'retreat' && !scene.bags.some((b) => b.team === unit.team && Math.abs(b.x - unit.x) < 26)) {
-      const cells = sandbags(sim, unit.x, Math.floor(unit.y), unit.dir);
-      if (cells.length) scene.bags.push({ id: scene.ids++, x: Math.round(unit.x) + unit.dir * 7, y: Math.floor(unit.y), dir: unit.dir, team: unit.team, cells });
-      unit.built = true;
-    }
   }
 
   const order = orderOf(scene, unit);
@@ -439,9 +534,9 @@ export function think(sim: Sim, scene: Scene, units: CombatUnit[], unit: CombatU
         } else if (unit.cover !== undefined) {
           unit.stance = unit.cooldown > 6 ? 'crouch' : 'stand'; // ducken, zum Schießen hochkommen
           if (!pressed && scene.time % 90 === 0) unit.cover = undefined;
-        } else unit.stance = 'prone';
+        } else unit.stance = 'crouch';
       }
-      if (unit.hp === 1 || (unit.kind === 'sniper' && unit.stance === 'stand')) unit.stance = 'prone';
+      if (unit.kind === 'sniper' && unit.stance === 'stand') unit.stance = 'prone';
       if (unit.stance === 'prone' && !clearShot(sim, unit.x, unit.y - 3, target.x, aimY(target))) unit.stance = 'crouch';
       // Feuer und Bewegung: die halbe Gruppe rückt vor, während die andere schießt
       const far = Math.abs(target.x - unit.x) > stats.range * 0.75;
@@ -458,7 +553,7 @@ export function think(sim: Sim, scene: Scene, units: CombatUnit[], unit: CombatU
   // unter Beschuss von etwas, das man nicht knacken kann (Panzer, Bunker): wenigstens in Deckung
   if (!target && soldier && (unit.suppression ?? 0) > 25) {
     let threat: CombatUnit | null = null;
-    for (const o of units) if (o.team !== unit.team && o.kind !== 'medic' && Math.abs(o.x - unit.x) < 200 && (!threat || Math.abs(o.x - unit.x) < Math.abs(threat.x - unit.x))) threat = o;
+    for (const o of units) if (o.team !== unit.team && !o.down && o.kind !== 'medic' && Math.abs(o.x - unit.x) < 200 && (!threat || Math.abs(o.x - unit.x) < Math.abs(threat.x - unit.x))) threat = o;
     if (threat) {
       if (unit.cover === undefined && scene.time % 10 === (unit.id ?? 0) % 10) unit.cover = findCover(sim, unit, threat) ?? undefined;
       if (unit.cover !== undefined) {
@@ -467,7 +562,7 @@ export function think(sim: Sim, scene: Scene, units: CombatUnit[], unit: CombatU
       }
     }
   }
-  if (soldier && (unit.suppression ?? 0) > 40) { unit.stance = 'prone'; unit.walk = 0; return; }
+  if (soldier && (unit.suppression ?? 0) > 40) { unit.stance = 'crouch'; unit.walk = 0; return; }
   const goal = destination(sim, scene, unit, units);
   let moving = goal !== null && goTo(sim, scene, units, unit, goal, speed);
   // angekommen oder wartend: nicht aufeinander stehen, sondern auffächern
@@ -497,7 +592,7 @@ export function resupply(scene: Scene, unit: CombatUnit) {
 export function captureFlags(scene: Scene, units: CombatUnit[]) {
   for (const f of scene.flags) {
     let a = 0, b = 0;
-    for (const u of units) if (!UNIT_STATS[u.kind].air && !u.chute && Math.abs(u.x - f.x) < 24 && Math.abs(u.y - f.y) < 24) u.team === 1 ? a++ : b++;
+    for (const u of units) if (!UNIT_STATS[u.kind].air && !u.chute && !u.down && Math.abs(u.x - f.x) < 24 && Math.abs(u.y - f.y) < 24) u.team === 1 ? a++ : b++;
     if (a && !b) f.capture = Math.min(100, f.capture + Math.min(3, a));
     else if (b && !a) f.capture = Math.max(-100, f.capture - Math.min(3, b));
     if (f.capture >= 100) f.owner = 1 as CombatTeam;

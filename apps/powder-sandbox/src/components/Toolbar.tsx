@@ -42,7 +42,7 @@ interface Props {
   mergeSelected: () => void;
 }
 
-const DEPLOY = [...Object.entries(SQUADS).map(([id, s]) => [id, s.name]), ...Object.entries(VEHICLE_NAMES)] as [DeployKind, string][];
+const DEPLOY = [...Object.entries(SQUADS).map(([id, s]) => [id, s.name]), ...Object.entries(VEHICLE_NAMES).filter(([id]) => id !== 'bunker'), ['bunker-l', 'Bunker ◀'], ['bunker-r', 'Bunker ▶']] as [DeployKind, string][];
 const ORDERS: [OrderMode, string][] = [['attack', 'Attack'], ['hold', 'Hold'], ['retreat', 'Retreat'], ['move', 'Waypoint'], ['bunker', 'Bunker']];
 
 const textOn = ([r, g, b]: number[]) => (r * 0.299 + g * 0.587 + b * 0.114 > 140 ? '#111' : '#fff');
@@ -179,7 +179,7 @@ export default function Toolbar(p: Props) {
             ))}
             <button onClick={p.mergeSelected} title="Tap a banner first: soldiers fill gaps in other squads, a vehicle joins the nearest squad"
               className="rounded border border-border px-2 py-1 text-[10px] text-muted-foreground hover:text-foreground">Merge</button>
-            <span className="ml-auto text-[9px] text-muted-foreground">Brush tool (B): click to deploy · tap a banner to command that squad only</span>
+            <span className="ml-auto text-[9px] text-muted-foreground">Brush tool (B): click to deploy · tap a banner, then the map to send that squad · tap the banner again to deselect</span>
           </div>
         </div>
       )}
