@@ -2,7 +2,7 @@
 import type { Sim } from './engine';
 import { isSolid, hazardAt, dig, crush, sandbags, explode } from './combat-world';
 import { standAt, stepFrom, findPath, climbOf } from './combat-path';
-import { UNIT_STATS, SLIT, isSoldier, canHarm, type CombatKind, COMBAT_SHOT_LIMIT, type Stance, type CombatShot, type CombatTeam, type CombatUnit, type Ammo } from './combat-types';
+import { UNIT_STATS, SLIT, isSoldier, canHarm, type CombatKind, COMBAT_SHOT_LIMIT, BUNKER_PLACES, type Stance, type CombatShot, type CombatTeam, type CombatUnit, type Ammo } from './combat-types';
 import type { Bag, Scene } from './combat-scene';
 
 export const BOMB_G = 0.18, ARTY_G = 0.14;
@@ -84,7 +84,10 @@ export function findTarget(sim: Sim, unit: CombatUnit, units: CombatUnit[]): Com
   if (!stats.range) return null;
   const indirect = stats.ammo === 'arty', alert = (unit.alert ?? 0) > 0;
   let best: CombatUnit | null = null, bestScore = Infinity;
+  // aus dem Bunker geht es nur in Ausrichtung der Scharte
+  const port = unit.inside === undefined ? undefined : units.find((b) => b.id === unit.inside);
   for (const target of units) {
+    if (port && (target.x - port.x) * port.dir <= 0) continue;
     // Sanitäter werden nicht beschossen; auf Panzerung schießt nur, wer sie durchschlagen kann
     if (target.team === unit.team || target.kind === 'medic' || target.down || target.inside !== undefined) continue;
     // Gewehre können einen Bunker nur von vorn durch die Sichtspalte bekämpfen
@@ -385,18 +388,35 @@ function medic(sim: Sim, scene: Scene, units: CombatUnit[], unit: CombatUnit): b
 
 export const orderOf = (scene: Scene, unit: CombatUnit) => unit.order ?? scene.orders[unit.team];
 
-/** Bunker besetzen (Befehl „bunker“, bei „hold“ nur ein naher) und von dort schießen */
+/** Bunker besetzen (nur beim Befehl „bunker“): höchstens vier schießen aus der Scharte, der Rest sichert dahinter */
 function useBunker(sim: Sim, scene: Scene, units: CombatUnit[], unit: CombatUnit, shots: CombatShot[], target: CombatUnit | null, speed: number) {
-  const order = orderOf(scene, unit);
-  if (order !== 'bunker' && order !== 'hold') return false;
+  if (orderOf(scene, unit) !== 'bunker') {
+    if (unit.inside !== undefined) { // hinten heraustreten
+      const b = units.find((o) => o.id === unit.inside);
+      unit.inside = undefined;
+      if (b) unit.x = b.x - b.dir * (16 + (unit.slot ?? 0) * 5);
+    }
+    return false;
+  }
   const squad = unit.squad ?? unit.id!;
-  let best: CombatUnit | null = null;
-  for (const b of units) if (b.kind === 'bunker' && b.team === unit.team && (b.garrison === undefined || b.garrison === squad) && (order === 'bunker' || Math.abs(b.x - unit.x) < 80) && (!best || Math.abs(b.x - unit.x) < Math.abs(best.x - unit.x))) best = b;
+  const room = (b: CombatUnit) => unit.inside === b.id || units.filter((o) => o.inside === b.id).length < BUNKER_PLACES;
+  let best: CombatUnit | null = null, bestScore = Infinity;
+  for (const b of units) {
+    if (b.kind !== 'bunker' || b.team !== unit.team || (b.garrison !== undefined && b.garrison !== squad)) continue;
+    const score = (room(b) ? 0 : 1e6) + Math.abs(b.x - unit.x);
+    if (score < bestScore) { best = b; bestScore = score; }
+  }
   if (!best) return false;
   best.garrison = squad;
-  if (Math.abs(best.x - unit.x) > 16 || Math.abs(best.y - unit.y) > 10) { unit.walk = goTo(sim, scene, units, unit, best.x, speed) ? (unit.walk ?? 0) + 1 : 0; return true; }
-  unit.inside = best.id; unit.x = best.x; unit.y = best.y; unit.walk = 0; unit.stance = 'stand';
-  if (target) { unit.dir = target.x < unit.x ? -1 : 1; fire(sim, scene, unit, target, shots); }
+  const free = room(best), id = unit.id ?? 0;
+  // wer keinen Platz mehr findet, stellt sich hinter dem Bunker auf
+  const rank = units.filter((o) => (o.squad ?? o.id) === squad && o.inside === undefined && !o.down && (o.id ?? 0) < id).length;
+  const spot = free ? best.x : Math.max(8, Math.min(sim.w - 9, best.x - best.dir * (18 + rank * 9)));
+  if (Math.abs(spot - unit.x) > (free ? 16 : 4) || Math.abs(best.y - unit.y) > 10) { unit.walk = goTo(sim, scene, units, unit, spot, speed) ? (unit.walk ?? 0) + 1 : 0; return true; }
+  unit.walk = 0; unit.dir = best.dir;
+  if (free) { unit.inside = best.id; unit.x = best.x; unit.y = best.y; unit.stance = 'stand'; }
+  else { if (target) unit.dir = target.x < unit.x ? -1 : 1; unit.stance = target && unit.cooldown <= 6 ? 'stand' : 'crouch'; }
+  if (target) fire(sim, scene, unit, target, shots);
   return true;
 }
 

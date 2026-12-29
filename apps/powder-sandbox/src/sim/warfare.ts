@@ -62,6 +62,11 @@ export function spawnCombatUnit(sim: Sim, units: CombatUnit[], kind: DeployKind,
     scene.crates.push({ x, y: ground(sim, x, y), team });
     return true;
   }
+  if (kind === 'bunker-l' || kind === 'bunker-r') {
+    if (!spawnOne(sim, units, 'bunker', team, x, y)) return false;
+    units[units.length - 1].dir = kind === 'bunker-l' ? -1 : 1;
+    return true;
+  }
   if (kind in SQUADS) return spawnSquad(sim, units, kind as SquadId, team, x, y);
   return spawnOne(sim, units, kind as CombatKind, team, x, y);
 }
@@ -83,6 +88,7 @@ function spawnSquad(sim: Sim, units: CombatUnit[], group: SquadId, team: CombatT
 export function listSquads(units: CombatUnit[]): SquadInfo[] {
   const scene = sceneOf(units), map = new Map<number, SquadInfo>();
   for (const u of units) {
+    if (u.kind === 'bunker') continue; // Bauwerk, keine Einheit
     const id = u.squad ?? u.id!;
     let s = map.get(id);
     if (!s) map.set(id, (s = { id, team: u.team, name: u.group ? SQUADS[u.group].name : VEHICLE_NAMES[u.kind] ?? u.kind, count: 0, hp: 0, max: 0, order: orderOf(scene, u) }));
@@ -105,7 +111,7 @@ const GLYPHS: Record<string, string> = {
 /** Banner je Trupp: (x, y) = Spitze unten, sie schwebt über dem Trupp; Banner weichen einander nach oben aus */
 export function banners(units: CombatUnit[]) {
   const map = new Map<number, CombatUnit[]>();
-  for (const u of units) { const id = u.squad ?? u.id; if (id === undefined) continue; const list = map.get(id); if (list) list.push(u); else map.set(id, [u]); }
+  for (const u of units) { const id = u.squad ?? u.id; if (id === undefined || u.kind === 'bunker') continue; const list = map.get(id); if (list) list.push(u); else map.set(id, [u]); }
   const out: { id: number; team: CombatTeam; x: number; y: number; glyph: string; count: number }[] = [];
   for (const [id, list] of [...map].sort((a, b) => a[0] - b[0])) {
     const x = Math.round(list.reduce((sum, u) => sum + u.x, 0) / list.length);
@@ -288,6 +294,26 @@ function fallChute(sim: Sim, unit: CombatUnit) {
   unit.y = ground(sim, x, next); unit.chute = false;
 }
 
+/** Fahrzeuge legen sich an den Hang */
+function lean(sim: Sim, u: CombatUnit) {
+  if (u.kind !== 'tank' && u.kind !== 'artillery') return;
+  const half = UNIT_STATS[u.kind].width * 0.4, feet = Math.floor(u.y);
+  const floor = (x: number) => { let y = feet - 10; while (y < Math.min(sim.h - 1, feet + 10) && !isSolid(sim, Math.round(x), y)) y++; return y; };
+  const l = floor(u.x - half), r = floor(u.x + half);
+  const angle = Math.max(-0.55, Math.min(0.55, Math.atan2(r - l, half * 2)));
+  u.tilt = (u.tilt ?? 0) + (angle - (u.tilt ?? 0)) * 0.3;
+  u.sink = Math.max(0, Math.min(5, (l + r) / 2 - feet));
+}
+
+/** um den Fußpunkt gedreht zeichnen */
+function tilted(ctx: CanvasRenderingContext2D, u: CombatUnit, draw: () => void) {
+  if ((!u.tilt && !u.sink) || !ctx.rotate) return draw();
+  ctx.save();
+  ctx.translate(u.x, u.y + (u.sink ?? 0)); ctx.rotate(u.tilt ?? 0); ctx.translate(-u.x, -u.y);
+  draw();
+  ctx.restore();
+}
+
 /** Treffer: Schmerz, Unterdrückung; bei Fahrzeugen fällt ab halbem Zustand Antrieb oder Waffe aus */
 function harm(unit: CombatUnit, damage: number) {
   unit.hp -= damage;
@@ -388,6 +414,8 @@ export function tickCombat(sim: Sim, units: CombatUnit[], shots: CombatShot[], o
     if (!free || unit.down) continue;
     resupply(scene, unit);
     damageSmoke(sim, scene, unit);
+    lean(sim, unit);
+    if (unit.kind === 'bunker') continue; // schießt nicht selbst, nur die Besatzung
     if (unit.kind === 'bomber') { bombRun(unit, units, shots); flyUnit(sim, unit); }
     else if (stats.air) {
       const target = findTarget(sim, unit, units);
@@ -403,7 +431,7 @@ export function tickCombat(sim: Sim, units: CombatUnit[], shots: CombatShot[], o
     const awake = units.filter((u) => (u.alert ?? 0) > 1 && !u.down).map((u) => ({ x: u.x, a: u.alert! }));
     for (const o of units) if (!o.down) for (const s of awake) if (s.a - 1 > (o.alert ?? 0) && Math.abs(s.x - o.x) < 140) o.alert = s.a - 1;
   }
-  for (const b of units) if (b.garrison !== undefined && !units.some((u) => (u.squad ?? u.id) === b.garrison && ['hold', 'bunker'].includes(orderOf(scene, u)))) b.garrison = undefined;
+  for (const b of units) if (b.garrison !== undefined && !units.some((u) => (u.squad ?? u.id) === b.garrison && orderOf(scene, u) === 'bunker')) b.garrison = undefined;
   // zerschossene Sandsäcke verschwinden
   for (const bag of scene.bags) bag.cells = bag.cells.filter((c) => isSolid(sim, c.x, c.y));
   scene.bags = scene.bags.filter((bag) => (bag.planned ? units.some((u) => u.post === bag.id) : bag.cells.length > 6));
@@ -614,6 +642,7 @@ function drawUnit(ctx: CanvasRenderingContext2D, unit: CombatUnit) {
       noTrack: unit.broken === 'drive' && kind === 'tank', droop: unit.broken === 'weapon',
     }, unit.x, unit.y + bob, unit.dir);
   }
+  if (unit.kind === 'bunker') return;
   const top = Math.round(unit.y - (stats.mark ?? stats.height));
   box(ctx, Math.round(unit.x) - 1, top - 2, 3, 1, teamColor(unit.team));
 }
@@ -648,12 +677,12 @@ export function drawCombat(ctx: CanvasRenderingContext2D, units: CombatUnit[], s
   for (const unit of units) {
     // angetippter Trupp leuchtet (im Bunker: der Bunker)
     if (scene.selected !== undefined && (unit.squad === scene.selected || unit.garrison === scene.selected) && unit.inside === undefined) glow(ctx, unit, scene.time);
-    if (unit.inside === undefined && unit.carried === undefined) drawUnit(ctx, unit);
+    if (unit.inside === undefined && unit.carried === undefined) tilted(ctx, unit, () => drawUnit(ctx, unit));
   }
   for (const unit of units) if (unit.carried !== undefined) drawUnit(ctx, { ...unit, y: unit.y - 9 }); // auf den Schultern
   // Gewehrkugeln sind unsichtbar (nur Mündungsfeuer), Geschosse mit Sprengkraft sieht man fliegen
   for (const shot of shots) if (shot.ammo && shot.ammo !== 'bullet') drawShot(ctx, shot, scene.time);
-  for (const unit of units) drawFlash(ctx, unit);
+  for (const unit of units) tilted(ctx, unit, () => drawFlash(ctx, unit));
   for (const k of scene.sparks) for (const [dx, dy] of [[0, 0], [-1, -1], [1, -1.5], [1.5, 0.5]]) box(ctx, Math.round((k.x + dx * k.t) * 2) / 2, Math.round((k.y + dy * k.t) * 2) / 2, 0.5, 0.5, k.t < 2 ? '#fff6a0' : '#ff9a1f');
   if (showBanners) { drawTargets(ctx, units, ctx.canvas?.width ? ctx.canvas.width / 2 : 0); drawBanners(ctx, units, scene.selected); }
   ctx.restore();

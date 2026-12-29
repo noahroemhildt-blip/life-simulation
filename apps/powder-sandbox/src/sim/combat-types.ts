@@ -8,7 +8,7 @@ export type OrderMode = 'attack' | 'hold' | 'retreat' | 'move' | 'bunker';
 export type Orders = Record<CombatTeam, OrderMode>;
 export const DEFAULT_ORDERS: Orders = { 1: 'attack', 2: 'attack' };
 /** was sich per Klick absetzen lässt */
-export type DeployKind = CombatKind | SquadId | 'waypoint' | 'flag' | 'supply';
+export type DeployKind = CombatKind | SquadId | 'bunker-l' | 'bunker-r' | 'waypoint' | 'flag' | 'supply';
 
 /** Truppen: Soldaten gibt es nur noch als Trupp, Fahrzeuge einzeln */
 export const SQUADS = {
@@ -50,6 +50,8 @@ export interface CombatUnit {
   join?: boolean; wpY?: number;
   /** Aufmerksamkeit (Restschritte): unbegrenzte Sicht und Reichweite */
   alert?: number;
+  /** Fahrzeuge am Hang: Neigung (Bogenmaß) und wie tief die Mitte dabei sitzt */
+  tilt?: number; sink?: number;
   /** schwer verwundet: liegt, verblutet; wird vom Sanitäter getragen (carried) bzw. trägt jemanden (carry) */
   down?: boolean; bleed?: number; carried?: number; carry?: number; hauled?: number; safe?: boolean;
   /** Wegsuche, laufender Sprung, Stau hinter Kameraden */
@@ -86,6 +88,7 @@ export interface Stats {
 }
 
 export const COMBAT_UNIT_LIMIT = 96;
+export const BUNKER_PLACES = 4;
 export const COMBAT_SHOT_LIMIT = 384;
 
 const soldier = { width: 7, height: 11, hp: 3, damage: 1, blast: 0, hitsAir: true, up: 0.85 };

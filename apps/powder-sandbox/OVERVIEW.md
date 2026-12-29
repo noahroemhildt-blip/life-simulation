@@ -224,3 +224,6 @@ Quelle: `FIRE.cpp`, `WATR.cpp`, `CO2.cpp`, `O2.cpp`, `H2.cpp`, `COAL.cpp`, `SMKE
 - Verwundete: Bei ≤ 1/3 Leben bricht ein Soldat zusammen (wird nicht beschossen, verblutet in ~30 s); Sanitäter tragen ihn aus der Gefahr und pflegen ihn gesund.
 - Feuerraten: Gewehr 2,5/s, MG 10/s (Schaden je Sekunde wie zuvor); Gewehrkugeln sind unsichtbar, nur Mündungsfeuer.
 - Aufmerksamkeit: Wer angreift oder angegriffen wird, weckt alle in der Nähe: unbegrenzte Sicht/Reichweite, auf Distanz sehr ungenau.
+- Bunker: Bauwerk ohne Banner, Ausrichtung beim Setzen (◀/▶), schießt nicht selbst; 4 Soldaten darin schießen nur nach vorn, der Rest steht dahinter; nur beim Befehl „Bunker“ besetzt.
+- Angetipptes Banner: nächster Klick ist der Zielpunkt, nichts wird abgesetzt.
+- Panzer und Artillerie neigen sich am Hang.

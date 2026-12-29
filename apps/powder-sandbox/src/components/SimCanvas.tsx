@@ -385,6 +385,11 @@ export default function SimCanvas({ controls, onStatus, onSize, onNotice, onFxAu
         const id = bannerAt(combatUnits.current, ((e.clientX - r.left) / r.width) * sim.w, ((e.clientY - r.top) / r.height) * sim.h);
         if (id !== null) { selectSquad(combatUnits.current, selectedSquad(combatUnits.current) === id ? null : id); combatPlaced = true; return; }
       }
+      // Ist ein Trupp angetippt, ist jeder weitere Klick sein Zielpunkt – abgesetzt wird nichts
+      if (controls.current.unitType && e.button === 0 && ['brush', 'line', 'circle'].includes(controls.current.tool)) {
+        const squad = listSquads(combatUnits.current).find((s) => s.id === selectedSquad(combatUnits.current));
+        if (squad) { commandSquad(combatUnits.current, squad.id, 'move', pointer.x, pointer.y); onNotice(`${squad.name}: waypoint set`); combatPlaced = true; cursorKey = ''; return; }
+      }
       // Einheiten werden nur mit dem Pinsel abgesetzt; Linie und Kreis tun im Units-Reiter nichts
       if (controls.current.unitType && (controls.current.tool === 'line' || controls.current.tool === 'circle')) return;
       if (controls.current.unitType && e.button === 0 && controls.current.tool === 'brush') {
