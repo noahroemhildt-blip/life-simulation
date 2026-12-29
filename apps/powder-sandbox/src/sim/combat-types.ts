@@ -93,7 +93,7 @@ export const COMBAT_UNIT_LIMIT = 96;
 export const BUNKER_PLACES = 4;
 export const COMBAT_SHOT_LIMIT = 384;
 
-const soldier = { width: 7, height: 11, hp: 3, damage: 1, blast: 0, hitsAir: true, up: 0.85 };
+const soldier = { width: 7, height: 11, hp: 6, damage: 1, blast: 0, hitsAir: true, up: 0.85 };
 export const UNIT_STATS: Record<CombatKind, Stats> = {
   infantry: { ...soldier, speed: 0.7, range: 74, rate: 8, shotSpeed: 11, damage: 0.36, mag: 24, reload: 40, stock: 144 },
   sniper: { ...soldier, speed: 0.55, range: 156, rate: 70, shotSpeed: 18, damage: 3, mag: 5, reload: 70, stock: 20 },

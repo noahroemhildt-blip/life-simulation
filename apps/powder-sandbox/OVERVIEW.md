@@ -228,3 +228,4 @@ Quelle: `FIRE.cpp`, `WATR.cpp`, `CO2.cpp`, `O2.cpp`, `H2.cpp`, `COAL.cpp`, `SMKE
 - Angetipptes Banner: nächster Klick ist der Zielpunkt, nichts wird abgesetzt.
 - Panzer und Artillerie neigen sich am Hang.
 - Jeder Soldat hat eine eigene Zieldauer (kein Gleichschritt); Kugeln fliegen durch Kameraden; MG-Schaden deutlich höher.
+- Soldaten haben 6 Leben und einen Lebensbalken über dem Kopf.

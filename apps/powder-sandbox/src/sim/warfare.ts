@@ -644,6 +644,11 @@ function drawUnit(ctx: CanvasRenderingContext2D, unit: CombatUnit) {
   }
   if (unit.kind === 'bunker') return;
   const top = Math.round(unit.y - (stats.mark ?? stats.height));
+  if (isSoldier(unit.kind)) { // Lebensbalken: grün, gelb, ab der Verwundungsgrenze rot
+    const share = Math.max(0, Math.min(1, unit.hp / stats.hp)), left = Math.round(unit.x) - 3, y = unit.down ? unit.y - 6 : top - 4;
+    box(ctx, left - 0.5, y - 0.5, 7, 2, '#11130f');
+    box(ctx, left, y, Math.ceil(share * 12) / 2, 1, share > 2 / 3 ? '#5ee05a' : share > 1 / 3 + 0.01 ? '#ffd54a' : '#ff4a4a');
+  }
   box(ctx, Math.round(unit.x) - 1, top - 2, 3, 1, teamColor(unit.team));
 }
 

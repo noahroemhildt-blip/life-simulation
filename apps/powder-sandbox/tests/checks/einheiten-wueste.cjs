@@ -149,7 +149,7 @@ test('Sanitäter heilt, Befehle wirken, Flaggen und Nachschub', () => {
   spawnCombatUnit(s.sim, s.units, 'medic', 1, 60, s.ground);
   s.units.push({ kind: 'infantry', team: 1, x: 100, y: s.ground, dir: 1, hp: 1, cooldown: 0 });
   run(s, 200);
-  assert.equal(s.units[1].hp, 3, 'der Verwundete wird verbunden');
+  assert.equal(s.units[1].hp, 6, 'der Verwundete wird verbunden');
   const o = flat();
   spawnCombatUnit(o.sim, o.units, 'infantry', 1, 200, o.ground);
   for (let i = 0; i < 40; i++) tickCombat(o.sim, o.units, o.shots, { 1: 'hold', 2: 'attack' });
@@ -381,7 +381,7 @@ test('Verwundete liegen, werden nicht beschossen und vom Sanitäter gerettet; so
   for (let i = 0; i < 900; i++) { run(m, 1); carried ||= m.units.some((u) => u.carried !== undefined); }
   const man = m.units.find((u) => u.kind === 'infantry');
   assert(carried, 'wurde getragen');
-  assert(man && !man.down && man.hp === 3, 'wieder gesund');
+  assert(man && !man.down && man.hp === 6, 'wieder gesund');
 });
 
 test('Zieldauer je Soldat, Schüsse durch Kameraden, höchstens zweimal wiederbelebt', () => {
