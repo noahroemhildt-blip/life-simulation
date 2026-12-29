@@ -221,9 +221,10 @@ Quelle: `FIRE.cpp`, `WATR.cpp`, `CO2.cpp`, `O2.cpp`, `H2.cpp`, `COAL.cpp`, `SMKE
 - Sprengmunition im Gefecht erzeugt keinen Luftdruck.
 - Sandbox: Gebäude-Knopf in der Seitenleiste erzeugt eine scrollbare Stadt (1200×320) mit dem Seed. Gebäudefarben werden nicht mitgespeichert.
 - Sandsäcke: jeder Fußsoldat baut bei „Halten“ oder unter Beschuss (ohne natürliche Deckung) seinen eigenen, im Trupp abwechselnd nach links und rechts; bei Bedrohung wechseln alle auf die abgewandte Seite des Sacks.
-- Verwundete: Bei ≤ 1/3 Leben bricht ein Soldat zusammen (wird nicht beschossen, verblutet in ~30 s); Sanitäter tragen ihn aus der Gefahr und pflegen ihn gesund.
+- Verwundete: Bei ≤ 1/3 Leben bricht ein Soldat zusammen (wird nicht beschossen, verblutet in ~10 s, höchstens 2 Wiederbelebungen); Sanitäter tragen ihn aus der Gefahr und pflegen ihn gesund.
 - Feuerraten: Gewehr 2,5/s, MG 10/s (Schaden je Sekunde wie zuvor); Gewehrkugeln sind unsichtbar, nur Mündungsfeuer.
 - Aufmerksamkeit: Wer angreift oder angegriffen wird, weckt alle in der Nähe: unbegrenzte Sicht/Reichweite, auf Distanz sehr ungenau.
 - Bunker: Bauwerk ohne Banner, Ausrichtung beim Setzen (◀/▶), schießt nicht selbst; 4 Soldaten darin schießen nur nach vorn, der Rest steht dahinter; nur beim Befehl „Bunker“ besetzt.
 - Angetipptes Banner: nächster Klick ist der Zielpunkt, nichts wird abgesetzt.
 - Panzer und Artillerie neigen sich am Hang.
+- Jeder Soldat hat eine eigene Zieldauer (kein Gleichschritt); Kugeln fliegen durch Kameraden; MG-Schaden deutlich höher.

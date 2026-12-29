@@ -68,7 +68,7 @@ test('Soldaten: laufen, schießen, fallen; alle Bilder lassen sich zeichnen', ()
   tickCombat(sim, units, shots); tickCombat(sim, units, shots);
   assert.equal(soldierPose(units[0])[0], 'walk');
   units.push({ kind: 'infantry', team: 2, x: units[0].x + 40, y: ground, dir: -1, hp: 0.3, cooldown: 999 });
-  tickCombat(sim, units, shots);
+  for (let i = 0; i < 48 && soldierPose(units[0])[0] !== 'fire'; i++) tickCombat(sim, units, shots);
   assert.equal(soldierPose(units[0])[0], 'fire');
   for (let i = 0; i < 60; i++) tickCombat(sim, units, shots);
   assert.equal(units.length, 1);
@@ -369,17 +369,31 @@ test('Bunker: Ausrichtung, vier Plätze, kein Banner, nicht beim Halten', () => 
 
 test('Verwundete liegen, werden nicht beschossen und vom Sanitäter gerettet; sonst sterben sie', () => {
   const s = flat();
-  s.units.push({ kind: 'infantry', team: 1, x: 100, y: s.ground, dir: 1, hp: 0.9, cooldown: 0, down: true, bleed: 0.9 / 600 });
-  run(s, 300);
+  s.units.push({ kind: 'infantry', team: 1, x: 100, y: s.ground, dir: 1, hp: 0.9, cooldown: 0, down: true, bleed: 0.9 / 200 });
+  run(s, 100);
   assert.equal(s.units.length, 1);
-  run(s, 320);
-  assert.equal(s.units.length, 0, 'nach ~30 s verblutet');
+  run(s, 120);
+  assert.equal(s.units.length, 0, 'nach ~10 s verblutet');
   const m = flat();
   spawnCombatUnit(m.sim, m.units, 'medic', 1, 60, m.ground);
-  m.units.push({ kind: 'infantry', team: 1, x: 150, y: m.ground, dir: 1, hp: 0.9, cooldown: 0, down: true, bleed: 0.9 / 600 }, dummy('bunker', 2, 240, m.ground));
+  m.units.push({ kind: 'infantry', team: 1, x: 110, y: m.ground, dir: 1, hp: 0.9, cooldown: 0, down: true, bleed: 0.9 / 200 }, dummy('bunker', 2, 210, m.ground));
   let carried = false;
   for (let i = 0; i < 900; i++) { run(m, 1); carried ||= m.units.some((u) => u.carried !== undefined); }
   const man = m.units.find((u) => u.kind === 'infantry');
   assert(carried, 'wurde getragen');
   assert(man && !man.down && man.hp === 3, 'wieder gesund');
+});
+
+test('Zieldauer je Soldat, Schüsse durch Kameraden, höchstens zweimal wiederbelebt', () => {
+  const { wound } = require(dir + '/cityw/sim/combat-types.js');
+  const s = flat();
+  spawnCombatUnit(s.sim, s.units, 'sq-rifle', 1, 60, s.ground);
+  s.units.push(dummy('infantry', 2, 130, s.ground));
+  const enemy = s.units[s.units.length - 1]; enemy.hp = 3;
+  run(s, 60);
+  assert(new Set(s.units.filter((u) => u.team === 1).map((u) => u.aimTime)).size > 1, 'nicht alle gleich');
+  assert(!s.units.includes(enemy) || enemy.down, 'auch die Hinteren treffen durch die Vorderen');
+  const man = { kind: 'infantry', team: 1, x: 0, y: 0, dir: 1, hp: 0.5, cooldown: 0, revived: 2 };
+  wound(man);
+  assert(man.hp <= 0 && !man.down);
 });

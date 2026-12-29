@@ -50,6 +50,8 @@ export interface CombatUnit {
   join?: boolean; wpY?: number;
   /** Aufmerksamkeit (Restschritte): unbegrenzte Sicht und Reichweite */
   alert?: number;
+  /** eigene Zieldauer (Schritte), anvisiertes Ziel, bisherige Wiederbelebungen */
+  aimTime?: number; lock?: number; revived?: number;
   /** Fahrzeuge am Hang: Neigung (Bogenmaß) und wie tief die Mitte dabei sitzt */
   tilt?: number; sink?: number;
   /** schwer verwundet: liegt, verblutet; wird vom Sanitäter getragen (carried) bzw. trägt jemanden (carry) */
@@ -95,7 +97,7 @@ const soldier = { width: 7, height: 11, hp: 3, damage: 1, blast: 0, hitsAir: tru
 export const UNIT_STATS: Record<CombatKind, Stats> = {
   infantry: { ...soldier, speed: 0.7, range: 74, rate: 8, shotSpeed: 11, damage: 0.36, mag: 24, reload: 40, stock: 144 },
   sniper: { ...soldier, speed: 0.55, range: 156, rate: 70, shotSpeed: 18, damage: 3, mag: 5, reload: 70, stock: 20 },
-  'machine-gunner': { ...soldier, width: 8, height: 12, speed: 0.5, range: 100, rate: 2, shotSpeed: 12, damage: 0.29, mag: 120, reload: 90, stock: 480 },
+  'machine-gunner': { ...soldier, width: 8, height: 12, speed: 0.5, range: 100, rate: 2, shotSpeed: 12, damage: 0.75, mag: 120, reload: 90, stock: 480 },
   rocketeer: { ...soldier, width: 8, speed: 0.5, range: 180, rate: 64, shotSpeed: 7, damage: 3, blast: 7, power: 15, up: 0.95, muzzle: [6, 8], ammo: 'rocket', mag: 1, reload: 70, stock: 5 },
   grenadier: { ...soldier, speed: 0.6, range: 82, rate: 50, shotSpeed: 4.2, damage: 3, blast: 8, power: 13, muzzle: [5, 9], ammo: 'grenade', hitsAir: false, minRange: 18, mag: 4, reload: 80, stock: 12 },
   medic: { ...soldier, speed: 0.75, range: 0, rate: 30, shotSpeed: 0, damage: 0 },
@@ -114,11 +116,14 @@ const ARMORED = new Set<CombatKind>(['tank', 'artillery', 'bunker', 'helicopter'
 export const canHarm = (ammo: Ammo | undefined, kind: CombatKind) => !ARMORED.has(kind) || ammo === 'rocket' || ammo === 'shell' || ammo === 'arty' || ammo === 'bomb';
 /** Sichtschlitz des Bunkers: Höhe über dem Boden */
 export const SLIT = 6;
-/** so viele Schritte überlebt ein Verwundeter ohne Hilfe (~30 s) */
-export const BLEED_TICKS = 600;
+/** so viele Schritte überlebt ein Verwundeter ohne Hilfe (~10 s) */
+export const BLEED_TICKS = 200;
+/** so oft kann ein Soldat wiederbelebt werden */
+export const MAX_REVIVES = 2;
 /** zwei Drittel der Leben verloren: der Soldat bricht zusammen */
 export function wound(u: CombatUnit) {
   if (u.down || u.hp <= 0 || !isSoldier(u.kind) || u.hp > UNIT_STATS[u.kind].hp / 3 + 0.01) return;
+  if ((u.revived ?? 0) >= MAX_REVIVES) { u.hp = 0; return; } // ein drittes Mal hilft nichts mehr
   Object.assign(u, { down: true, bleed: u.hp / BLEED_TICKS, stance: 'prone', walk: 0, aim: false, safe: false, post: undefined, cover: undefined, path: undefined, jump: undefined, carry: undefined, inside: undefined, suppression: 0, alert: 0 });
 }
 export const isSoldier = (kind: CombatKind): kind is Soldier => SOLDIERS.has(kind);
