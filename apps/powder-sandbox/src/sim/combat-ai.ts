@@ -119,6 +119,11 @@ export function fire(sim: Sim, scene: Scene, unit: CombatUnit, target: CombatUni
   const [forward, height] = muzzleOf(unit);
   // der Lauf liegt tiefer als die Augen: nicht in ein Hindernis feuern
   if (stats.ammo !== 'arty' && stats.ammo !== 'grenade' && !stats.air && !lineOfFire(sim, unit, unit.dir, height, target) && !(target.kind === 'bunker')) return;
+  // jeder Soldat zielt unterschiedlich lange, bevor er ein neues Ziel beschießt
+  if (isSoldier(unit.kind)) {
+    unit.aimTime ??= 4 + Math.floor(Math.random() * 17);
+    if (unit.lock !== (target.id ?? -1)) { unit.lock = target.id ?? -1; unit.cooldown = unit.aimTime; return; }
+  }
   if (stats.mag) {
     unit.mag ??= stats.mag; unit.ammo ??= stats.stock!;
     if (unit.mag <= 0) return;
@@ -147,7 +152,7 @@ export function fire(sim: Sim, scene: Scene, unit: CombatUnit, target: CombatUni
     shot.vx = Math.cos(angle) * speed; shot.vy = Math.sin(angle) * speed;
   }
   shots.push(shot);
-  unit.cooldown = Math.max(unit.cooldown, rocket ? 40 : stats.rate);
+  unit.cooldown = Math.max(unit.cooldown, rocket ? 40 : stats.rate + (isSoldier(unit.kind) && Math.random() < 0.5 ? 1 + Math.floor(Math.random() * Math.max(1, stats.rate / 5)) : 0));
   unit.shot = 0;
   scene.noise.push({ x: unit.x, y: unit.y, team: unit.team, loud: 180 });
 }
@@ -380,7 +385,7 @@ function medic(sim: Sim, scene: Scene, units: CombatUnit[], unit: CombatUnit): b
     if (patient.down) {
       patient.bleed = 0;
       patient.hp += UNIT_STATS[patient.kind].hp / 200; // ~10 s Pflege
-      if (patient.hp >= UNIT_STATS[patient.kind].hp) { patient.hp = UNIT_STATS[patient.kind].hp; patient.down = false; patient.safe = false; patient.stance = 'stand'; }
+      if (patient.hp >= UNIT_STATS[patient.kind].hp) { patient.hp = UNIT_STATS[patient.kind].hp; patient.down = false; patient.safe = false; patient.revived = (patient.revived ?? 0) + 1; patient.stance = 'stand'; }
     } else if (unit.cooldown === 0) { patient.hp = Math.min(UNIT_STATS[patient.kind].hp, patient.hp + 1); unit.cooldown = UNIT_STATS.medic.rate; }
   }
   return true;
