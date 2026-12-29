@@ -67,7 +67,7 @@ test('Soldaten: laufen, schießen, fallen; alle Bilder lassen sich zeichnen', ()
   spawnCombatUnit(sim, units, 'infantry', 1, 20, ground);
   tickCombat(sim, units, shots); tickCombat(sim, units, shots);
   assert.equal(soldierPose(units[0])[0], 'walk');
-  units.push({ kind: 'infantry', team: 2, x: units[0].x + 40, y: ground, dir: -1, hp: 1, cooldown: 999 });
+  units.push({ kind: 'infantry', team: 2, x: units[0].x + 40, y: ground, dir: -1, hp: 0.3, cooldown: 999 });
   tickCombat(sim, units, shots);
   assert.equal(soldierPose(units[0])[0], 'fire');
   for (let i = 0; i < 60; i++) tickCombat(sim, units, shots);

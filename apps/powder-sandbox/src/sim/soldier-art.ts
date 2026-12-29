@@ -2,9 +2,9 @@ import { BASE, TEAM, blit, type Art } from './pixel';
 
 /** Gepixelte Soldaten (ein Bildpunkt = halber Weltpixel), aus Kopf, Rumpf, Beinen und Waffe zusammengesetzt. Blickrichtung rechts. */
 export type Soldier = 'infantry' | 'sniper' | 'machine-gunner' | 'rocketeer' | 'grenadier' | 'medic' | 'engineer';
-export type Pose = 'idle' | 'walk' | 'aim' | 'fire' | 'die' | 'crouch' | 'prone' | 'pronefire' | 'hurt';
+export type Pose = 'idle' | 'walk' | 'aim' | 'fire' | 'die' | 'crouch' | 'prone' | 'pronefire' | 'hurt' | 'down';
 
-export const FRAMES: Record<Pose, number> = { idle: 2, walk: 4, aim: 1, fire: 2, die: 4, crouch: 1, prone: 2, pronefire: 2, hurt: 1 };
+export const FRAMES: Record<Pose, number> = { idle: 2, walk: 4, aim: 1, fire: 2, die: 4, crouch: 1, prone: 2, pronefire: 2, hurt: 1, down: 2 };
 /** Größe eines Bildes und Lage der Körpermitte; die Füße stehen auf der unteren Kante */
 export const W = 34, H = 28, MID = 11;
 
@@ -102,12 +102,22 @@ function prone(kind: Soldier, f: number, firing: boolean): Art {
   return grid.map((row) => row.join(''));
 }
 
+/** schwer verwundet: liegt auf dem Rücken, Blutfleck, hebt ab und zu den Arm */
+function wounded(kind: Soldier, f: number): Art {
+  const grid = dying(kind, 2).map((row) => [...row]);
+  const y = grid.findIndex((row) => row.some((c) => c !== '.'));
+  const x = grid[Math.min(H - 1, y + 2)].findIndex((c) => c !== '.') + 6;
+  for (const [dx, dy] of [[0, 2], [1, 2], [1, 1], [2, H - 1 - y], [3, H - 1 - y], [4, H - 1 - y]]) if (grid[y + dy]?.[x + dx] !== undefined) grid[y + dy][x + dx] = 'r';
+  if (f) for (let dy = 1; dy <= 3; dy++) if (grid[y - dy]?.[x + 2] !== undefined) grid[y - dy][x + 2] = dy === 3 ? 'S' : 'k';
+  return grid.map((row) => row.join(''));
+}
+
 const cache = new Map<string, Art>();
 export function soldierFrame(kind: Soldier, pose: Pose, frame: number): Art {
   const f = ((frame % FRAMES[pose]) + FRAMES[pose]) % FRAMES[pose], key = `${kind}:${pose}:${f}`;
   let art = cache.get(key);
   if (!art) cache.set(key, (art = pose === 'die' ? dying(kind, f) : pose === 'prone' || pose === 'pronefire' ? prone(kind, f, pose === 'pronefire')
-    : pose === 'hurt' ? dying(kind, 0) : compose(kind, pose, f)));
+    : pose === 'down' ? wounded(kind, f) : pose === 'hurt' ? dying(kind, 0) : compose(kind, pose, f)));
   return art;
 }
 

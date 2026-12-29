@@ -4,7 +4,7 @@ import { drawSoldier, type Pose } from './soldier-art';
 import { drawChute, drawVehicle, IDLE } from './vehicle-art';
 import { isSolid, explode, chip, put, smoke, fire as flames } from './combat-world';
 import { ID } from './elements';
-import { UNIT_STATS, SQUADS, VEHICLE_NAMES, SLIT, isSoldier, canHarm, COMBAT_UNIT_LIMIT, type SquadId, type SquadInfo, type OrderMode, type CombatKind, type CombatShot, type CombatTeam, type CombatUnit, type DeployKind, type Orders } from './combat-types';
+import { UNIT_STATS, SQUADS, VEHICLE_NAMES, SLIT, isSoldier, canHarm, COMBAT_UNIT_LIMIT, type SquadId, type SquadInfo, type OrderMode, type CombatKind, type CombatShot, type CombatTeam, type CombatUnit, type DeployKind, type Orders, wound } from './combat-types';
 import { sceneOf, dropScene, type Scene } from './combat-scene';
 import { standAt } from './combat-path';
 import { isClear, occupied, midY, heightOf, bombRun, flyUnit, environment, findTarget, fire, think, resupply, captureFlags, orderOf } from './combat-ai';
@@ -293,6 +293,8 @@ function harm(unit: CombatUnit, damage: number) {
   unit.hp -= damage;
   unit.hurt = 3;
   unit.suppression = Math.min(120, (unit.suppression ?? 0) + 30);
+  unit.alert = 120;
+  wound(unit);
   const stats = UNIT_STATS[unit.kind];
   if (!isSoldier(unit.kind) && !unit.broken && unit.hp > 0 && unit.hp <= stats.hp / 2) unit.broken = (unit.id ?? Math.round(unit.x)) % 2 ? 'drive' : 'weapon';
 }
@@ -300,13 +302,13 @@ function harm(unit: CombatUnit, damage: number) {
 function damageAt(units: CombatUnit[], shot: CombatShot, x: number, y: number) {
   const radius = Math.max(1, shot.radius);
   for (const unit of units) {
-    if (unit.inside !== undefined) continue;
+    if (unit.inside !== undefined || unit.down) continue;
     const stats = UNIT_STATS[unit.kind];
     const dx = Math.max(0, Math.abs(unit.x - x) - stats.width * 0.35);
     const dy = Math.max(0, Math.abs(midY(unit) - y) - stats.height * 0.35);
     const d2 = dx * dx + dy * dy;
     if (unit.team !== shot.team && d2 <= radius * radius && canHarm(shot.ammo, unit.kind)) harm(unit, shot.damage);
-    else if (d2 <= radius * radius * 9) unit.suppression = Math.min(120, (unit.suppression ?? 0) + 45);
+    else if (d2 <= radius * radius * 9) { unit.suppression = Math.min(120, (unit.suppression ?? 0) + 45); unit.alert = 120; }
   }
 }
 
@@ -365,7 +367,13 @@ export function tickCombat(sim: Sim, units: CombatUnit[], shots: CombatShot[], o
     if (unit.suppression) unit.suppression--;
     unit.age = (unit.age ?? 0) + 1;
     if (unit.shot !== undefined) unit.shot++;
+    if (unit.alert) unit.alert--;
     if (unit.chute) { fallChute(sim, unit); continue; }
+    if (unit.down) {
+      if (unit.carried !== undefined && !units.some((m) => m.id === unit.carried && m.carry === unit.id && !m.down && m.hp > 0)) unit.carried = undefined;
+      if (unit.carried === undefined) { environment(sim, unit, scene); unit.hp -= unit.bleed ?? 0; }
+      continue;
+    }
     if (unit.inside !== undefined) {
       // Bunker zerstört: herausgeschleudert und verletzt
       const bunker = units.find((b) => b.id === unit.inside && b.hp > 0);
@@ -375,7 +383,9 @@ export function tickCombat(sim: Sim, units: CombatUnit[], shots: CombatShot[], o
       think(sim, scene, units, unit, shots);
       continue;
     }
-    if (!environment(sim, unit, scene)) continue;
+    const before = unit.hp, free = environment(sim, unit, scene);
+    if (unit.hp < before) wound(unit);
+    if (!free || unit.down) continue;
     resupply(scene, unit);
     damageSmoke(sim, scene, unit);
     if (unit.kind === 'bomber') { bombRun(unit, units, shots); flyUnit(sim, unit); }
@@ -387,6 +397,11 @@ export function tickCombat(sim: Sim, units: CombatUnit[], shots: CombatShot[], o
     } else think(sim, scene, units, unit, shots);
     // lahmer Rotor: sinkt langsam und zerschellt
     if (stats.air && unit.broken === 'drive' && unit.age % 4 === 0) { unit.y += 1; if (isSolid(sim, Math.round(unit.x), Math.round(unit.y))) unit.hp = 0; }
+  }
+  // Aufmerksamkeit springt auf alle in der Nähe über (ohne sich selbst zu verlängern)
+  if (scene.time % 5 === 0) {
+    const awake = units.filter((u) => (u.alert ?? 0) > 1 && !u.down).map((u) => ({ x: u.x, a: u.alert! }));
+    for (const o of units) if (!o.down) for (const s of awake) if (s.a - 1 > (o.alert ?? 0) && Math.abs(s.x - o.x) < 140) o.alert = s.a - 1;
   }
   for (const b of units) if (b.garrison !== undefined && !units.some((u) => (u.squad ?? u.id) === b.garrison && ['hold', 'bunker'].includes(orderOf(scene, u)))) b.garrison = undefined;
   // zerschossene Sandsäcke verschwinden
@@ -427,7 +442,7 @@ export function tickCombat(sim: Sim, units: CombatUnit[], shots: CombatShot[], o
         for (let cx = Math.max(0, Math.floor((gx - 20) / 16)); cx <= Math.min(cols - 1, Math.floor((gx + 20) / 16)) && !hit; cx++) {
           for (const j of buckets.get(cy * cols + cx) ?? []) {
             const target = units[j], ts = UNIT_STATS[target.kind];
-            if (target.team === shot.team || target.inside !== undefined || (!shot.radius && target.kind === 'medic')) continue;
+            if (target.team === shot.team || target.down || target.inside !== undefined || (!shot.radius && target.kind === 'medic')) continue;
             // Trefferfläche ist der Körper (Bodeneinheiten: von den Füßen bis zum Kopf)
             const h = heightOf(target), adx = Math.abs(target.x - shot.x), ady = Math.abs((ts.air ? midY(target) : target.y - h / 2) - shot.y);
             // Soldaten nur bei echtem Körpertreffer, Fahrzeuge in ganzer Breite
@@ -441,7 +456,7 @@ export function tickCombat(sim: Sim, units: CombatUnit[], shots: CombatShot[], o
               hit = true; break;
             }
             // knapp vorbei: in Deckung zwingen
-            if (!shot.radius && adx < 9 && ady < ts.height + 4) target.suppression = Math.min(120, (target.suppression ?? 0) + 3);
+            if (!shot.radius && adx < 9 && ady < ts.height + 4) { target.suppression = Math.min(120, (target.suppression ?? 0) + 3); target.alert = 120; }
           }
         }
       }
@@ -472,7 +487,7 @@ export function tickCombat(sim: Sim, units: CombatUnit[], shots: CombatShot[], o
 /** Haltung und Bildnummer eines Soldaten (ein Kampfschritt = 1/20 s) */
 export function soldierPose(u: CombatUnit): [Pose, number] {
   const firing = u.shot !== undefined && u.shot < 2;
-  if (u.hurt) return ['hurt', 0];
+  if (u.down) return ['down', Math.floor((u.age ?? 0) / 14)];
   if (u.stance === 'prone') return firing ? ['pronefire', u.shot!] : ['prone', u.walk ? Math.floor(u.walk / 4) : 0];
   if (firing) return ['fire', u.shot!];
   if (u.stance === 'crouch') return ['crouch', 0];
@@ -633,9 +648,11 @@ export function drawCombat(ctx: CanvasRenderingContext2D, units: CombatUnit[], s
   for (const unit of units) {
     // angetippter Trupp leuchtet (im Bunker: der Bunker)
     if (scene.selected !== undefined && (unit.squad === scene.selected || unit.garrison === scene.selected) && unit.inside === undefined) glow(ctx, unit, scene.time);
-    if (unit.inside === undefined) drawUnit(ctx, unit);
+    if (unit.inside === undefined && unit.carried === undefined) drawUnit(ctx, unit);
   }
-  for (const shot of shots) drawShot(ctx, shot, scene.time);
+  for (const unit of units) if (unit.carried !== undefined) drawUnit(ctx, { ...unit, y: unit.y - 9 }); // auf den Schultern
+  // Gewehrkugeln sind unsichtbar (nur Mündungsfeuer), Geschosse mit Sprengkraft sieht man fliegen
+  for (const shot of shots) if (shot.ammo && shot.ammo !== 'bullet') drawShot(ctx, shot, scene.time);
   for (const unit of units) drawFlash(ctx, unit);
   for (const k of scene.sparks) for (const [dx, dy] of [[0, 0], [-1, -1], [1, -1.5], [1.5, 0.5]]) box(ctx, Math.round((k.x + dx * k.t) * 2) / 2, Math.round((k.y + dy * k.t) * 2) / 2, 0.5, 0.5, k.t < 2 ? '#fff6a0' : '#ff9a1f');
   if (showBanners) { drawTargets(ctx, units, ctx.canvas?.width ? ctx.canvas.width / 2 : 0); drawBanners(ctx, units, scene.selected); }
