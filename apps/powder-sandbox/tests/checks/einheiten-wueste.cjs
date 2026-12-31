@@ -424,3 +424,26 @@ test('Schlacht: zwei Armeen, Punktestand, Kommandeur und Sieger; Artillerieschla
   for (let i = 0; i < 300; i++) { run(a, 1); shells = Math.max(shells, a.shots.length); }
   assert(shells > 0, 'Granaten fallen');
 });
+
+test('Neue Truppen: Flammen-, Mörser- und Fliegerabwehrtrupp und Jeep kämpfen und werden gezeichnet', () => {
+  const W = require(dir + '/cityw/sim/warfare.js');
+  const fire = (group, foe, dist) => {
+    const s = flat(600);
+    spawnCombatUnit(s.sim, s.units, group, 1, 100, s.ground);
+    const target = dummy(foe, 2, 100 + dist, foe === 'helicopter' ? s.ground - 60 : s.ground);
+    target.hp = 16; s.units.push(target);
+    W.commandSquad(s.units, W.listSquads(s.units)[0].id, 'hold');
+    const seen = new Set();
+    for (let i = 0; i < 300; i++) { run(s, 1); for (const q of s.shots) seen.add(q.ammo); }
+    assert(drawCombat({ save() {}, restore() {}, fillRect() {} }, s.units, s.shots));
+    return { seen, hp: target.hp };
+  };
+  for (const [group, ammo, dist] of [['sq-flame', 'flame', 45], ['sq-mortar', 'mortar', 160], ['jeep', 'bullet', 70]]) {
+    const r = fire(group, 'infantry', dist);
+    assert(r.seen.has(ammo), group + ' feuert');
+    assert(r.hp < 16, group + ' trifft');
+  }
+  const air = fire('sq-aa', 'helicopter', 120);
+  assert(air.seen.has('missile') && air.hp < 16, 'Rakete trifft den Hubschrauber');
+  assert(!fire('sq-aa', 'tank', 90).seen.has('missile'), 'Fliegerabwehr schießt nur auf Fluggeräte');
+});

@@ -1,7 +1,7 @@
 import { BASE, TEAM, blit, type Art } from './pixel';
 
 /** Gepixelte Soldaten (ein Bildpunkt = halber Weltpixel), aus Kopf, Rumpf, Beinen und Waffe zusammengesetzt. Blickrichtung rechts. */
-export type Soldier = 'infantry' | 'sniper' | 'machine-gunner' | 'rocketeer' | 'grenadier' | 'medic' | 'engineer';
+export type Soldier = 'infantry' | 'sniper' | 'machine-gunner' | 'rocketeer' | 'grenadier' | 'medic' | 'engineer' | 'flamer' | 'mortar' | 'aa';
 export type Pose = 'idle' | 'walk' | 'aim' | 'fire' | 'die' | 'crouch' | 'prone' | 'pronefire' | 'hurt' | 'down';
 
 export const FRAMES: Record<Pose, number> = { idle: 2, walk: 4, aim: 1, fire: 2, die: 4, crouch: 1, prone: 2, pronefire: 2, hurt: 1, down: 2 };
@@ -16,6 +16,10 @@ const HEAD: Record<Soldier, Art> = {
   medic: ['..kkkk..', '.kWWWWk.', 'kWWrrWWk', 'kWrrrrWk', 'kkkSSkSk', '.kSSSSk.', '..kssk..'],
   engineer: ['..kkkk..', '.kyyyyk.', 'kyyyyyyk', 'kTTTTTTk', 'kkkSSkSk', '.kSSSSk.', '..kssk..'],
   rocketeer: ['..kkkk..', '.kLUUUk.', 'kLUUUUuk', 'kTTTTTTk', 'kuwwkwwk', '.kSSSSk.', '..kssk..'],
+  // Gasmaske, Stahlhelm mit Fernglas, Kopfhörer
+  flamer: ['..kkkk..', '.kmMmmk.', 'kmmmmmmk', 'kTTTTTTk', 'kgwwgwwk', '.kggGGk.', '..kGGk..'],
+  mortar: ['..kkkk..', '.kLLUUk.', 'kLUnUnuk', 'kTTTTTTk', 'kkGwkSkk', '.kSSSSk.', '..kssk..'],
+  aa: ['..kkkk..', '.kLUUUk.', 'kLUUUUuk', 'kmTTTTTk', 'kmmkSSkk', '.kmSggk.', '..kssk..'],
 };
 const TORSO: Record<Soldier, Art> = {
   infantry: ['.kkkkkk.', 'kLUUUUuk', 'kTTUBUuk', 'kLUUBUuk', 'kUBBUBBk', 'kUBBUBBk', 'kbbbybbk'],
@@ -25,6 +29,15 @@ const TORSO: Record<Soldier, Art> = {
   medic: ['.kkkkkk.', 'kLUUUUuk', 'kWWWUUuk', 'kWrWUUuk', 'krrrUUuk', 'kWrWUBBk', 'kbbbybbk'],
   engineer: ['.kkkkkk.', 'kBUUUUBk', 'kTBUUBuk', 'kLUBBUuk', 'kUBUUBBk', 'kBUBBUBk', 'kbbbybbk'],
   rocketeer: ['.kkkkkk.', 'kLUUUUuk', 'kTTUUBuk', 'kBBUUBuk', 'kBrUBUuk', 'kBBBUUuk', 'kbbbybbk'],
+  flamer: ['.kkkkkk.', 'kddUUUuk', 'kTdUUUuk', 'kLdUUUuk', 'kUddUUuk', 'kyyddBBk', 'kbbbybbk'],
+  mortar: ['.kkkkkk.', 'kBUUUUBk', 'kTBUUBuk', 'kLUBBUUk', 'kyByByBk', 'kyByByBk', 'kbbbybbk'],
+  aa: ['.kkkkkk.', 'kLUUUUuk', 'kTTUUUuk', 'kmmUUUuk', 'kmMUUBBk', 'kUUUUBBk', 'kbbbybbk'],
+};
+/** Rückengepäck, hinter dem Rumpf: Brennstofftanks, Bodenplatte, Ersatzrakete */
+const PACK: Partial<Record<Soldier, Art>> = {
+  flamer: ['.kk.kk.', 'kMMkMMk', 'krrkrrk', 'kWrkWrk', 'krrkrrk', 'krrkrrk', 'kddkddk', '.kk.kk.'],
+  mortar: ['..kk...', '.kggk..', 'kmkggk.', 'kmmkggk', 'kmmkkk.', 'kmmk...', '.kk....'],
+  aa: ['.kk....', 'krrk...', 'kGGk...', 'kGgk...', 'kGgk...', 'kGGk...', 'kggk...', '.kk....'],
 };
 /** Beine: stehen, vier Schritte, knien */
 const STAND: Art = ['..kUUUUUk..', '..kUUkuuk..', '..kUUkuuk..', '..kUk.kuk..', '..kUk.kuk..', '..kbk.kbk..', '..kbbkkbbk.', '..kkkk.kkk.'];
@@ -44,6 +57,9 @@ const GUN: Record<Soldier, { art: Art; x: number; y: number; tip: [number, numbe
   grenadier: { x: -3, y: 1, tip: [14, 1], art: ['.....kkkkkk....', '.kkkkGGGGGGkk..', 'kBBkgggggggggk.', 'kBBkkSSmmSSkkk.', '.kkLUUUmmUUk...', '....kkkkkkk....'] },
   medic: { x: -2, y: 2, tip: [9, 2], art: ['.kkkkkkk..', 'kWWWrWWWk.', 'kkSSrrSSkk', '.kWrrrrWk.', '.kkkkkkkk.'] },
   engineer: { x: -4, y: -1, tip: [14, 5], art: ['.kk..............', 'kBBkk............', '.kkBBkk..........', '...kkBBkkk.......', '.....kSSBBkkkk...', '...kLUUkkSBGGGk..', '....kkk...kGGGGk.', '...........kkkk..'] },
+  flamer: { x: -3, y: 2, tip: [17, 2], art: ['...kkk..........', '..kmmkkkkkkkkkk.', 'kkmGGGGGGGGGGoyk', 'kBBkSSkkkSSkkkk.', '.kkLUUkkkUUk....', '....kkk..kk.....'] },
+  mortar: { x: -2, y: -4, tip: [13, 0], art: ['..........kk..', '.........kggk.', '........kgggk.', '.......kgGgk..', '......kgGgk...', 'kBBkSSgGgk....', 'kBBkSSggkk....', '.kkkkkgk..k...', '....kkkkk..k..', '...kk.....kkk.'] },
+  aa: { x: -5, y: -5, tip: [19, 1], art: ['................kk..', '.............kkkmrk.', '..........kkkGGGmk..', '.......kkkGGGkkk....', '....kkkGGGkkkw......', '..kkGGGkkSSkk.......', '.kggkkkkkSSk........', '..kk.kLUUkk.........', '......kkkk..........'] },
 };
 /** Rückstrahl der Panzerfaust */
 const BACKBLAST: Art[] = [['..o..', 'oyyo.', 'yWWWy', 'oyyo.', '..o..'], ['.....', '.o.o.', 'oyyyo', '.o.o.', '.....']];
@@ -62,12 +78,14 @@ function compose(kind: Soldier, pose: Pose, f: number, armed = true): Art {
   const top = H - legs.length, torsoY = top - TORSO[kind].length + 1 + bob, headY = torsoY - HEAD[kind].length + 1;
   const kick = firing && f === 0 ? -1 : 0; // Rückstoß
   paste(grid, legs, MID - 5, top);
+  const pack = PACK[kind];
+  if (pack) paste(grid, pack, MID - 9 + kick, torsoY - 1);
   paste(grid, TORSO[kind], MID - 4 + kick, torsoY);
   paste(grid, HEAD[kind], MID - 3 + kick + (kind === 'sniper' && aiming ? 1 : 0), headY + (kind === 'sniper' && aiming ? 1 : 0));
   const gun = GUN[kind], gx = MID + gun.x + kick, gy = torsoY + gun.y + (aiming ? 0 : 2);
   if (armed) paste(grid, gun.art, gx, gy);
   if (firing) paste(grid, FLASH[f], gx + gun.tip[0] - 1, gy + gun.tip[1] - 2);
-  if (firing && kind === 'rocketeer') paste(grid, BACKBLAST[f], gx - 5, gy);
+  if (firing && (kind === 'rocketeer' || kind === 'aa')) paste(grid, BACKBLAST[f], gx - 5, gy);
   return grid.map((row) => row.join(''));
 }
 
