@@ -4,7 +4,7 @@ import { drawSoldier, type Pose } from './soldier-art';
 import { drawChute, drawVehicle, IDLE } from './vehicle-art';
 import { isSolid, explode, chip, put, smoke, fire as flames } from './combat-world';
 import { ID } from './elements';
-import { UNIT_STATS, SQUADS, VEHICLE_NAMES, SLIT, isSoldier, canHarm, COMBAT_UNIT_LIMIT, type SquadId, type SquadInfo, type OrderMode, type CombatKind, type CombatShot, type CombatTeam, type CombatUnit, type DeployKind, type Orders, wound } from './combat-types';
+import { UNIT_STATS, SQUADS, VEHICLE_NAMES, SLIT, isSoldier, canHarm, COMBAT_UNIT_LIMIT, type SquadId, type SquadInfo, type OrderMode, type CombatKind, type CombatShot, type CombatTeam, type CombatUnit, type DeployKind, type Orders, wound, STRIKE_SHELLS, STRIKE_RELOAD } from './combat-types';
 import { sceneOf, dropScene, type Scene } from './combat-scene';
 import { standAt } from './combat-path';
 import { isClear, occupied, midY, heightOf, bombRun, flyUnit, environment, findTarget, fire, think, resupply, captureFlags, orderOf } from './combat-ai';
@@ -60,6 +60,13 @@ export function spawnCombatUnit(sim: Sim, units: CombatUnit[], kind: DeployKind,
   if (kind === 'supply') {
     if (scene.crates.length >= FLAG_LIMIT) scene.crates.shift();
     scene.crates.push({ x, y: ground(sim, x, y), team });
+    return true;
+  }
+  if (kind === 'strike') {
+    if ((scene.reload?.[team] ?? 0) > scene.time) return false;
+    (scene.reload ??= {})[team] = scene.time + STRIKE_RELOAD;
+    scene.salvo ??= [];
+    for (let i = 0; i < STRIKE_SHELLS; i++) scene.salvo.push({ x: Math.max(2, Math.min(sim.w - 3, x + Math.round((Math.random() - 0.5) * 60))), team, at: scene.time + 30 + i * 6 });
     return true;
   }
   if (kind === 'bunker-l' || kind === 'bunker-r') {
@@ -431,6 +438,13 @@ export function tickCombat(sim: Sim, units: CombatUnit[], shots: CombatShot[], o
     const awake = units.filter((u) => (u.alert ?? 0) > 1 && !u.down).map((u) => ({ x: u.x, a: u.alert! }));
     for (const o of units) if (!o.down) for (const s of awake) if (s.a - 1 > (o.alert ?? 0) && Math.abs(s.x - o.x) < 140) o.alert = s.a - 1;
   }
+  // angeforderte Granaten fallen nacheinander vom Himmel
+  if (scene.salvo?.length) scene.salvo = scene.salvo.filter((s) => {
+    if (s.at > scene.time) return true;
+    const { damage, blast } = UNIT_STATS.artillery;
+    shots.push({ x: s.x, y: 2, ox: s.x, oy: 2, vx: 0, vy: 5, g: 0.1, ammo: 'arty', team: s.team, damage, radius: blast, life: 400 });
+    return false;
+  });
   for (const b of units) if (b.garrison !== undefined && !units.some((u) => (u.squad ?? u.id) === b.garrison && orderOf(scene, u) === 'bunker')) b.garrison = undefined;
   // zerschossene Sandsäcke verschwinden
   for (const bag of scene.bags) bag.cells = bag.cells.filter((c) => isSolid(sim, c.x, c.y));

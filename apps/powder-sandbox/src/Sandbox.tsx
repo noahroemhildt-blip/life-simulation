@@ -287,6 +287,14 @@ export default function Sandbox({ onMenu }: { onMenu: () => void }) {
         {paused && ' · PAUSE'}
       </div>
       {notice && <div className="pointer-events-none fixed left-1/2 top-2 z-30 max-w-[90vw] -translate-x-1/2 rounded-full bg-black/80 px-3 py-1 text-center text-xs text-white shadow-lg">{notice}</div>}
+      {status.battle && (
+        <div className="pointer-events-none flex justify-center gap-4 border-b border-border px-2 py-0.5 font-mono text-[10px]">
+          {([1, 2] as const).map((team) => { const t = status.battle!.teams[team]; return (
+            <span key={team} style={{ color: team === 1 ? '#53cfff' : '#ff4a4a' }}>Team {team}: {t.fit} fit · {t.wounded} wounded · {t.lost} lost · {t.flags}/3 flags</span>
+          ); })}
+          {status.battle.winner !== undefined && <span className="font-bold text-foreground">{status.battle.winner ? `Team ${status.battle.winner} wins!` : 'Draw'}</span>}
+        </div>
+      )}
       {status.pasting && (
         <div className="fixed left-1/2 top-10 z-30 flex -translate-x-1/2 items-center gap-1.5 rounded-lg border border-border bg-popover px-2 py-1 text-xs text-popover-foreground shadow-lg">
           <span className="mr-1">Paste: click in the world to place</span>
@@ -306,7 +314,7 @@ export default function Sandbox({ onMenu }: { onMenu: () => void }) {
           tool={tool} setTool={setTool} clear={clear} seed={seed} setSeed={setSeed} generate={generate} generateDesert={generateDesert} generateCity={generateCityMap} world={world} applyWorld={applyWorld} gfx={gfxEff} setGfx={setGfx} edges={edges} setEdges={setEdges} />
       </div>
       <Toolbar expert={expert} setExpert={setExpert} key={slot} zoomBy={(f) => { controls.current.zoomBy = f; }} recentKey={`cellsibar.recent.${slot || 'x'}`} tool={tool} setTool={setTool} resetZoom={() => { controls.current.zoomReset = true; }} tab={tab} setTab={setTab} selected={selected} setSelected={pick}
-        unitType={unitType} setUnitType={setUnitType} unitTeam={unitTeam} setUnitTeam={setUnitTeam} orders={orders} setOrder={setOrder} commandSelected={(mode) => controls.current.api?.commandSelected(mode) ?? false} mergeSelected={() => controls.current.api?.mergeSelected()}
+        unitType={unitType} setUnitType={setUnitType} unitTeam={unitTeam} setUnitTeam={setUnitTeam} orders={orders} setOrder={setOrder} commandSelected={(mode) => controls.current.api?.commandSelected(mode) ?? false} mergeSelected={() => controls.current.api?.mergeSelected()} startBattle={() => controls.current.api?.startBattle()}
         logicCfg={logicCfg} setLogicCfg={(k, r) => setLogicCfg((c) => ({ ...c, [k]: r }))}
         size={size} setSize={setSize} paused={paused} togglePause={() => setPaused((p) => !p)}
         step={step} exportSave={exportSave} importSave={importSave} help={() => setHelpOpen(true)} view={view} setView={setViewG} />

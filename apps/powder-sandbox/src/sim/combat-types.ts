@@ -8,7 +8,7 @@ export type OrderMode = 'attack' | 'hold' | 'retreat' | 'move' | 'bunker';
 export type Orders = Record<CombatTeam, OrderMode>;
 export const DEFAULT_ORDERS: Orders = { 1: 'attack', 2: 'attack' };
 /** was sich per Klick absetzen lässt */
-export type DeployKind = CombatKind | SquadId | 'bunker-l' | 'bunker-r' | 'waypoint' | 'flag' | 'supply';
+export type DeployKind = CombatKind | SquadId | 'bunker-l' | 'bunker-r' | 'strike' | 'waypoint' | 'flag' | 'supply';
 
 /** Truppen: Soldaten gibt es nur noch als Trupp, Fahrzeuge einzeln */
 export const SQUADS = {
@@ -91,6 +91,8 @@ export interface Stats {
 
 export const COMBAT_UNIT_LIMIT = 96;
 export const BUNKER_PLACES = 4;
+/** Artillerieschlag: Granaten und Nachladezeit (30 s) */
+export const STRIKE_SHELLS = 6, STRIKE_RELOAD = 600;
 export const COMBAT_SHOT_LIMIT = 384;
 
 const soldier = { width: 7, height: 11, hp: 3, damage: 1, blast: 0, hitsAir: true, up: 0.85 };

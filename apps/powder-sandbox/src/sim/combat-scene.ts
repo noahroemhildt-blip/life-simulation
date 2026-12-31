@@ -21,6 +21,9 @@ export interface Scene {
   waypoint: Partial<Record<CombatTeam, number>>;
   /** Sandsackstellungen der Pioniere (Pixel, die noch stehen) und der angetippte Trupp */
   bags: Bag[]; selected?: number; waypointY: Partial<Record<CombatTeam, number>>; orders: Orders; time: number; ids: number;
+  /** laufende Schlacht und angeforderte Artilleriegranaten (je Team mit Nachladezeit) */
+  battle?: { start: Record<CombatTeam, number>; orders: Record<number, string>; next?: number; winner?: CombatTeam | 0 };
+  salvo?: { x: number; team: CombatTeam; at: number }[]; reload?: Partial<Record<CombatTeam, number>>;
 }
 
 const scenes = new WeakMap<CombatUnit[], Scene>();
