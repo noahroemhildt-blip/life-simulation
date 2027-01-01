@@ -397,3 +397,53 @@ test('Zieldauer je Soldat, Schüsse durch Kameraden, höchstens zweimal wiederbe
   wound(man);
   assert(man.hp <= 0 && !man.down);
 });
+
+test('Schlacht: zwei Armeen, Punktestand, Kommandeur und Sieger; Artillerieschlag mit Nachladezeit', () => {
+  const W = require(dir + '/cityw/sim/warfare.js');
+  const B = require(dir + '/cityw/sim/battle.js');
+  const s = flat(900);
+  B.startBattle(s.sim, s.units, []);
+  let st = B.battleStats(s.units);
+  assert.equal(st.teams[1].fit, st.teams[2].fit);
+  assert(st.teams[1].fit >= 15, String(st.teams[1].fit));
+  assert.equal(st.winner, undefined);
+  assert.equal(s.units.filter((u) => u.kind === 'bunker').length, 2);
+  const x = () => s.units.filter((u) => u.team === 2 && u.kind === 'infantry').reduce((a, u) => a + u.x, 0);
+  const before = x();
+  for (let i = 0; i < 200; i++) { run(s, 1); B.battleTick(s.units); }
+  assert(x() < before, 'Team 2 rückt vor');
+  for (let i = s.units.length - 1; i >= 0; i--) if (s.units[i].team === 2) s.units.splice(i, 1);
+  assert.equal(B.battleStats(s.units).winner, 1);
+
+  const a = flat();
+  assert(W.spawnCombatUnit(a.sim, a.units, 'strike', 1, 200, a.ground));
+  assert(!W.spawnCombatUnit(a.sim, a.units, 'strike', 1, 200, a.ground), 'lädt nach');
+  const target = dummy('infantry', 2, 200, a.ground);
+  a.units.push(target);
+  let shells = 0;
+  for (let i = 0; i < 300; i++) { run(a, 1); shells = Math.max(shells, a.shots.length); }
+  assert(shells > 0, 'Granaten fallen');
+});
+
+test('Neue Truppen: Flammen-, Mörser- und Fliegerabwehrtrupp und Jeep kämpfen und werden gezeichnet', () => {
+  const W = require(dir + '/cityw/sim/warfare.js');
+  const fire = (group, foe, dist) => {
+    const s = flat(600);
+    spawnCombatUnit(s.sim, s.units, group, 1, 100, s.ground);
+    const target = dummy(foe, 2, 100 + dist, foe === 'helicopter' ? s.ground - 60 : s.ground);
+    target.hp = 16; s.units.push(target);
+    W.commandSquad(s.units, W.listSquads(s.units)[0].id, 'hold');
+    const seen = new Set();
+    for (let i = 0; i < 300; i++) { run(s, 1); for (const q of s.shots) seen.add(q.ammo); }
+    assert(drawCombat({ save() {}, restore() {}, fillRect() {} }, s.units, s.shots));
+    return { seen, hp: target.hp };
+  };
+  for (const [group, ammo, dist] of [['sq-flame', 'flame', 45], ['sq-mortar', 'mortar', 160], ['jeep', 'bullet', 70]]) {
+    const r = fire(group, 'infantry', dist);
+    assert(r.seen.has(ammo), group + ' feuert');
+    assert(r.hp < 16, group + ' trifft');
+  }
+  const air = fire('sq-aa', 'helicopter', 120);
+  assert(air.seen.has('missile') && air.hp < 16, 'Rakete trifft den Hubschrauber');
+  assert(!fire('sq-aa', 'tank', 90).seen.has('missile'), 'Fliegerabwehr schießt nur auf Fluggeräte');
+});

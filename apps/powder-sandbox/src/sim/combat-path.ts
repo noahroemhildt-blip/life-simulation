@@ -8,7 +8,7 @@ export interface Step extends Spot { jump?: boolean }
 
 const DROP = 28, JUMP = 16;
 /** so hohe Kanten werden überwunden (Soldaten klettern auch an Mauerresten hoch) */
-export const climbOf = (kind: CombatKind) => isSoldier(kind) ? 12 : kind === 'tank' ? 10 : 3;
+export const climbOf = (kind: CombatKind) => isSoldier(kind) ? 12 : kind === 'tank' ? 10 : kind === 'jeep' ? 8 : 3;
 const foot = (kind: CombatKind) => Math.max(1, Math.floor(UNIT_STATS[kind].width * 0.3));
 
 /** Ist der Körper über der Standhöhe frei? */

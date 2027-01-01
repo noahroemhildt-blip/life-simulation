@@ -60,6 +60,7 @@ function preference(unit: CombatUnit, target: CombatUnit) {
     case 'rocketeer': return armor ? 0.25 : 1.6;
     case 'tank': return armor ? 0.5 : 1;
     case 'machine-gunner': return armor ? 1.8 : 0.7;
+    case 'mortar': return armor ? 1.5 : 0.7;
     case 'sniper': return target.kind === 'sniper' || target.kind === 'machine-gunner' ? 0.35 : armor ? 2 : 1;
     default: return 1;
   }
@@ -82,7 +83,7 @@ function lineOfFire(sim: Sim, u: CombatUnit, side: number, height: number, targe
 export function findTarget(sim: Sim, unit: CombatUnit, units: CombatUnit[]): CombatUnit | null {
   const stats = UNIT_STATS[unit.kind];
   if (!stats.range) return null;
-  const indirect = stats.ammo === 'arty', alert = (unit.alert ?? 0) > 0;
+  const indirect = stats.ammo === 'arty' || stats.ammo === 'mortar', alert = (unit.alert ?? 0) > 0;
   let best: CombatUnit | null = null, bestScore = Infinity;
   // aus dem Bunker geht es nur in Ausrichtung der Scharte
   const port = unit.inside === undefined ? undefined : units.find((b) => b.id === unit.inside);
@@ -98,7 +99,7 @@ export function findTarget(sim: Sim, unit: CombatUnit, units: CombatUnit[]): Com
     const d = Math.hypot(dx, dy), ts = UNIT_STATS[target.kind];
     if ((!alert && d > stats.range * (target.stance === 'prone' ? 0.7 : 1)) || d < (stats.minRange ?? 0)) continue;
     if (!alert && !stats.turns && dx * unit.dir < 0 && d > 30) continue;
-    if ((ts.air || target.chute) && !stats.hitsAir) continue;
+    if ((ts.air || target.chute) ? !stats.hitsAir : stats.onlyAir) continue;
     const score = d * preference(unit, target);
     if (score >= bestScore) continue;
     const side = dx < 0 ? -1 : 1;
@@ -111,14 +112,14 @@ export function findTarget(sim: Sim, unit: CombatUnit, units: CombatUnit[]): Com
 /** Streuwinkel je Waffe (Bogenmaß) */
 /** Höchstzahl gleichzeitiger Sandsäcke */
 const BAG_LIMIT = 80;
-const SPREAD: Partial<Record<CombatKind, number>> = { sniper: 0, infantry: 0.07, 'machine-gunner': 0.12, engineer: 0.09, rocketeer: 0.045, tank: 0.02, bunker: 0.1, drone: 0.07, helicopter: 0.09, jet: 0.07 };
+const SPREAD: Partial<Record<CombatKind, number>> = { sniper: 0, infantry: 0.07, 'machine-gunner': 0.12, engineer: 0.09, rocketeer: 0.045, tank: 0.02, bunker: 0.1, drone: 0.07, helicopter: 0.09, jet: 0.07, flamer: 0.2, jeep: 0.12 };
 
 export function fire(sim: Sim, scene: Scene, unit: CombatUnit, target: CombatUnit, shots: CombatShot[]) {
   const stats = UNIT_STATS[unit.kind];
   if (unit.cooldown > 0 || unit.broken === 'weapon' || shots.length >= COMBAT_SHOT_LIMIT) return;
   const [forward, height] = muzzleOf(unit);
   // der Lauf liegt tiefer als die Augen: nicht in ein Hindernis feuern
-  if (stats.ammo !== 'arty' && stats.ammo !== 'grenade' && !stats.air && !lineOfFire(sim, unit, unit.dir, height, target) && !(target.kind === 'bunker')) return;
+  if (stats.ammo !== 'arty' && stats.ammo !== 'mortar' && stats.ammo !== 'grenade' && !stats.air && !lineOfFire(sim, unit, unit.dir, height, target) && !(target.kind === 'bunker')) return;
   // jeder Soldat zielt unterschiedlich lange, bevor er ein neues Ziel beschießt
   if (isSoldier(unit.kind)) {
     unit.aimTime ??= 4 + Math.floor(Math.random() * 17);
@@ -139,11 +140,11 @@ export function fire(sim: Sim, scene: Scene, unit: CombatUnit, target: CombatUni
   const shot: CombatShot = { x, y, ox: x, oy: y, vx: 0, vy: 0, team: unit.team, ammo, damage: rocket ? 3 : stats.damage, radius: rocket ? 7 : stats.blast, life: Math.max(36, Math.ceil(Math.max(stats.range, Math.hypot(dx, dy)) * 1.3 / speed)) };
   // über die normale Reichweite hinaus streut es stark
   const far = Math.max(0, Math.hypot(dx, dy) / stats.range - 1);
-  if (ammo === 'arty' || ammo === 'grenade') { // Flugzeit wählen und den Bogen passend berechnen
-    const t = ammo === 'arty' ? Math.max(28, Math.min(100, Math.round(Math.abs(dx) / speed))) : Math.max(16, Math.min(40, Math.round(Math.abs(dx) / speed)));
+  if (ammo === 'arty' || ammo === 'grenade' || ammo === 'mortar') { // Flugzeit wählen und den Bogen passend berechnen
+    const t = ammo !== 'grenade' ? Math.max(ammo === 'mortar' ? 45 : 28, Math.min(100, Math.round(Math.abs(dx) / speed))) : Math.max(16, Math.min(40, Math.round(Math.abs(dx) / speed)));
     const lead = target.walk ? target.dir * UNIT_STATS[target.kind].speed * t : 0;
     // Streuung am Einschlag: Artillerie stark, Granatwerfer mäßig
-    const miss = (Math.random() + Math.random() - 1) * (ammo === 'arty' ? 26 : 9) * (1 + far * 2);
+    const miss = (Math.random() + Math.random() - 1) * (ammo === 'arty' ? 26 : ammo === 'mortar' ? 16 : 9) * (1 + far * 2);
     shot.g = ARTY_G; shot.vx = (dx + lead + miss) / t; shot.vy = (dy - ARTY_G * t * (t + 1) / 2) / t; shot.life = t + 40;
   } else {
     // vorhalten und je nach Waffe streuen; Scharfschützen treffen genau
@@ -151,6 +152,8 @@ export function fire(sim: Sim, scene: Scene, unit: CombatUnit, target: CombatUni
     const angle = Math.atan2(dy, dx + lead) + (Math.random() + Math.random() - 1) * ((rocket ? 0.03 : SPREAD[unit.kind] ?? 0.05) * (1 + far * 3) + far * 0.006);
     shot.vx = Math.cos(angle) * speed; shot.vy = Math.sin(angle) * speed;
   }
+  if (ammo === 'flame') shot.life = Math.ceil(stats.range * 1.15 / speed); // die Flamme reicht nicht weiter
+  if (ammo === 'missile') shot.seek = target.id;
   shots.push(shot);
   unit.cooldown = Math.max(unit.cooldown, rocket ? 40 : stats.rate + (isSoldier(unit.kind) && Math.random() < 0.5 ? 1 + Math.floor(Math.random() * Math.max(1, stats.rate / 5)) : 0));
   unit.shot = 0;

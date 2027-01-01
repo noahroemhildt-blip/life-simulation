@@ -17,6 +17,7 @@ import type { GfxOptions } from './gfx';
 import { GpuGfx, initWebGPU } from './gfx-gpu';
 import { GpuAir } from './airgpu';
 import type { GpuResources } from './gfx-gpu';
+import { startBattle, battleStats, battleTick, type BattleStats } from '../sim/battle';
 import { COMBAT_UNIT_LIMIT, clearCombat, drawCombat, spawnCombatUnit, tickCombat, listSquads, selectSquad, selectedSquad, bannerAt, commandSquad, mergeSquad, type OrderMode } from '../sim/warfare';
 import type { CombatShot, CombatTeam, CombatUnit, DeployKind, Orders } from '../sim/warfare';
 import { isScrolling } from '../sim/worldformat';
@@ -96,9 +97,11 @@ export interface CanvasApi {
   commandSelected(order: OrderMode): boolean;
   /** angetippten Trupp auf andere Trupps verteilen */
   mergeSelected(): void;
+  startBattle(): void;
 }
 
 export interface Status {
+  battle?: BattleStats;
   fps: number;
   /** Simulationsschritte pro Sekunde (fest, unabhängig von der Bildrate) */
   count: number;
@@ -394,7 +397,7 @@ export default function SimCanvas({ controls, onStatus, onSize, onNotice, onFxAu
       if (controls.current.unitType && (controls.current.tool === 'line' || controls.current.tool === 'circle')) return;
       if (controls.current.unitType && e.button === 0 && controls.current.tool === 'brush') {
         if (!spawnCombatUnit(sim, combatUnits.current, controls.current.unitType, controls.current.unitTeam ?? 1, pointer.x, pointer.y)) {
-          onNotice(`Deployment failed: no free space here (unit limit ${COMBAT_UNIT_LIMIT})`);
+          onNotice(controls.current.unitType === 'strike' ? 'Artillery is still reloading' : `Deployment failed: no free space here (unit limit ${COMBAT_UNIT_LIMIT})`);
         }
         combatPlaced = true;
         cursorKey = '';
@@ -529,9 +532,13 @@ export default function SimCanvas({ controls, onStatus, onSize, onNotice, onFxAu
     const wantGpuAir = () => { const m = controls.current.airMode ?? 'auto'; return m === 'auto' || m === 'gpu'; };
     let lastGameTick = 0;
     let raf = 0, frames = 0, last = performance.now(), fps = 0;
-    const emitStatus = () => onStatus({ air: airCfg.off ? 'off' : sim.gpuAir ? 'gpu' : 'cpu', fps, count: sim.count, probe: pointer.x >= 0 ? sim.probe(pointer.x, pointer.y) : null, undo: T.hist.undos, redo: T.hist.redos, sel: !!T.sel, clip: !!T.clip, pasting: !!T.paste });
+    const emitStatus = () => onStatus({ air: airCfg.off ? 'off' : sim.gpuAir ? 'gpu' : 'cpu', fps, count: sim.count, probe: pointer.x >= 0 ? sim.probe(pointer.x, pointer.y) : null, undo: T.hist.undos, redo: T.hist.redos, sel: !!T.sel, clip: !!T.clip, pasting: !!T.paste, battle: battleStats(combatUnits.current) });
     // Zugriff der Oberfläche auf die laufende Welt
     controls.current.api = {
+      startBattle: () => {
+        startBattle(sim, combatUnits.current, combatShots.current);
+        combatPlaced = true; onNotice('Battle started – you lead Team 1, Team 2 commands itself'); emitStatus();
+      },
       mergeSelected: () => {
         const squad = listSquads(combatUnits.current).find((s) => s.id === selectedSquad(combatUnits.current));
         if (!squad) onNotice('Tap a squad banner first');
@@ -680,7 +687,7 @@ export default function SimCanvas({ controls, onStatus, onSize, onNotice, onFxAu
       else if (airG && airRetry.n && performance.now() - airRetry.since > 60000) airRetry.n = 0;
       const stepSimulation = () => {
         sim.step();
-        if (++combatSteps % 3 === 0) tickCombat(sim, combatUnits.current, combatShots.current, controls.current.orders);
+        if (++combatSteps % 3 === 0) { tickCombat(sim, combatUnits.current, combatShots.current, controls.current.orders); battleTick(combatUnits.current); }
       };
       if (c.stepOnce) { stepSimulation(); c.stepOnce = false; }
       else {

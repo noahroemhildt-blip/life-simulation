@@ -40,6 +40,7 @@ interface Props {
   /** Befehl an den angetippten Trupp; false = keiner angetippt */
   commandSelected: (mode: OrderMode) => boolean;
   mergeSelected: () => void;
+  startBattle: () => void;
 }
 
 const DEPLOY = [...Object.entries(SQUADS).map(([id, s]) => [id, s.name]), ...Object.entries(VEHICLE_NAMES).filter(([id]) => id !== 'bunker'), ['bunker-l', 'Bunker ◀'], ['bunker-r', 'Bunker ▶']] as [DeployKind, string][];
@@ -163,12 +164,14 @@ export default function Toolbar(p: Props) {
             ))}
           </div>
           <div className="mt-1 flex flex-wrap items-center gap-1">
-            {(['flag', 'supply'] as const).map((kind) => (
+            {(['flag', 'supply', 'strike'] as const).map((kind) => (
               <button key={kind} onClick={() => p.setUnitType(kind)} aria-pressed={p.unitType === kind}
                 className={cn('rounded border px-2 py-1 text-[10px]', p.unitType === kind ? 'border-primary bg-primary/15 text-primary' : 'border-border text-muted-foreground hover:text-foreground')}>
-                {kind === 'flag' ? 'Capture flag' : 'Supply crate'}
+                {kind === 'flag' ? 'Capture flag' : kind === 'supply' ? 'Supply crate' : 'Artillery strike'}
               </button>
             ))}
+            <button onClick={p.startBattle} title="Replace all units with two ready armies, bunkers and three flags; Team 2 is led by the computer"
+              className="rounded border border-primary px-2 py-1 text-[10px] text-primary">Start battle</button>
             <span className="mx-1 h-4 w-px bg-border" />
             <span className="mr-1 font-mono text-[9px] uppercase tracking-wider text-muted-foreground">Orders</span>
             {ORDERS.map(([mode, label]) => (
