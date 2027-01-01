@@ -447,3 +447,26 @@ test('Neue Truppen: Flammen-, Mörser- und Fliegerabwehrtrupp und Jeep kämpfen 
   assert(air.seen.has('missile') && air.hp < 16, 'Rakete trifft den Hubschrauber');
   assert(!fire('sq-aa', 'tank', 90).seen.has('missile'), 'Fliegerabwehr schießt nur auf Fluggeräte');
 });
+
+test('Neue Soldaten: Fallschirmjäger springen ab, Schilde halten Kugeln, Offiziere führen', () => {
+  const W = require(dir + '/cityw/sim/warfare.js');
+  const p = flat(400);
+  spawnCombatUnit(p.sim, p.units, 'sq-para', 1, 200, p.ground);
+  assert(p.units.length === 4 && p.units.every((u) => u.chute && u.y < p.ground - 40), 'am Fallschirm');
+  run(p, 200);
+  assert(p.units.every((u) => !u.chute && Math.abs(u.y - p.ground) <= 1), 'gelandet');
+  const shot = (side) => { // -1 = Kugel von links (vor dem Schild), 1 = von rechts (im Rücken)
+    const s = flat();
+    s.units.push({ kind: 'shield', team: 2, x: 150, y: s.ground, dir: -1, hp: 6, cooldown: 999 });
+    s.shots.push({ x: 150 + side * 20, y: s.ground - 5, vx: -side * 6, vy: 0, team: 1, ammo: 'bullet', damage: 0.75, radius: 0, life: 20 });
+    for (let i = 0; i < 6; i++) tickCombat(s.sim, s.units, s.shots, { 1: 'hold', 2: 'hold' });
+    return s.units[0].hp;
+  };
+  assert.equal(shot(-1), 6, 'von vorn abgewehrt');
+  assert(shot(1) < 6, 'von hinten verwundbar');
+  const o = flat();
+  spawnCombatUnit(o.sim, o.units, 'sq-command', 1, 100, o.ground);
+  run(o, 20);
+  assert(o.units.every((u) => u.led > 0), 'geführt');
+  assert(W.listSquads(o.units)[0].name === 'Command team');
+});
