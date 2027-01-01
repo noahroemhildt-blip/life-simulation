@@ -425,7 +425,7 @@ test('Schlacht: zwei Armeen, Punktestand, Kommandeur und Sieger; Artillerieschla
   assert(shells > 0, 'Granaten fallen');
 });
 
-test('Neue Truppen: Flammen-, Mörser- und Fliegerabwehrtrupp und Jeep kämpfen und werden gezeichnet', () => {
+test('Neue Truppen: Flammen-, Mörser- und Fliegerabwehrtrupp kämpfen und werden gezeichnet', () => {
   const W = require(dir + '/cityw/sim/warfare.js');
   const fire = (group, foe, dist) => {
     const s = flat(600);
@@ -438,7 +438,7 @@ test('Neue Truppen: Flammen-, Mörser- und Fliegerabwehrtrupp und Jeep kämpfen 
     assert(drawCombat({ save() {}, restore() {}, fillRect() {} }, s.units, s.shots));
     return { seen, hp: target.hp };
   };
-  for (const [group, ammo, dist] of [['sq-flame', 'flame', 45], ['sq-mortar', 'mortar', 160], ['jeep', 'bullet', 70]]) {
+  for (const [group, ammo, dist] of [['sq-flame', 'flame', 45], ['sq-mortar', 'mortar', 160]]) {
     const r = fire(group, 'infantry', dist);
     assert(r.seen.has(ammo), group + ' feuert');
     assert(r.hp < 16, group + ' trifft');
@@ -446,4 +446,36 @@ test('Neue Truppen: Flammen-, Mörser- und Fliegerabwehrtrupp und Jeep kämpfen 
   const air = fire('sq-aa', 'helicopter', 120);
   assert(air.seen.has('missile') && air.hp < 16, 'Rakete trifft den Hubschrauber');
   assert(!fire('sq-aa', 'tank', 90).seen.has('missile'), 'Fliegerabwehr schießt nur auf Fluggeräte');
+});
+
+test('Neue Soldaten: Fallschirmjäger springen ab, Schilde halten Kugeln', () => {
+  const p = flat(400);
+  spawnCombatUnit(p.sim, p.units, 'sq-para', 1, 200, p.ground);
+  assert(p.units.length === 4 && p.units.every((u) => u.chute && u.y < p.ground - 40), 'am Fallschirm');
+  run(p, 200);
+  assert(p.units.every((u) => !u.chute && Math.abs(u.y - p.ground) <= 1), 'gelandet');
+  const shot = (side) => { // -1 = Kugel von links (vor dem Schild), 1 = von rechts (im Rücken)
+    const s = flat();
+    s.units.push({ kind: 'shield', team: 2, x: 150, y: s.ground, dir: -1, hp: 6, cooldown: 999 });
+    s.shots.push({ x: 150 + side * 20, y: s.ground - 5, vx: -side * 6, vy: 0, team: 1, ammo: 'bullet', damage: 0.75, radius: 0, life: 20 });
+    for (let i = 0; i < 6; i++) tickCombat(s.sim, s.units, s.shots, { 1: 'hold', 2: 'hold' });
+    return s.units[0].hp;
+  };
+  assert.equal(shot(-1), 6, 'von vorn abgewehrt');
+  assert(shot(1) < 6, 'von hinten verwundbar');
+});
+
+test('Gasfarbe kommt auch mit Grafikkarten-Mischung aus der CPU (nicht schwarz)', () => {
+  for (const key of ['SMKE', 'CO2', 'STEM', 'CHLR']) {
+    const px = (gpu) => {
+      const sim = new Sim(60, 60);
+      sim.gpuHaze = gpu;
+      sim.paint(30, 30, 12, key);
+      const img = new Uint8ClampedArray(60 * 60 * 4);
+      sim.render(img, 'normal');
+      return [...img.slice((30 * 60 + 30) * 4, (30 * 60 + 30) * 4 + 3)];
+    };
+    assert.deepEqual(px(true), px(false), key);
+    assert(px(true)[0] > 40, key);
+  }
 });

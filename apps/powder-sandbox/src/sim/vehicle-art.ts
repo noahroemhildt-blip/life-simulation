@@ -1,7 +1,7 @@
 import { BASE, CHARRED, TEAM, blit, type Art } from './pixel';
 
 /** Gepixelte Fahrzeuge, Fluggeräte und Stellungen; aus Flächen aufgebaut, Umriss automatisch. Blickrichtung rechts. */
-export type Vehicle = 'tank' | 'artillery' | 'bunker' | 'drone' | 'helicopter' | 'jet' | 'bomber' | 'jeep';
+export type Vehicle = 'tank' | 'artillery' | 'bunker' | 'drone' | 'helicopter' | 'jet' | 'bomber';
 
 /** Bildgröße, Körpermitte und Grundlinie (dort liegt die Einheit auf) */
 export const VEHICLE_SIZE: Record<Vehicle, { w: number; h: number; mid: number; base: number }> = {
@@ -12,7 +12,6 @@ export const VEHICLE_SIZE: Record<Vehicle, { w: number; h: number; mid: number; 
   helicopter: { w: 76, h: 30, mid: 40, base: 29 },
   jet: { w: 74, h: 22, mid: 40, base: 21 },
   bomber: { w: 72, h: 30, mid: 36, base: 26 },
-  jeep: { w: 52, h: 32, mid: 24, base: 32 },
 };
 
 type Grid = string[][];
@@ -89,27 +88,6 @@ const BUILD: Record<Vehicle, (g: Grid, p: VehiclePose) => void> = {
     rect(g, 34 + tx, 9 + ty, 3, 1, 'w');
     if (!p.wreck) line(g, [17, 7], [14, 0], 'G');
     if (p.fire >= 0) flash(g, x0 + 23, tipY, p.fire);
-  },
-  jeep(g, p) {
-    const kick = p.fire === 0 ? 2 : p.fire === 1 ? 1 : 0;
-    // Aufbau: Heck, Wanne, Motorhaube
-    poly(g, [[4, 18], [20, 18], [24, 21], [30, 21], [32, 17], [43, 18], [46, 21], [46, 27], [4, 27]], 'U');
-    line(g, [31, 17], [28, 10], 'G', 2); // Windschutzscheibe
-    line(g, [8, 18], [10, 9], 'm'); line(g, [10, 9], [16, 9], 'm'); // Überrollbügel
-    // MG-Schütze und Lafette
-    rect(g, 15, 9, 6, 9, 'U'); rect(g, 15, 4, 6, 5, 'S'); rect(g, 14, 3, 8, 3, 'u'); set(g, 19, 7, 'k');
-    rect(g, 21, 11, 2, 8, 'm');
-    const slope = p.droop || p.wreck ? -0.25 : p.up ? 0.3 : 0;
-    for (let i = 0; i < 20; i++) { const y = 8 - Math.round(i * slope); set(g, 20 - kick + i, y, 'M'); set(g, 20 - kick + i, y + 1, 'g'); }
-    rect(g, 20 - kick, 7, 7, 5, 'd');
-    rect(g, 3, 16, 3, 7, 'B'); // Kanister
-    finish(g);
-    for (const cx of [11, 39]) {
-      disc(g, cx, 26, 6, 'd'); disc(g, cx, 26, 3, 'm');
-      const a = (p.phase % 4) * 0.8;
-      line(g, [cx - Math.cos(a) * 2, 26 - Math.sin(a) * 2], [cx + Math.cos(a) * 2, 26 + Math.sin(a) * 2], 'M');
-    }
-    rect(g, 24, 23, 5, 3, 'T'); set(g, 44, 21, 'y'); set(g, 45, 21, 'W');
   },
   artillery(g, p) {
     const kick = p.fire === 0 ? 6 : p.fire === 1 ? 4 : p.fire === 2 ? 2 : 0;

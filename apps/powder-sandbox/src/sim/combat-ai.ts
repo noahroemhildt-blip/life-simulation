@@ -112,7 +112,7 @@ export function findTarget(sim: Sim, unit: CombatUnit, units: CombatUnit[]): Com
 /** Streuwinkel je Waffe (Bogenmaß) */
 /** Höchstzahl gleichzeitiger Sandsäcke */
 const BAG_LIMIT = 80;
-const SPREAD: Partial<Record<CombatKind, number>> = { sniper: 0, infantry: 0.07, 'machine-gunner': 0.12, engineer: 0.09, rocketeer: 0.045, tank: 0.02, bunker: 0.1, drone: 0.07, helicopter: 0.09, jet: 0.07, flamer: 0.2, jeep: 0.12 };
+const SPREAD: Partial<Record<CombatKind, number>> = { sniper: 0, infantry: 0.07, 'machine-gunner': 0.12, engineer: 0.09, rocketeer: 0.045, tank: 0.02, bunker: 0.1, drone: 0.07, helicopter: 0.09, jet: 0.07, flamer: 0.2 };
 
 export function fire(sim: Sim, scene: Scene, unit: CombatUnit, target: CombatUnit, shots: CombatShot[]) {
   const stats = UNIT_STATS[unit.kind];

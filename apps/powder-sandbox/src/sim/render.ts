@@ -177,7 +177,7 @@ export const renderMethods = {
     const { type, temp, shade, life, w } = this;
     const n = type.length;
     const hz = this.gpuHaze && view === 'normal';
-    if (view === 'normal' && (this.renderN++ % this.hazeStride) === 0) { this.updateHaze(); if (hz) this.hazeVer++; else this.updateRenderFlags(); }
+    if (view === 'normal' && (this.renderN++ % this.hazeStride) === 0) { this.updateHaze(); this.updateRenderFlags(); if (hz) this.hazeVer++; }
     else if (hz && this.hazeVer === 0) this.hazeVer = 1;
     const gc = [0, 0, 0], gs = [0, 0, 0, 0], fs = [0, 0, 0, 0];
     const PL = Math.log1p(this.city ? 250 : MAX_P); // Stadt: stärkerer Kontrast der Druckansicht
@@ -207,10 +207,9 @@ export const renderMethods = {
           // Innenwand nur, solange noch eine Decke darüber steht (nach dem Einsturz sieht man den Himmel)
           const iw = this.interior ? this.interior[i] : 0;
           if (iw && (this.tint[i - w] || this.tint[i - 2 * w] || this.tint[i - 3 * w] || this.tint[i - 4 * w])) { r = iw & 255; g = (iw >> 8) & 255; b = (iw >> 16) & 255; }
-          if (hz) { if (gfOn) { this.gf.shadeAt(x, y, fs, this.frame); if (fs[3] > 0.004) { r += (fs[0] - r) * fs[3]; g += (fs[1] - g) * fs[3]; b += (fs[2] - b) * fs[3]; } } out32[i] = 0xff000000 | (q8(b) << 16) | (q8(g) << 8) | q8(r); continue; } // Schleier und Glühen mischt die Grafikkarte
           if (gasD[gci] && (!this.city || this.sandboxCity)) { this.gasAt(x, y, gs); if (gs[3] > 0.01) { const a = Math.min(0.95, (gs[3] / (GLOW * GLOW)) * 1.4); r += (gs[0] / gs[3] - r) * a; g += (gs[1] / gs[3] - g) * a; b += (gs[2] / gs[3] - b) * a; } }
           if (gfOn) { this.gf.shadeAt(x, y, fs, this.frame); if (fs[3] > 0.004) { r += (fs[0] - r) * fs[3]; g += (fs[1] - g) * fs[3]; b += (fs[2] - b) * fs[3]; } }
-          if (glowD[gci]) { this.glowAt(x, y, gc); r += gc[0]; g += gc[1]; b += gc[2]; }
+          if (!hz && glowD[gci]) { this.glowAt(x, y, gc); r += gc[0]; g += gc[1]; b += gc[2]; } // bei hz mischt die Grafikkarte das Glühen
           out32[i] = 0xff000000 | (q8(b) << 16) | (q8(g) << 8) | q8(r);
           continue;
         }
@@ -296,8 +295,8 @@ export const renderMethods = {
       }
       if (view === 'normal') {
         if (!t || softGas) {
-          // weiche Gasschwaden aus geglätteter Konzentration (bei hz auf der Grafikkarte)
-          if (!hz) this.gasAt(x, y, gs); else gs[3] = 0;
+          // weiche Gasschwaden aus geglätteter Konzentration (immer auf der CPU: auf der Grafikkarte blieben sie schwarz)
+          this.gasAt(x, y, gs);
           if (gs[3] > 0.01) {
             const a = Math.min(0.95, (gs[3] / (GLOW * GLOW)) * 1.4);
             r += (gs[0] / gs[3] - r) * a; g += (gs[1] / gs[3] - g) * a; b += (gs[2] / gs[3] - b) * a;

@@ -22,9 +22,11 @@ export const SQUADS = {
   'sq-flame': { name: 'Flame team', members: ['flamer', 'flamer', 'infantry'] },
   'sq-mortar': { name: 'Mortar team', members: ['mortar', 'mortar'] },
   'sq-aa': { name: 'AA team', members: ['aa', 'infantry'] },
+  'sq-para': { name: 'Paratroopers', members: ['para', 'para', 'para', 'para'] },
+  'sq-shield': { name: 'Shield team', members: ['shield', 'shield', 'infantry'] },
 } satisfies Record<string, { name: string; members: CombatKind[] }>;
 export type SquadId = keyof typeof SQUADS;
-export const VEHICLE_NAMES: Partial<Record<CombatKind, string>> = { tank: 'Tank', artillery: 'Artillery', bunker: 'Bunker', drone: 'Drone', helicopter: 'Helicopter', jet: 'Fighter jet', bomber: 'Bomber', jeep: 'Jeep' };
+export const VEHICLE_NAMES: Partial<Record<CombatKind, string>> = { tank: 'Tank', artillery: 'Artillery', bunker: 'Bunker', drone: 'Drone', helicopter: 'Helicopter', jet: 'Fighter jet', bomber: 'Bomber' };
 /** ein Trupp für die Oberfläche */
 export interface SquadInfo { id: number; team: CombatTeam; name: string; count: number; hp: number; max: number; order: OrderMode }
 export type Stance = 'stand' | 'crouch' | 'prone';
@@ -96,6 +98,8 @@ export interface Stats {
 
 export const COMBAT_UNIT_LIMIT = 96;
 export const BUNKER_PLACES = 4;
+/** Absprunghöhe der Fallschirmjäger */
+export const DROP_HEIGHT = 90;
 /** Artillerieschlag: Granaten und Nachladezeit (30 s) */
 export const STRIKE_SHELLS = 6, STRIKE_RELOAD = 600;
 export const COMBAT_SHOT_LIMIT = 384;
@@ -112,7 +116,8 @@ export const UNIT_STATS: Record<CombatKind, Stats> = {
   flamer: { ...soldier, width: 8, speed: 0.55, range: 44, rate: 2, shotSpeed: 4, damage: 0.4, muzzle: [8, 6], ammo: 'flame', hitsAir: false, mag: 60, reload: 60, stock: 240 },
   mortar: { ...soldier, width: 8, speed: 0.45, range: 240, rate: 70, shotSpeed: 3.6, damage: 3, blast: 9, power: 18, muzzle: [5, 9], ammo: 'mortar', hitsAir: false, minRange: 50, mag: 1, reload: 70, stock: 12 },
   aa: { ...soldier, width: 8, speed: 0.55, range: 260, rate: 80, shotSpeed: 6, damage: 8, blast: 6, power: 10, muzzle: [6, 11], ammo: 'missile', onlyAir: true, up: 1.5, mag: 1, reload: 80, stock: 4 },
-  jeep: { width: 20, height: 11, speed: 1.1, range: 95, rate: 3, shotSpeed: 12, hp: 8, damage: 0.75, blast: 0, muzzle: [8, 12], mark: 17, turns: true, hitsAir: true, up: 0.85, mag: 100, reload: 60, stock: 600 },
+  para: { ...soldier, speed: 0.85, range: 56, rate: 4, shotSpeed: 11, damage: 0.3, mag: 30, reload: 35, stock: 180 },
+  shield: { ...soldier, width: 8, speed: 0.5, range: 42, rate: 14, shotSpeed: 11, damage: 0.36, mag: 12, reload: 30, stock: 72 },
   tank: { width: 23, height: 13, speed: 0.42, range: 220, rate: 48, shotSpeed: 14, hp: 12, damage: 4, blast: 8, power: 17, muzzle: [12, 10.5], mark: 18, ammo: 'shell', mag: 1, reload: 48, stock: 30 },
   artillery: { width: 18, height: 12, speed: 0.2, range: 420, rate: 90, shotSpeed: 4.8, hp: 6, damage: 4, blast: 12, power: 26, muzzle: [13, 15], mark: 18, ammo: 'arty', minRange: 40, mag: 1, reload: 90, stock: 16 },
   bunker: { width: 24, height: 12, speed: 0, range: 120, rate: 6, shotSpeed: 12, hp: 24, damage: 1, blast: 0, muzzle: [13, 6], mark: 19, hitsAir: true, turns: true, up: 0.85, mag: 60, reload: 70, stock: 600 },
@@ -121,7 +126,7 @@ export const UNIT_STATS: Record<CombatKind, Stats> = {
   jet: { width: 32, height: 9, speed: 2.2, range: 160, rate: 22, shotSpeed: 13, hp: 10, damage: 3, blast: 7, power: 17, muzzle: [4, 1], mark: 12, ammo: 'rocket', air: true, hitsAir: true, up: 0.4, down: 0.9 },
   bomber: { width: 34, height: 11, speed: 1, range: 0, rate: 9, shotSpeed: 0, hp: 18, damage: 4, blast: 13, power: 28, muzzle: [1, 1], mark: 15, ammo: 'bomb', air: true },
 };
-const SOLDIERS = new Set<CombatKind>(['infantry', 'sniper', 'machine-gunner', 'rocketeer', 'grenadier', 'medic', 'engineer', 'flamer', 'mortar', 'aa']);
+const SOLDIERS = new Set<CombatKind>(['infantry', 'sniper', 'machine-gunner', 'rocketeer', 'grenadier', 'medic', 'engineer', 'flamer', 'mortar', 'aa', 'para', 'shield']);
 /** Gepanzert: Handfeuerwaffen und Handgranaten richten nichts aus */
 const ARMORED = new Set<CombatKind>(['tank', 'artillery', 'bunker', 'helicopter', 'jet', 'bomber']);
 export const canHarm = (ammo: Ammo | undefined, kind: CombatKind) => !ARMORED.has(kind) || ammo === 'rocket' || ammo === 'shell' || ammo === 'arty' || ammo === 'bomb' || ammo === 'mortar' || ammo === 'missile';

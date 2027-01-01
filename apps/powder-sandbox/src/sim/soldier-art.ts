@@ -1,7 +1,7 @@
 import { BASE, TEAM, blit, type Art } from './pixel';
 
 /** Gepixelte Soldaten (ein Bildpunkt = halber Weltpixel), aus Kopf, Rumpf, Beinen und Waffe zusammengesetzt. Blickrichtung rechts. */
-export type Soldier = 'infantry' | 'sniper' | 'machine-gunner' | 'rocketeer' | 'grenadier' | 'medic' | 'engineer' | 'flamer' | 'mortar' | 'aa';
+export type Soldier = 'infantry' | 'sniper' | 'machine-gunner' | 'rocketeer' | 'grenadier' | 'medic' | 'engineer' | 'flamer' | 'mortar' | 'aa' | 'para' | 'shield';
 export type Pose = 'idle' | 'walk' | 'aim' | 'fire' | 'die' | 'crouch' | 'prone' | 'pronefire' | 'hurt' | 'down';
 
 export const FRAMES: Record<Pose, number> = { idle: 2, walk: 4, aim: 1, fire: 2, die: 4, crouch: 1, prone: 2, pronefire: 2, hurt: 1, down: 2 };
@@ -20,6 +20,9 @@ const HEAD: Record<Soldier, Art> = {
   flamer: ['..kkkk..', '.kmMmmk.', 'kmmmmmmk', 'kTTTTTTk', 'kgwwgwwk', '.kggGGk.', '..kGGk..'],
   mortar: ['..kkkk..', '.kLLUUk.', 'kLUnUnuk', 'kTTTTTTk', 'kkGwkSkk', '.kSSSSk.', '..kssk..'],
   aa: ['..kkkk..', '.kLUUUk.', 'kLUUUUuk', 'kmTTTTTk', 'kmmkSSkk', '.kmSggk.', '..kssk..'],
+  // rotes Barett, Helm mit Visier
+  para: ['..kkkkk..', '.krrrrrk.', 'krrrrrkk.', 'kTTTTTTk.', 'kkkSSkSk.', '.kSSSSk..', '..kssk...'],
+  shield: ['..kkkk..', '.kmMMmk.', 'kmMMMMmk', 'kTTTTTTk', 'kmwwwwwk', '.kwSSwk.', '..kkkk..'],
 };
 const TORSO: Record<Soldier, Art> = {
   infantry: ['.kkkkkk.', 'kLUUUUuk', 'kTTUBUuk', 'kLUUBUuk', 'kUBBUBBk', 'kUBBUBBk', 'kbbbybbk'],
@@ -32,11 +35,14 @@ const TORSO: Record<Soldier, Art> = {
   flamer: ['.kkkkkk.', 'kddUUUuk', 'kTdUUUuk', 'kLdUUUuk', 'kUddUUuk', 'kyyddBBk', 'kbbbybbk'],
   mortar: ['.kkkkkk.', 'kBUUUUBk', 'kTBUUBuk', 'kLUBBUUk', 'kyByByBk', 'kyByByBk', 'kbbbybbk'],
   aa: ['.kkkkkk.', 'kLUUUUuk', 'kTTUUUuk', 'kmmUUUuk', 'kmMUUBBk', 'kUUUUBBk', 'kbbbybbk'],
+  para: ['.kkkkkk.', 'kLbUUbuk', 'kTTbbUuk', 'kLUbbUuk', 'kUbUUbuk', 'kUBBUBBk', 'kbbbybbk'],
+  shield: ['.kkkkkk.', 'kmMMmmmk', 'kTTmmddk', 'kmddddmk', 'kdmmmmdk', 'kUBBUBBk', 'kbbbybbk'],
 };
 /** Rückengepäck, hinter dem Rumpf: Brennstofftanks, Bodenplatte, Ersatzrakete */
 const PACK: Partial<Record<Soldier, Art>> = {
   flamer: ['.kk.kk.', 'kMMkMMk', 'krrkrrk', 'kWrkWrk', 'krrkrrk', 'krrkrrk', 'kddkddk', '.kk.kk.'],
   mortar: ['..kk...', '.kggk..', 'kmkggk.', 'kmmkggk', 'kmmkkk.', 'kmmk...', '.kk....'],
+  para: ['.kk....', 'kaak...', 'kaAak..', 'kaAak..', 'kaAak..', 'kkkk...'],
   aa: ['.kk....', 'krrk...', 'kGGk...', 'kGgk...', 'kGgk...', 'kGGk...', 'kggk...', '.kk....'],
 };
 /** Beine: stehen, vier Schritte, knien */
@@ -60,6 +66,12 @@ const GUN: Record<Soldier, { art: Art; x: number; y: number; tip: [number, numbe
   flamer: { x: -3, y: 2, tip: [17, 2], art: ['...kkk..........', '..kmmkkkkkkkkkk.', 'kkmGGGGGGGGGGoyk', 'kBBkSSkkkSSkkkk.', '.kkLUUkkkUUk....', '....kkk..kk.....'] },
   mortar: { x: -2, y: -4, tip: [13, 0], art: ['..........kk..', '.........kggk.', '........kgggk.', '.......kgGgk..', '......kgGgk...', 'kBBkSSgGgk....', 'kBBkSSggkk....', '.kkkkkgk..k...', '....kkkkk..k..', '...kk.....kkk.'] },
   aa: { x: -5, y: -5, tip: [19, 1], art: ['................kk..', '.............kkkmrk.', '..........kkkGGGmk..', '.......kkkGGGkkk....', '....kkkGGGkkkw......', '..kkGGGkkSSkk.......', '.kggkkkkkSSk........', '..kk.kLUUkk.........', '......kkkk..........'] },
+  para: { x: -2, y: 1, tip: [12, 2], art: ['....kk......', '.kkkgGkkkkk.', 'kkggggGGGGGk', 'kkSSkkSSkkk.', '.kLUk.gk....', '..kkk.gk....', '......kk....'] },
+  shield: { x: 2, y: -4, tip: [9, 5], art: ['.kkkk....', 'kMMmmk...', 'kMwwmk...', 'kMwwmk...', 'kMmmmkkk.', 'kTTTTkgGk', 'kMmmmkSk.', 'kMmmmkk..', 'kMmmmk...', 'kMmmmk...', 'kMmmmk...', 'kkmmkk...', '.kkkk....'] },
+};
+/** am Boden liegende Ausrüstung, wenn sie anders aussieht als im Anschlag */
+const DROPPED: Partial<Record<Soldier, Art>> = {
+  shield: ['.kkkkkkkkkkkk.', 'kMMwwMMTMMMMMk', 'kmmmmmmTmmmmmk', '.kkkkkkkkkkkk.'],
 };
 /** Rückstrahl der Panzerfaust */
 const BACKBLAST: Art[] = [['..o..', 'oyyo.', 'yWWWy', 'oyyo.', '..o..'], ['.....', '.o.o.', 'oyyyo', '.o.o.', '.....']];
@@ -103,7 +115,8 @@ function dying(kind: Soldier, f: number): Art {
     const left = Math.min(...lying.map((row) => row.search(/[^.]/)));
     paste(grid, lying.map((row) => row.slice(left)), 0, H - lying.length);
   }
-  if (f > 0) paste(grid, GUN[kind].art, f === 1 ? 10 : 11, H - GUN[kind].art.length);
+  const dropped = DROPPED[kind] ?? GUN[kind].art;
+  if (f > 0) paste(grid, dropped, f === 1 ? 10 : 11, H - dropped.length);
   return grid.map((row) => row.join(''));
 }
 

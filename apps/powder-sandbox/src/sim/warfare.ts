@@ -4,7 +4,7 @@ import { drawSoldier, type Pose } from './soldier-art';
 import { drawChute, drawVehicle, IDLE } from './vehicle-art';
 import { isSolid, explode, chip, put, smoke, fire as flames } from './combat-world';
 import { ID } from './elements';
-import { UNIT_STATS, SQUADS, VEHICLE_NAMES, SLIT, isSoldier, canHarm, COMBAT_UNIT_LIMIT, type SquadId, type SquadInfo, type OrderMode, type CombatKind, type CombatShot, type CombatTeam, type CombatUnit, type DeployKind, type Orders, wound, STRIKE_SHELLS, STRIKE_RELOAD } from './combat-types';
+import { UNIT_STATS, SQUADS, VEHICLE_NAMES, SLIT, isSoldier, canHarm, COMBAT_UNIT_LIMIT, type SquadId, type SquadInfo, type OrderMode, type CombatKind, type CombatShot, type CombatTeam, type CombatUnit, type DeployKind, type Orders, wound, STRIKE_SHELLS, STRIKE_RELOAD, DROP_HEIGHT } from './combat-types';
 import { sceneOf, dropScene, type Scene } from './combat-scene';
 import { standAt } from './combat-path';
 import { isClear, occupied, midY, heightOf, bombRun, flyUnit, environment, findTarget, fire, think, resupply, captureFlags, orderOf } from './combat-ai';
@@ -113,7 +113,7 @@ const BANNER_W = 13, BANNER_H = 13;
 const GLYPHS: Record<string, string> = {
   'sq-rifle': '110101110101101', 'sq-mg': '101111111101101', 'sq-rpg': '110101110100100', 'sq-sniper': '011100010001110', 'sq-grenade': '011100101101011',
   'sq-medic': '000010111010000', 'sq-engineer': '111100110100111', tank: '111010010010010', artillery: '010101111101101', bunker: '110101110101110',
-  'sq-flame': '010011111111010', 'sq-mortar': '001011010100111', 'sq-aa': '010111010010101', jeep: '000011111111101',
+  'sq-flame': '010011111111010', 'sq-mortar': '001011010100111', 'sq-aa': '010111010010101', 'sq-para': '010111101010010', 'sq-shield': '111101101101010',
   drone: '110101101101110', helicopter: '101101111101101', jet: '001001001101010', bomber: '101101010101101',
 };
 /** Banner je Trupp: (x, y) = Spitze unten, sie schwebt über dem Trupp; Banner weichen einander nach oben aus */
@@ -281,6 +281,10 @@ function spawnOne(sim: Sim, units: CombatUnit[], kind: CombatKind, team: CombatT
   }
 
   x = Math.max(width, Math.min(sim.w - width - 1, x));
+  if (kind === 'para') { // Fallschirmjäger springen immer über dem Klickpunkt ab, wenn dort Himmel ist
+    const drop = Math.max(height + 1, Math.round(y) - DROP_HEIGHT);
+    if (drop + 12 < sim.h && isClear(sim, x, drop, width, height) && isClear(sim, x, drop + 12, width, 12)) return add(x, drop, { chute: true });
+  }
   let feet: number | null = null, spawnX = x;
   for (let d = 0; d < 24 && feet === null; d++) {
     for (const nx of d === 0 ? [x] : [x + d, x - d]) {
@@ -304,7 +308,7 @@ function fallChute(sim: Sim, unit: CombatUnit) {
 
 /** Fahrzeuge legen sich an den Hang */
 function lean(sim: Sim, u: CombatUnit) {
-  if (u.kind !== 'tank' && u.kind !== 'artillery' && u.kind !== 'jeep') return;
+  if (u.kind !== 'tank' && u.kind !== 'artillery') return;
   const half = UNIT_STATS[u.kind].width * 0.4, feet = Math.floor(u.y);
   const floor = (x: number) => { let y = feet - 10; while (y < Math.min(sim.h - 1, feet + 10) && !isSolid(sim, Math.round(x), y)) y++; return y; };
   const l = floor(u.x - half), r = floor(u.x + half);
@@ -501,6 +505,8 @@ export function tickCombat(sim: Sim, units: CombatUnit[], shots: CombatShot[], o
             const person = isSoldier(target.kind) && !shot.radius;
             if (adx <= (person ? (shot.ammo === 'flame' ? 4 : 2) : ts.width * 0.55) && ady <= (ts.air ? h * 0.6 : h / 2 + 0.5)) {
               if (shot.radius) boom();
+              // der Schild fängt Kugeln von vorn ab, Scharfschützen schlagen durch
+              else if (target.kind === 'shield' && shot.ammo === 'bullet' && shot.damage < 2 && shot.vx * target.dir < 0) scene.sparks.push({ x: shot.x, y: shot.y, t: 0 });
               else if (canHarm(shot.ammo, target.kind)) harm(target, shot.damage);
               // Treffer von vorn in die Sichtspalte dringt durch
               else if (target.kind === 'bunker' && shot.vx * target.dir < 0 && Math.abs(shot.y - (target.y - SLIT)) <= 1.5) harm(target, shot.damage);
@@ -592,7 +598,7 @@ function drawShot(ctx: CanvasRenderingContext2D, shot: CombatShot, time: number)
 
 /** Mündung im Bild: vorwärts und über den Füßen */
 const MUZZLE: Partial<Record<CombatKind, [number, number]>> = {
-  infantry: [6.5, 7.5], sniper: [10.5, 7], 'machine-gunner': [8, 7], engineer: [5.5, 5], rocketeer: [6.5, 8.5], grenadier: [5.5, 8], mortar: [6, 13], aa: [8, 12], jeep: [9, 12],
+  infantry: [6.5, 7.5], sniper: [10.5, 7], 'machine-gunner': [8, 7], engineer: [5.5, 5], rocketeer: [6.5, 8.5], grenadier: [5.5, 8], mortar: [6, 13], aa: [8, 12], para: [5, 7], shield: [6, 7],
   tank: [18, 10.5], artillery: [14, 16], bunker: [14, 6], helicopter: [14, 3.5], drone: [6, 2.5], jet: [5, 1],
 };
 
@@ -664,7 +670,7 @@ function drawUnit(ctx: CanvasRenderingContext2D, unit: CombatUnit) {
     }
   } else {
     const kind = unit.kind, shooting = unit.shot !== undefined && unit.shot < 3 ? unit.shot : -1;
-    const phase = kind === 'tank' || kind === 'jeep' ? unit.walk ?? 0 : kind === 'artillery' ? Math.floor((unit.walk ?? 0) / 3) : kind === 'bunker' ? Math.floor(age / 3) : age;
+    const phase = kind === 'tank' ? unit.walk ?? 0 : kind === 'artillery' ? Math.floor((unit.walk ?? 0) / 3) : kind === 'bunker' ? Math.floor(age / 3) : age;
     const bob = stats.hold ? Math.round(Math.sin(age / 4)) / 2 : 0; // Schwebende wippen leicht
     drawVehicle(ctx, kind, unit.team, {
       ...IDLE, phase, fire: kind === 'bomber' ? -1 : shooting, up: !!unit.up, bay: kind === 'bomber' && !!unit.aim,
