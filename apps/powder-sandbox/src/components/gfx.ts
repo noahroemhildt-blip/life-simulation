@@ -374,7 +374,7 @@ export class Gfx {
     this.upload(this.color, gl.RGBA, gl.UNSIGNED_BYTE, rgba);
     // Gasschwaden und Glühen: kleine Puffer nur hochladen, wenn render() sie neu berechnet hat
     const haze = sim.gpuHaze && (opt.view === 'normal' || opt.view === 'flow');
-    if (haze && sim.hazeVer !== this.hazeVer) { this.hazeVer = sim.hazeVer; this.upload(this.gas, gl.RGBA, gl.FLOAT, sim.gas); this.upload(this.glow, gl.RGB, gl.FLOAT, sim.glow); }
+    if (haze && sim.hazeVer !== this.hazeVer) { this.hazeVer = sim.hazeVer; this.upload(this.glow, gl.RGB, gl.FLOAT, sim.glow); }
     const smooth = (opt.view === 'normal' || opt.view === 'flow') ? (opt.smooth ?? 0) : 0;
     if (fx || haze || smooth) this.upload(this.type, gl.RED_INTEGER, gl.UNSIGNED_SHORT, sim.type);
     this.draw('compose', this.comp, w, h, (u) => {

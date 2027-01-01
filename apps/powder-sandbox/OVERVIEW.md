@@ -229,5 +229,5 @@ Quelle: `FIRE.cpp`, `WATR.cpp`, `CO2.cpp`, `O2.cpp`, `H2.cpp`, `COAL.cpp`, `SMKE
 - Panzer und Artillerie neigen sich am Hang.
 - Jeder Soldat hat eine eigene Zieldauer (kein Gleichschritt); Kugeln fliegen durch Kameraden; MG-Schaden deutlich höher.
 - Schlacht-Modus: „Start battle“ stellt zwei Armeen, Bunker und drei Flaggen auf; Punktestand oben; Team 2 wird vom Computer befehligt. „Artillery strike“: 6 Granaten auf den Klickpunkt, 30 s Nachladezeit.
-- Neue Truppen: Flammentrupp (kurze Reichweite, echtes Feuer), Mörsertrupp (Bogenfeuer), Fliegerabwehr (Lenkraketen nur gegen Fluggeräte), Jeep (schnell, MG).
-- Drei weitere Soldaten: Fallschirmjäger (springen über dem Klickpunkt ab, MPi), Schildträger (Schild hält Kugeln und Flammen-Treffer von vorn ab, Pistole), Offizier (Soldaten in seiner Nähe zielen schneller und genauer).
+- Neue Truppen: Flammentrupp (kurze Reichweite, echtes Feuer), Mörsertrupp (Bogenfeuer), Fliegerabwehr (Lenkraketen nur gegen Fluggeräte).
+- Zwei weitere Soldaten: Fallschirmjäger (springen über dem Klickpunkt ab, MPi), Schildträger (Schild hält Kugeln und Flammen-Treffer von vorn ab, Pistole).

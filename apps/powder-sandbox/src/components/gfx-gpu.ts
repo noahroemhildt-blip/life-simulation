@@ -397,7 +397,7 @@ export class GpuGfx {
     this.up(this.color, rgba, 4);
     const haze = sim.gpuHaze && (opt.view === 'normal' || opt.view === 'flow');
     if (haze && sim.hazeVer !== this.hazeVer) {
-      this.hazeVer = sim.hazeVer; this.up(this.gas, sim.gas, 16);
+      this.hazeVer = sim.hazeVer; // Gasschwaden mischt render.ts; die Gas-Textur bleibt leer
       const n = sim.gw * sim.gh, g = sim.glow, o = this.glowRGBA;
       for (let i = 0; i < n; i++) { o[i * 4] = g[i * 3]; o[i * 4 + 1] = g[i * 3 + 1]; o[i * 4 + 2] = g[i * 3 + 2]; }
       this.up(this.glow, o, 16);

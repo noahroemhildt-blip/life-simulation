@@ -61,7 +61,7 @@ function preference(unit: CombatUnit, target: CombatUnit) {
     case 'tank': return armor ? 0.5 : 1;
     case 'machine-gunner': return armor ? 1.8 : 0.7;
     case 'mortar': return armor ? 1.5 : 0.7;
-    case 'sniper': return target.kind === 'sniper' || target.kind === 'officer' || target.kind === 'machine-gunner' ? 0.35 : armor ? 2 : 1;
+    case 'sniper': return target.kind === 'sniper' || target.kind === 'machine-gunner' ? 0.35 : armor ? 2 : 1;
     default: return 1;
   }
 }
@@ -112,7 +112,7 @@ export function findTarget(sim: Sim, unit: CombatUnit, units: CombatUnit[]): Com
 /** Streuwinkel je Waffe (Bogenmaß) */
 /** Höchstzahl gleichzeitiger Sandsäcke */
 const BAG_LIMIT = 80;
-const SPREAD: Partial<Record<CombatKind, number>> = { sniper: 0, infantry: 0.07, 'machine-gunner': 0.12, engineer: 0.09, rocketeer: 0.045, tank: 0.02, bunker: 0.1, drone: 0.07, helicopter: 0.09, jet: 0.07, flamer: 0.2, jeep: 0.12 };
+const SPREAD: Partial<Record<CombatKind, number>> = { sniper: 0, infantry: 0.07, 'machine-gunner': 0.12, engineer: 0.09, rocketeer: 0.045, tank: 0.02, bunker: 0.1, drone: 0.07, helicopter: 0.09, jet: 0.07, flamer: 0.2 };
 
 export function fire(sim: Sim, scene: Scene, unit: CombatUnit, target: CombatUnit, shots: CombatShot[]) {
   const stats = UNIT_STATS[unit.kind];
@@ -121,10 +121,9 @@ export function fire(sim: Sim, scene: Scene, unit: CombatUnit, target: CombatUni
   // der Lauf liegt tiefer als die Augen: nicht in ein Hindernis feuern
   if (stats.ammo !== 'arty' && stats.ammo !== 'mortar' && stats.ammo !== 'grenade' && !stats.air && !lineOfFire(sim, unit, unit.dir, height, target) && !(target.kind === 'bunker')) return;
   // jeder Soldat zielt unterschiedlich lange, bevor er ein neues Ziel beschießt
-  const led = (unit.led ?? 0) > scene.time; // Offizier in der Nähe: ruhiger und schneller
   if (isSoldier(unit.kind)) {
     unit.aimTime ??= 4 + Math.floor(Math.random() * 17);
-    if (unit.lock !== (target.id ?? -1)) { unit.lock = target.id ?? -1; unit.cooldown = led ? Math.ceil(unit.aimTime / 2) : unit.aimTime; return; }
+    if (unit.lock !== (target.id ?? -1)) { unit.lock = target.id ?? -1; unit.cooldown = unit.aimTime; return; }
   }
   if (stats.mag) {
     unit.mag ??= stats.mag; unit.ammo ??= stats.stock!;
@@ -150,7 +149,7 @@ export function fire(sim: Sim, scene: Scene, unit: CombatUnit, target: CombatUni
   } else {
     // vorhalten und je nach Waffe streuen; Scharfschützen treffen genau
     const lead = target.walk ? target.dir * UNIT_STATS[target.kind].speed * Math.hypot(dx, dy) / speed : 0;
-    const angle = Math.atan2(dy, dx + lead) + (Math.random() + Math.random() - 1) * ((rocket ? 0.03 : SPREAD[unit.kind] ?? 0.05) * (1 + far * 3) + far * 0.006) * (led ? 0.6 : 1);
+    const angle = Math.atan2(dy, dx + lead) + (Math.random() + Math.random() - 1) * ((rocket ? 0.03 : SPREAD[unit.kind] ?? 0.05) * (1 + far * 3) + far * 0.006);
     shot.vx = Math.cos(angle) * speed; shot.vy = Math.sin(angle) * speed;
   }
   if (ammo === 'flame') shot.life = Math.ceil(stats.range * 1.15 / speed); // die Flamme reicht nicht weiter

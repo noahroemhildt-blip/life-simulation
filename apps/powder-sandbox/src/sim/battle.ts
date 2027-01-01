@@ -10,7 +10,7 @@ export interface BattleStats { teams: Record<CombatTeam, TeamStats>; winner?: Co
 
 /** Aufstellung von hinten nach vorn: Anteil der Kartenbreite (Team 2 gespiegelt) */
 const ARMY: [DeployKind, number][] = [
-  ['sq-medic', 0.05], ['sq-mortar', 0.07], ['sq-sniper', 0.09], ['sq-command', 0.12], ['tank', 0.14], ['sq-mg', 0.19], ['sq-rpg', 0.23], ['sq-engineer', 0.26], ['sq-rifle', 0.29], ['jeep', 0.31], ['sq-flame', 0.36], ['sq-shield', 0.41], ['sq-para', 0.45], ['sq-rifle', 0.33],
+  ['sq-medic', 0.05], ['sq-mortar', 0.07], ['sq-sniper', 0.09], ['tank', 0.14], ['sq-mg', 0.19], ['sq-rpg', 0.23], ['sq-engineer', 0.25], ['sq-rifle', 0.28], ['sq-flame', 0.36], ['sq-shield', 0.41], ['sq-para', 0.45], ['sq-rifle', 0.33],
 ];
 
 /** oberste freie Stelle über festem Boden */
